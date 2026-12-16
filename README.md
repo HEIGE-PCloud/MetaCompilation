@@ -1,192 +1,123 @@
 # MetaCompilation
 
-**Compilation as computation in dependent type theory.**
+**A compiler can be worth writing even if it only ever compiles one program.**
 
-MetaCompilation is a proposed general-purpose framework in Lean 4 for defining languages, specifying semantics, composing transformations, and generating artifacts through pure, dependently typed computation.
+Suppose an AI agent can write machine code directly. Why would it still want a programming language?
 
-The objective is to maximize **expressiveness, control over generated artifacts, and achievable target performance**, while minimizing the trusted computing base. Familiar syntax, a shallow learning curve, and fast compilation are secondary objectives.
+For the same reason a mathematician introduces a definition halfway through a proof. A good abstraction lets you state a fact once, see which choices matter, and rule out whole families of mistakes. Sometimes the most useful language for solving a problem is one you invent along the way.
 
-There is no privileged object language, intermediate representation, or backend. Machine code, MLIR, HTML, Markdown, Nix expressions, hardware descriptions, and other structured artifacts are all potential targets.
+MetaCompilation is a research project in Lean 4 about giving people and agents that freedom. Its premise is that **the abstractions we use to reason about a program and the bits we want the machine to execute are independent design choices.**
 
-> **Status** — Research prototype. The Nix frontend below is implemented. The broader framework interfaces and compiler examples are design sketches.
+The goal is a library of reusable parts for building languages, compilers, and proofs of their correctness. The first working application is a [frontend for the Nix store](Nix/README.md). The systems language, GPU compiler, and agent experiments below are research directions.
 
-## Library and first application
+## What does a path mean?
 
-[MetaCompilation](MetaCompilation/) contains the domain-independent Lean library. Its first abstraction, [Plan](MetaCompilation/Plan.lean), describes pure programs of requests with continuations. The library proves that interpreting composed plans respects sequencing. Build it independently with `lake build MetaCompilation`.
+Consider a build recipe that runs Bash. The builder needs a path to an executable. The build system also needs to know which store object supplies it.
 
-[Nix](Nix/README.md) is a separate Lake target in this workspace. It specializes `Plan` to build recipes, models store derivations, and registers them directly through Nix. Its first package is [GNU Hello](Nix/Examples/Hello.lean). Run `lake build` and `lake test` from the repository root to build the project and run the daemon-free tests.
-
-## Motivation
-
-Conventional programming languages must reconcile high-level abstraction, runtime representation, metaprogramming, and efficient execution within a single language and compiler. MetaCompilation separates these concerns.
-
-Lean is the metalanguage. Its types, functions, inductive families, pattern matching, and proofs describe and construct artifacts. The generated artifact has its own semantics and execution model, if any.
-
-The entire Lean computation is the generation stage. There is no need for a dedicated `comptime` construct, nor is there a requirement for generated programs to inherit Lean's runtime, memory model, or type representations.
-
-A generated kernel may use explicit memory management, SIMD, or hardware-specific instructions. A generated document may contain no executable code at all. Both are results of the same general pattern: computation over structured representations.
-
-## Core idea
-
-A compiler, at its simplest, is a function between representations:
+Here are two ways to construct the path using the library in this repository.
 
 ```lean
-universe u v
+import Nix
+open Nix
 
-abbrev Compiler (A : Type u) (B : Type v) := A → B
+def tracked (bash : StorePath) : BuildString :=
+  nix!"{bash}/bin/bash"
+
+def literal (bash : StorePath) (dir : StoreDir) : BuildString :=
+  bash.path dir ++ "/bin/bash"
+
+example (bash : StorePath) (dir : StoreDir) :
+    (tracked bash).render dir = (literal bash dir).render dir := by rfl
+
+example (bash : StorePath) :
+    (tracked bash).inputs = [.source bash] := by rfl
+
+example (bash : StorePath) (dir : StoreDir) :
+    (literal bash dir).inputs = [] := by rfl
 ```
 
-Its correctness specification is independent of its implementation:
+The paths are identical. Only the first expression remembers where the path came from. Replacing it with the second would preserve every character of the command and could break the build.
+
+**What must stay the same when we change the implementation?** If we define equivalence by comparing rendered strings, Lean can prove the replacement correct. We would have proved the wrong theorem. The specification has to account for the dependency graph too.
+
+## Compilation as computation
+
+An artifact is data. A compiler is a function from one representation to another. Its correctness is a separate claim about the relationship between its input and output.
 
 ```lean
-structure VerifiedCompiler
-    (A : Type u) (B : Type v)
-    (Correct : A → B → Prop) where
-  compile : A → B
-  sound : ∀ a, Correct a (compile a)
+def Correct {A B : Type} (compile : A → B) (spec : A → B → Prop) : Prop :=
+  ∀ a, spec a (compile a)
 ```
 
-The relation `Correct` is chosen by the domain. It may express semantic preservation, refinement, memory safety, numerical error bounds, structural validity, or any other relevant property.
+In Lean, we can define the representations, implement the function, state the claim, and prove it in the same language. We can also write a function that *constructs a compiler* specialized to a particular problem, then prove a theorem about every compiler it produces.
 
-Compiler passes can be ordinary Lean functions. Their composition is ordinary function composition. Domain-specific transformations can introduce additional structure and invariants without changing the fundamental model.
+Lean serves as the metalanguage, the language we use to build other languages. A Lean function can enumerate memory layouts, construct a dependency graph, and use a proof to justify a schedule. The generated program might contain just a sequence of loads, arithmetic instructions, and stores. It need never allocate a graph or run a layout search.
 
-A conceptual compilation pipeline is simply:
+For a kernel that runs billions of times, an expensive search during compilation can be a good trade. The author decides which work happens during generation and which operations to represent as data for later execution. A pure, terminating Lean function can describe a server that runs indefinitely, a concurrent operating system kernel, or a build graph.
+
+## What would we give an agent?
+
+Consider a GPU kernel that transposes a matrix. We can specify the result by swapping two indices.
 
 ```lean
-def artifact :=
-  source
-    |> specialize config
-    |> optimize
-    |> lower
-    |> encode
+def transpose {α : Type} {m n : Nat} (a : Fin m → Fin n → α) :
+    Fin n → Fin m → α := fun j i => a i j
 ```
 
-No particular sequence of passes is mandatory. A single specification may produce multiple mutually consistent artifacts, and a pipeline may branch, combine representations, or target multiple backends.
+That definition leaves almost every performance decision open. Which thread moves each element? How should threads cooperate through shared memory? What happens when the dimensions are not multiples of the tile size?
 
-## Design principles
+Imagine an agent inventing a small language for mapping matrix coordinates to threads and memory locations. It proves that a family of mappings writes each destination exactly once. It can now search that family without repeating the proof for each tile size.
 
-- **Generality.** No mandatory universal IR, computational model, effect system, or backend. Domain-specific abstractions should be expressible as libraries.
-- **Expressiveness first.** Reuse Lean's dependent types, inductive types, higher-order functions, type classes, elaboration, and proof machinery rather than artificially restricting the metalanguage.
-- **Explicit staging.** Ordinary Lean computation happens during generation. Object-language computations are represented as data. Meta-level abstractions need not survive into the generated artifact.
-- **Performance ceiling.** The framework should permit direct control over representation, layout, instructions, scheduling, and specialization. It should not impose a runtime abstraction cost or promise automatically optimal code.
-- **Purity and totality.** The trusted computational core consists of terminating, reducible definitions with explicit inputs. It does not depend on IO, unsafe execution, or noncomputable definitions to construct artifacts.
-- **Compositionality.** Languages, semantics, interpretations, and transformations should compose. Algebraic and categorical structures are useful where they expose genuine laws, not compulsory abstractions.
-- **Optional verification.** Users may introduce machine-checked guarantees at the granularity their application requires. Generating an artifact alone does not imply that its semantics have been verified.
-- **Minimal trust.** Correctness should not require trusting the native Lean compiler or an external optimization pipeline when the relevant results can instead be independently checked.
+A subtle case arises at the edge of the matrix. A thread with no element to load might still need to participate in a barrier. A proof about coordinates alone says nothing about whether the other threads can proceed. The agent needs a model of synchronization and a separate argument about progress.
 
-The project accepts conceptual complexity where it buys expressive power or control. It does not seek accidental complexity, unnecessary boilerplate, or poor compositionality.
+An agent should be able to **invent a representation, prove a useful law about it, and use that law to explore implementations**. A language for thread layouts might serve just this kernel. A verified transformation that removes redundant barriers could become part of the next agent's toolkit.
 
-## Architecture
+The human sets the contract, the assumptions, and the performance objective. The agent can try existing verified transformations or propose a new algorithm with its own proof. A checker evaluates the evidence against the original contract. Benchmarks on the target hardware tell us which accepted implementation to prefer.
+
+## How far does a proof reach?
+
+One direction we want to explore is a systems language embedded in Lean with formal semantics and a compiler targeting selected MLIR dialects. For the transpose kernel, we would want to follow a claim through several representations.
 
 ```text
-                  Lean 4
-        Types · Functions · Proofs
-                       │
-                       ▼
-              MetaCompilation
-    Representations · Semantics · Passes
-                       │
-          ┌────────────┼────────────┐
-          ▼            ▼            ▼
-       Compute      Documents      Build
-        DSLs          DSLs          DSLs
-          │            │            │
-          ▼            ▼            ▼
-    MLIR / Assembly  HTML / MD      Nix
+Mathematical transpose
+        ↓  Which values must appear in the output?
+Parallel program
+        ↓  Are accesses in bounds, writes race-free, and barriers safe?
+MLIR
+        ↓  Does lowering preserve those guarantees?
+Machine code
 ```
 
-The framework is intended to provide reusable mechanisms for defining typed representations, binding and scope, interpretation, rewriting, specialization, pass composition, and correctness proofs. These mechanisms should be independently usable rather than requiring every language to adopt the same architecture.
+A proof about MLIR ends at MLIR. To make a claim about the executable, we need to verify the remaining transformations, independently validate the final artifact, or explicitly trust the downstream tools. The same question arises when a Lean definition computes a list of bytes and an external process writes a file.
 
-Lean's type system can enforce object-language invariants through indexed inductive types. For example, the following hypothetical scalar DSL makes mixed-type addition unrepresentable:
+We want to support both proofs about **every input to a compiler** and evidence about **one particular output**. The latter lets an untrusted optimizer use any search strategy it likes, provided we can independently check its result.
 
-```lean
-inductive ScalarTy where
-  | i32
-  | f32
+For a pure generator with explicit inputs, Lean's reduction rules define the reference result. A fast native implementation could supply candidate bytes together with a certificate. If a verified checker establishes that those bytes equal the reference result, we can leave the native implementation out of the trusted computing base for that claim. We still rely on the proof checker, the permitted axioms, and the specification itself.
 
-inductive Code : ScalarTy → Type where
-  | int   : Int32 → Code .i32
-  | float : Float32 → Code .f32
-  | addI  : Code .i32 → Code .i32 → Code .i32
-  | addF  : Code .f32 → Code .f32 → Code .f32
+Often the relationship we want is *refinement*. A specification can permit many behaviors, and the implementation must stay within those permissions while meeting any progress requirements. A numerical kernel might allow a bounded rounding error. An OS kernel might have to preserve isolation between security domains. A distributed protocol might have to make progress under explicit assumptions about failures and message delivery. Each needs its own semantics. Lean gives us a common language in which to express them.
+
+## What belongs in the library?
+
+This is the central research question. **Which parts of building a verified compiler can we reuse without dictating how the next language works?**
+
+Our approach is to build real applications and extract the parts that carry useful laws across domains. There is no required intermediate representation, backend, or sequence of passes. MLIR is one possible target. A language may also emit machine code directly or produce several related artifacts from one specification.
+
+The [Nix frontend](Nix/) gave us our first candidate. A package recipe needs the result of registering one derivation before it can describe the next. The shared library captures that pattern in [`Plan`](MetaCompilation/Plan.lean), a sequence of requests where each response determines the rest of the computation.
+
+The same plan can run against the real Nix store or a deterministic model in a test. Lean proves that interpreting two composed plans agrees with sequencing their interpretations. Store paths, build strings, and derivation rules all stay in the Nix project.
+
+The test for the next application is whether it becomes easier to build and verify while retaining full control over its output.
+
+## Try it
+
+Run these commands from the repository root with the [pinned Lean toolchain](lean-toolchain).
+
+```sh
+lake build MetaCompilation
+lake build
+lake test
 ```
 
-The constructors encode typing rules; Lean checks their use. More sophisticated DSLs can encode contexts, resource permissions, tensor shapes, and proof obligations. Runtime control flow, binding, and memory safety must still be modelled explicitly in the object language.
+The first command builds the shared library alone. The others build the frontend and run tests without a Nix daemon.
 
-## Compilation by reduction
-
-The foundational execution model is logical computation, not native execution of a metacompiler binary.
-
-A pure Lean definition computes an artifact as data. For example:
-
-```lean
--- x86-64: mov eax, 42; ret
--- These bytes assume the usual little-endian instruction encoding.
-def artifactBytes : List UInt8 :=
-  [0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3]
-
-#reduce artifactBytes
-```
-
-A more substantial definition could construct the same bytes through instruction selection, register allocation, and machine-code encoding. A proof can establish properties of that computation or of the resulting byte sequence.
-
-The intended verification model is to establish that a concrete artifact equals the result of the logical computation, or that it satisfies a separately specified correctness relation.
-
-```text
-Pure specification + generator
-              │
-              ▼
-       Logical computation
-              │
-              ▼
-       Artifact as data
-              │
-              ▼
-       Serialized artifact
-```
-
-Native Lean execution may be used as an **untrusted accelerator**. Its output is a candidate, not an authority. An independent checker can validate the candidate through definitional equality, explicit proof terms, or domain-specific certificates with proven soundness. Certificates must be represented as computational data if they are to survive proof erasure.
-
-Logical reduction is the reference model; efficient verified evaluation, reflection, and proof-producing computation are possible future execution strategies. The framework should not tie its semantics to any one evaluator.
-
-### Trust boundary
-
-This architecture does not eliminate trust. A reliable implementation must account for the proof checker's executable implementation, the foundations and permitted axioms, the intended specification, and the correspondence between logical artifacts and actual emitted bytes.
-
-Using an independently implemented or verified kernel can reduce trust in Lean's native compilation pipeline, but source-level verification of a checker does not by itself verify the checker's machine code. Likewise, proving properties of emitted MLIR or assembly does not establish binary-level correctness through an unverified downstream toolchain. Such guarantees require verified lowering or validation of the actual final artifact against an appropriate semantics.
-
-Purity and totality constrain the **generator**, not its output. Generated programs may be nonterminating, stateful, concurrent, or effectful.
-
-## Scope
-
-MetaCompilation is not intended to be a new general-purpose systems language, a replacement for LLVM or MLIR, a universal intermediate representation, or an automatic optimizer capable of discovering optimal implementations for arbitrary programs. Existing compiler infrastructure may be used wherever appropriate, without becoming foundational to the framework.
-
-The aim is to make language and compiler construction ordinary mathematical programming in Lean, with a high performance ceiling and an explicit trust model.
-
-## Initial research roadmap
-
-The following are proposed milestones, not completed features:
-
-1. Establish the minimal abstractions for representations, interpretations, and typed transformations.
-2. Develop a small intrinsically typed computational DSL and a direct machine-code or assembly backend.
-3. Develop a structurally different DSL, such as a document generator targeting HTML and Markdown, to test the generality of the abstractions.
-4. Define formal semantics and prove correctness of representative transformations; validate concrete outputs independently of native generator execution.
-5. Explore reusable binding, substitution, effect and resource abstractions, and optional MLIR integration.
-6. Measure logical evaluation performance and investigate verified or proof-producing acceleration.
-
-## Related work
-
-MetaCompilation builds on ideas from staged programming, typed embeddings, algebraic semantics, and verified compilation. Relevant starting points include:
-
-- [Lightweight Modular Staging](https://scala-lms.github.io/) — staged DSLs and optimizing compiler libraries.
-- [MetaOCaml](https://okmij.org/ftp/ML/MetaOCaml.html) — typed multi-stage programming.
-- [Staged Compilation with Two-Level Type Theory](https://arxiv.org/abs/2209.09729) — dependent types and staging.
-- [Tagless-final embeddings](https://okmij.org/ftp/tagless-final/) — compositional language interfaces and interpretations.
-- [A Type and Scope Safe Universe of Syntaxes with Binding](https://arxiv.org/abs/2001.11001) — generic typed syntax and binding infrastructure.
-- [Compiling to Categories](https://conal.net/papers/compiling-to-categories/) — categorical compilation and interpretation.
-- [Lean-MLIR](https://github.com/opencompl/lean-mlir) — formal reasoning about SSA representations and transformations in Lean.
-- [CakeML](https://cakeml.org/) — verified compilation and proof-grounded bootstrapping.
-
----
-
-**Compilers are mathematical objects. Compilation is computation.**
+For an end-to-end example, read the [GNU Hello package definition](Nix/Examples/Hello.lean) and follow the [Nix build instructions](Nix/README.md). Lean constructs the fetch and build recipes directly. Nix computes the store paths, writes the `.drv` files, and runs the build. The current proofs cover specific properties of plans, dependency tracking, and local validation. JSON encoding and build execution remain outside those proofs.
