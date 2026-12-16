@@ -1,18 +1,24 @@
-# Metacompilation
+# MetaCompilation
 
 **Compilation as computation in dependent type theory.**
 
-Metacompilation is a proposed general-purpose framework in Lean 4 for defining languages, specifying semantics, composing transformations, and generating artifacts through pure, dependently typed computation.
+MetaCompilation is a proposed general-purpose framework in Lean 4 for defining languages, specifying semantics, composing transformations, and generating artifacts through pure, dependently typed computation.
 
 The objective is to maximize **expressiveness, control over generated artifacts, and achievable target performance**, while minimizing the trusted computing base. Familiar syntax, a shallow learning curve, and fast compilation are secondary objectives.
 
 There is no privileged object language, intermediate representation, or backend. Machine code, MLIR, HTML, Markdown, Nix expressions, hardware descriptions, and other structured artifacts are all potential targets.
 
-> **Status:** Design and research. The interfaces and examples below illustrate the intended architecture, not an implemented API.
+> **Status** — Research prototype. The Nix frontend below is implemented. The broader framework interfaces and compiler examples are design sketches.
+
+## Library and first application
+
+[MetaCompilation](MetaCompilation/) contains the domain-independent Lean library. Its first abstraction, [Plan](MetaCompilation/Plan.lean), describes pure programs of requests with continuations. The library proves that interpreting composed plans respects sequencing. Build it independently with `lake build MetaCompilation`.
+
+[Nix](Nix/README.md) is a separate Lake target in this workspace. It specializes `Plan` to build recipes, models store derivations, and registers them directly through Nix. Its first package is [GNU Hello](Nix/Examples/Hello.lean). Run `lake build` and `lake test` from the repository root to build the project and run the daemon-free tests.
 
 ## Motivation
 
-Conventional programming languages must reconcile high-level abstraction, runtime representation, metaprogramming, and efficient execution within a single language and compiler. Metacompilation separates these concerns.
+Conventional programming languages must reconcile high-level abstraction, runtime representation, metaprogramming, and efficient execution within a single language and compiler. MetaCompilation separates these concerns.
 
 Lean is the metalanguage. Its types, functions, inductive families, pattern matching, and proofs describe and construct artifacts. The generated artifact has its own semantics and execution model, if any.
 
@@ -77,7 +83,7 @@ The project accepts conceptual complexity where it buys expressive power or cont
         Types · Functions · Proofs
                        │
                        ▼
-              Metacompilation
+              MetaCompilation
     Representations · Semantics · Passes
                        │
           ┌────────────┼────────────┐
@@ -153,7 +159,7 @@ Purity and totality constrain the **generator**, not its output. Generated progr
 
 ## Scope
 
-Metacompilation is not intended to be a new general-purpose systems language, a replacement for LLVM or MLIR, a universal intermediate representation, or an automatic optimizer capable of discovering optimal implementations for arbitrary programs. Existing compiler infrastructure may be used wherever appropriate, without becoming foundational to the framework.
+MetaCompilation is not intended to be a new general-purpose systems language, a replacement for LLVM or MLIR, a universal intermediate representation, or an automatic optimizer capable of discovering optimal implementations for arbitrary programs. Existing compiler infrastructure may be used wherever appropriate, without becoming foundational to the framework.
 
 The aim is to make language and compiler construction ordinary mathematical programming in Lean, with a high performance ceiling and an explicit trust model.
 
@@ -170,7 +176,7 @@ The following are proposed milestones, not completed features:
 
 ## Related work
 
-Metacompilation builds on ideas from staged programming, typed embeddings, algebraic semantics, and verified compilation. Relevant starting points include:
+MetaCompilation builds on ideas from staged programming, typed embeddings, algebraic semantics, and verified compilation. Relevant starting points include:
 
 - [Lightweight Modular Staging](https://scala-lms.github.io/) — staged DSLs and optimizing compiler libraries.
 - [MetaOCaml](https://okmij.org/ftp/ML/MetaOCaml.html) — typed multi-stage programming.
