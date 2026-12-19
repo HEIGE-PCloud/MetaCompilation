@@ -161,7 +161,7 @@ private def testPackageSet (dir : StoreDir) : IO Unit := do
 
   compare pkgs.hello (Nixpkgs.hello tools)
   compare pkgs.pigz (Nixpkgs.Compression.withZlib tools (·.pigz))
-  compare (pkgs.select []) (pure [])
+  compare (pkgs.select []) (pure ([] : List Output))
   compare (pkgs.select [.pigz, .optipng, .pigz]) do
     Nixpkgs.Compression.withZlib tools fun c => do
       let pig ← c.pigz
@@ -184,6 +184,53 @@ private def testPackageSet (dir : StoreDir) : IO Unit := do
   let cycle := pkgs.withPackage .zlib [.pigz] (fun _ => pure)
   check (!cycle.pigz.plan.isOk) "accepted dependency cycle through a package override"
   compare cycle.hello (Nixpkgs.hello tools)
+
+private def applications (pkgs : Nixpkgs.PackageSet) : Nixpkgs.Request pkgs (Output × Output) := do
+  return (← pkgs.pigz, ← pkgs.optipng)
+
+private def testRequests (dir : StoreDir) : IO Unit := do
+  let tools := Nixpkgs.StdEnv.ofPaths "x86_64-linux" (← path "bash") (← path "stdenv")
+  let pkgs := Nixpkgs.PackageSet.ofStdEnv dir tools
+  let run {α : Type} (plan : Plan α) := (plan.run (recordRegistration dir)).run []
+
+  -- The first two packages come from a helper. Reuse both a root and its
+  -- transitive input, then mix a batch with the individual requests.
+  let block := pkgs.plan do
+    let (pig, opt) ← applications pkgs
+    let z ← pkgs.zlib
+    let again ← pkgs.pigz
+    let batch ← pkgs.select [.libpng, .optipng, .zlib]
+    return [pig, opt, z, again] ++ batch
+  let batch ← IO.ofExcept ((pkgs.select
+    [.pigz, .optipng, .zlib, .pigz, .libpng, .optipng, .zlib]).plan)
+  let expected ← run batch
+  for _ in [:2] do
+    let (result, trace) ← run block
+    check (trace.length == 8) "expected one fetch and build per package"
+    check ((← IO.ofExcept result, trace) == expected) "sharing changed results or registrations"
+
+  -- The choice of the second request is made after the first returns.
+  let choose (p : Nixpkgs.PackageSet) := p.plan do
+    let z ← p.zlib
+    if z.name == "dev" then p.pigz else p.optipng
+  let dev : Output := {
+    drv := ← IO.ofExcept (← path "import.drv").asDrv, name := "dev", out := ← path "import-dev"
+  }
+  let (result, trace) ← run (choose (pkgs.withOutput .zlib dev))
+  check ((← IO.ofExcept result, trace) == (← run (Nixpkgs.pigz tools dev)))
+    "overridden dependency was lost or the unused branch ran"
+  let (result, trace) ← run (choose pkgs)
+  check ((← IO.ofExcept result, trace) == (← run (← IO.ofExcept pkgs.optipng.plan)))
+    "dynamic selection repeated zlib or leaked a previous run"
+
+  -- A late graph error must preserve its diagnostic and stop the block.
+  let broken := pkgs.withPackage .zlib [.pigz] (fun _ => pure)
+  let (failure, trace) ← run (broken.plan do
+    let _ ← broken.hello
+    let _ ← broken.pigz
+    broken.hello)
+  let .error message := failure | throw (IO.userError "late cycle was ignored")
+  check (trace.length == 2 && message.contains "pigz → zlib → pigz") "wrong late error"
 
 /-- Compare complete recipe traces and returned outputs to hand-wired Lean
 plans. No Nix evaluation or store registration takes place. -/
@@ -383,6 +430,7 @@ public def main (args : List String) : IO Unit := do
     testHello dir
     testComposition dir
     testPackageSet dir
+    testRequests dir
     testGraph dir
     testImport dir
   testSpec

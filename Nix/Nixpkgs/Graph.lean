@@ -62,6 +62,17 @@ where
     | .empty, acc => acc
     | .push prev name _ _, acc => go prev (name :: acc)
 
+/-- Pair every scheduled name with its actual output slot, visiting the
+newest first. This includes nodes used only as dependencies. -/
+def foldOutputs (s : Schedule n) (values : Vector Output n)
+    (init : α) (f : α → String → Output → α) : α :=
+  go s (Nat.le_refl n) init
+where
+  go {m : Nat} : Schedule m → m ≤ n → α → α
+    | .empty, _, acc => acc
+    | .push prev name _ _, h, acc =>
+      go prev (Nat.le_of_succ_le h) (f acc name (values.get ⟨_, h⟩))
+
 /-- Thread the continuation backwards through the schedule so that plan
 construction does not repeatedly traverse the already assembled prefix. -/
 def emit : Schedule n → (Vector Output n → Plan α) → Plan α

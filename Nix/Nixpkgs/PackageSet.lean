@@ -1,5 +1,6 @@
 module
 
+public import Std.Data.HashMap
 public import Nix.Eval
 public import Nix.Store
 public import Nixpkgs.Interop
@@ -48,11 +49,13 @@ public def packages (tools : StdEnv) : Graph := fun key =>
   | .optipng => some (recipe tools [.zlib, .libpng] optipng)
   | _ => none
 
-/-- Selecting packages is pure. Registration is a separate IO operation. -/
+/-- Standalone selections can still be compiled and registered individually. -/
 public structure Selection (α : Type) where
   private mk ::
   dir : StoreDir
-  plan : Except String (Plan α)
+  private compile : Unit → Except String (Plan α)
+
+public def Selection.plan (s : Selection α) := s.compile ()
 
 public def Selection.register (s : Selection α) : IO α := do
   (← IO.ofExcept s.plan).run (Nix.register s.dir)
@@ -64,7 +67,40 @@ public structure PackageSet where
   tools : StdEnv
   private graph : Graph
 
+private abbrev Cache := Std.HashMap String Output
+
+/-- A computation scoped to one immutable package set. A later request can
+depend on any earlier result. The index prevents mixing configurations. -/
+public structure Request (pkgs : PackageSet) (α : Type) where
+  private mk ::
+  private build : StateT (Std.HashMap String Output) (ExceptT String Plan) α
+
+@[no_expose] public instance {p : PackageSet} : Monad (Request p) where
+  pure a := ⟨pure a⟩
+  bind a f := ⟨a.build >>= fun x => (f x).build⟩
+
+/-- A package selection has both a standalone plan and a deferred request.
+Lean lifts it into the surrounding registration block at each bind. -/
+public structure PackageSelection (p : PackageSet) (α : Type) extends Selection α where
+  private mk ::
+  private request : Request p α
+
+public instance {p : PackageSet} {α : Type} : CoeOut (PackageSelection p α) (Selection α) :=
+  ⟨PackageSelection.toSelection⟩
+
+@[no_expose] public instance {p : PackageSet} : MonadLift (PackageSelection p) (Request p) where
+  monadLift s := s.request
+
 namespace PackageSet
+
+/-- Compile the block to a pure plan. A later request may fail to resolve
+after the store has supplied outputs to the earlier continuation. -/
+public def plan (p : PackageSet) (body : Request p α) : Plan (Except String α) :=
+  (body.build.run' {}).run
+
+/-- Register the requested packages, sharing each dependency within this run. -/
+public def register (p : PackageSet) (body : Request p α) : IO α := do
+  IO.ofExcept (← (p.plan body).run (Nix.register p.dir))
 
 public def ofStdEnv (dir : StoreDir) (tools : StdEnv) : PackageSet :=
   ⟨dir, tools, packages tools⟩
@@ -80,16 +116,38 @@ public def withPackage (p : PackageSet) (target : Target)
     (deps : List Target) (make : StdEnv → Builder deps.length) : PackageSet :=
   { p with graph := p.graph.insert target.name (recipe p.tools deps make) }
 
-/-- Select all targets in one compilation to share common dependencies. -/
-public def select (p : PackageSet) (targets : List Target) : Selection (List Output) :=
-  ⟨p.dir, (p.graph.compile (targets.map Target.name)).mapError toString⟩
+/-- A previously computed output cuts off traversal at that node. Keep all
+slots from the new schedule, including indirect dependencies. -/
+private def selection (p : PackageSet) (names : List String)
+    (pick : (program : Graph.Program) → Except String (Vector Output program.size → α)) :
+    PackageSelection p α :=
+  let compile (graph : Graph) := (graph.schedule names).mapError toString
+  let standalone : Selection α := ⟨p.dir, fun _ => do
+    let program ← compile p.graph
+    let project ← pick program
+    return program.schedule.emit fun vs => pure (project vs)⟩
+  let request : Request p α := ⟨do
+    let cache ← getThe Cache
+    let graph : Graph := fun name =>
+      match cache[name]? with
+      | some out => some (.imported out)
+      | none => p.graph name
+    let program ← ofExcept (compile graph)
+    let project ← ofExcept (pick program)
+    let values ← liftM (program.schedule.emit pure)
+    modifyThe Cache fun outputs => program.schedule.foldOutputs values outputs Std.HashMap.insert
+    return project values⟩
+  ⟨standalone, request⟩
 
-/-- Select a single package without making callers unpack a singleton list. -/
-public def get (p : PackageSet) (target : Target) : Selection Output :=
-  ⟨p.dir, do
-    let program ← (p.graph.schedule [target.name]).mapError toString
+/-- Resolve all targets before running the first recipe of this selection. -/
+public def select (p : PackageSet) (targets : List Target) : PackageSelection p (List Output) :=
+  selection p (targets.map Target.name) fun program =>
+    pure fun vs => program.targets.map vs.get
+
+public def get (p : PackageSet) (target : Target) : PackageSelection p Output :=
+  selection p [target.name] fun program => do
     let [i] := program.targets | throw "expected one package result"
-    return program.schedule.emit fun vs => pure (vs.get i)⟩
+    return fun vs => vs.get i
 
 public def hello (p : PackageSet) := p.get .hello
 public def zlib (p : PackageSet) := p.get .zlib

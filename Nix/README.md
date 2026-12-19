@@ -18,24 +18,36 @@ lake test
 
 ## Use the package set
 
-Save this as `Packages.lean` and run `lake env lean --run Packages.lean`. It registers three packages and prints their derivation paths. Use `nix build` to realize the outputs. The example uses a trusted local `<nixpkgs>` expression to obtain the build environment.
+Use `pkgs.register do` to share dependencies across a computation. Save this as `Packages.lean` and run `lake env lean --run Packages.lean`. It registers pigz, OptiPNG and their dependencies, then prints three derivation paths. Use `nix build` to realize the outputs.
 
 ```lean
 import Nixpkgs
+open Nix Nixpkgs
+
+def apps (pkgs : PackageSet) : Request pkgs (Output × Output) := do
+  return (← pkgs.pigz, ← pkgs.optipng)
 
 def main : IO Unit := do
   let pkgs ← Nixpkgs.fromExpr "(import <nixpkgs> {}).stdenv" (impure := true)
-  let hello ← pkgs.hello.register
-  IO.println (hello.drv.val.path pkgs.dir)
-  for out in ← (pkgs.select [.pigz, .optipng]).register do
-    IO.println (out.drv.val.path pkgs.dir)
+  let (pigz, png, lib) ← pkgs.register do
+    let (pigz, png) ← apps pkgs
+    let lib ← pkgs.zlib
+    return (pigz, png, lib)
+  for output in [pigz, png, lib] do
+    IO.println (output.drv.val.path pkgs.dir)
 ```
 
-[PackageSet](Nixpkgs/PackageSet.lean) remembers the store directory and build environment. If you already have both, use `Nixpkgs.PackageSet.ofStdEnv dir tools`. Single selections include `pkgs.hello`, `pkgs.zlib`, `pkgs.pigz`, `pkgs.libpng` and `pkgs.optipng`.
+The first request for pigz registers zlib. Both the OptiPNG branch and the later explicit request for zlib reuse that output. Each block starts fresh. For helpers, give the result type `Request pkgs α` so Lean knows which package set supplies the dependencies. The type also prevents accidentally mixing two configurations in one block.
 
-- `pkgs.pigz.plan` returns an `Except String (Plan Output)` without contacting Nix. You can run it with your own recipe handler.
-- `pkgs.pigz.register` runs that plan against the store and returns one `Output`.
-- `pkgs.select [.pigz, .optipng]` plans both applications together. They share one zlib registration. Results preserve request order, including duplicates. Separate calls to `register` can repeat work.
+[PackageSet](Nixpkgs/PackageSet.lean) remembers the store directory and build environment. If you already have both, use `Nixpkgs.PackageSet.ofStdEnv dir tools`. The available packages are `pkgs.hello`, `pkgs.zlib`, `pkgs.pigz`, `pkgs.libpng` and `pkgs.optipng`.
+
+### Choosing how to run requests
+
+- A single `pkgs.pigz.register` returns an `Output`. Separate calls to `register` can repeat work.
+- A `pkgs.register do` block can branch on earlier outputs. It compiles each request as it is reached, reusing resolved nodes by name. If a later request has a missing dependency or a cycle, earlier registrations remain in the store.
+- `pkgs.select [.pigz, .optipng]` checks the full selection before its first registration. It preserves order and duplicates. Use `.register` on the selection, or bind it inside a block to share work with other requests.
+
+For pure interpretation, `pkgs.pigz.plan` returns `Except String (Plan Output)`. A whole block such as `pkgs.plan (apps pkgs)` returns `Plan (Except String (Output × Output))` because an error can depend on an earlier response. Both support deterministic recipe handlers without a Nix store.
 
 ### Add a package
 
@@ -192,9 +204,11 @@ def inspect (tools : StdEnv) : Except Graph.Error (List String) := do
 ```
 
 1. `Graph.schedule` looks up only reachable nodes, traversing targets and dependency lists from left to right. Missing names and cycles report the offending path before any recipe is registered. The reachable graph must be finite. The example schedules `[zlib, pigz, libpng, optipng]` with result slots `[1, 3, 0, 1]`.
-2. `Program.toPlan` emits a single plan. Each scheduled node receives outputs from earlier slots. A node may issue multiple requests, such as a fetch and a build, or none for an imported output. Sharing is by node name within this compilation. Two different names can run the same recipe twice.
+2. `Program.toPlan` emits a single plan. Each scheduled node receives outputs from earlier slots. A node may issue multiple requests, such as a fetch and a build, or none for an imported output. Sharing is by node name. Two different names can run the same recipe twice.
 
-`Graph.compile` combines these stages. The graph describes dependencies between package functions. Dependencies within a function, such as the source fetch, remain in its plan. An optional Nix evaluation to obtain the environment precedes graph compilation.
+`Graph.compile` combines these stages. Within a registration block, the compiler records each scheduled name and its corresponding output slot. Subsequent requests treat cached outputs as imported leaves, so traversal stops at previously resolved dependencies.
+
+The graph describes dependencies between package functions. Dependencies within a function, such as the source fetch, remain in its plan. An optional Nix evaluation to obtain the environment precedes graph compilation.
 
 Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. Reachability, absence of duplicate scheduling and correctness of graph lookup are not yet formally proved. The caller remains responsible for selecting compatible outputs.
 
