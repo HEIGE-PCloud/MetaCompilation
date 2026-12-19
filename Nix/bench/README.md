@@ -25,25 +25,45 @@ Nix/bench/run.sh --stdenv --runs 15 --warmups 2 --json .lake/stdenv-results.json
 
 The [final environment](stdenv.nix) forces `pkgs.stdenv.drvPath` on
 `aarch64-darwin`. On an Apple M1 Pro with macOS 27.2.1 and Nixpkgs
-`478c8314`, all [120 measured runs](results/apple-m1-pro-stdenv.json) returned
+`478c8314`, all [120 measured runs at `3b9ddf5`](results/apple-m1-pro-stdenv-unified.json) returned
 `lsa5sl7w9m7f4525psk05a82brq95zz1-stdenv-darwin.drv`. A separate run of
 `python3 -B Nix/bench/stdenv.py` confirmed that all 503 derivations generated
 by Lean matched the local reference files byte for byte.
 
 | Implementation | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Nix wall / wall |
 | --- | ---: | ---: | ---: | ---: |
-| iets 0.4.1, 4 workers | 101.33 | 258.74 | 112.5 | 4.59× |
-| Lean 4.36.0 | 168.13 | 165.51 | 40.8 | 2.77× |
-| iets 0.4.1, 1 worker | 172.02 | 169.89 | 88.0 | 2.70× |
-| Brix 0.1.0 | 288.66 | 285.11 | 132.0 | 1.61× |
-| fix 0.3.0, 4 workers | 293.18 | 992.14 | 187.3 | 1.59× |
-| fix 0.3.0, 1 worker | 451.57 | 447.71 | 150.8 | 1.03× |
-| Lix 2.95.4 | 457.86 | 450.17 | 151.4 | 1.02× |
-| Nix 2.35.6 | 465.02 | 460.09 | 123.9 | 1.00× |
+| iets 0.4.1, 4 workers | 101.19 | 255.06 | 113.1 | 4.65× |
+| iets 0.4.1, 1 worker | 172.29 | 170.16 | 88.0 | 2.73× |
+| Lean 4.36.0 | 180.70 | 178.00 | 46.2 | 2.60× |
+| Brix 0.1.0 | 288.06 | 285.45 | 132.0 | 1.63× |
+| fix 0.3.0, 4 workers | 292.44 | 997.77 | 189.2 | 1.61× |
+| fix 0.3.0, 1 worker | 452.81 | 449.19 | 150.4 | 1.04× |
+| Lix 2.95.4 | 461.30 | 452.00 | 150.8 | 1.02× |
+| Nix 2.35.6 | 470.03 | 464.39 | 123.5 | 1.00× |
 
-Four-worker iets had the shortest wall time. Lean used the least CPU time
-and peak memory. Lean and single-worker iets had similar wall times, with
-overlapping interquartile ranges of 166–171 ms and 167–177 ms respectively.
+The Nix expression selects just `stdenv.drvPath`. Lean constructs and links
+all 503 templates, then schedules the final environment. All 503 nodes are
+reachable, so the timer includes producing, serializing and hashing every
+derivation. The byte comparison runs separately.
+
+### Cost of the unified graph
+
+Lean took 168.13 ms in the [earlier benchmark](results/apple-m1-pro-stdenv.json)
+and 180.70 ms in this run. To compare the implementations under the same
+conditions, we also ran [20 pairs](results/apple-m1-pro-stdenv-pairs.json) of
+the Lean executables built from `e7026f2` and `3b9ddf5`. Each pair used fresh
+processes with the same pinned tree and `--stdenv`. The first executable
+alternated between pairs. Two warmup pairs were discarded.
+
+The median wall times were 170.27 ms before and 181.25 ms after. The new
+executable took longer in all 20 pairs, with a median within-pair increase
+of 11.31 ms (6.5%). Median peak RSS rose from 40.8 to 46.2 MiB. These figures
+compare the complete executables. They do not isolate the scheduler.
+
+Selecting `stage1.libpng` from `Darwin.finalGraph` still constructs all 503
+templates but schedules only 32. The standalone `--packages libpng` command
+constructs the 27 bootstrap templates and the 86 stage-1 templates. It runs
+the 27 bootstrap recipes plus five more for libpng and zlib.
 
 ## Stage-1 packages
 
