@@ -18,29 +18,27 @@ private def shareFetches (jobs : Plan α) : Plan α :=
     return o
   (jobs.run handle).run' []
 
-/-- Local patches and hooks used after the first compiler bootstrap. -/
+/-- All local inputs after the first compiler bootstrap. -/
 public structure FinalFiles where
-  shared : Stage1.Files
-  third : Stage3.Files
+  bootstrap : BootstrapFiles
   fourth : Stage4.Files
 
-public def FinalFiles.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m FinalFiles := do
-  return ⟨← Stage1.Files.collect add, ← Stage3.Files.collect add, ← Stage4.Files.collect add⟩
+public def FinalFiles.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
+    (text : String → String → m StorePath) : m FinalFiles := do
+  return ⟨← BootstrapFiles.collect add text, ← Stage4.Files.collect add⟩
 
-/-- Assemble the pinned final Darwin environment with explicit prerequisites
-for parts of the compiler and SDK bootstrap that have yet to be ported. -/
-public def finalPlan (dir : StoreDir) (src : Sources) (files : FinalFiles)
-    (inputs : Stage2.Inputs Output) :
+/-- From the bootstrap seeds to the final Darwin environment. Only source
+files and the logical store directory are inputs to the compiler. -/
+public def finalPlan (dir : StoreDir) (src : Sources) (files : FinalFiles) :
     Except String (Plan (Except String StdEnv)) := do
-  let ⟨shared, third, fourth⟩ := files
+  let ⟨f, fourth⟩ := files
   let bootstrap ← plan src
   return shareFetches <| ExceptT.run do
     let b ← ExceptT.mk bootstrap
-    let stage2 ← ofExcept (Stage2.plan dir src shared third fourth.pkgWrapper b inputs)
-    let (p, inherited) ← ExceptT.mk stage2
-    let stage3 ← ofExcept (Stage3.plan dir src shared third b p inherited)
-    let prev ← ExceptT.mk stage3
-    let stage4 ← ofExcept (Stage4.plan dir src shared fourth b prev)
-    ExceptT.mk stage4
+    let native ← ExceptT.mk (← ofExcept (Native.plan dir src f fourth.pkgWrapper b))
+    let x ← liftM (Stage2.xclang dir src f b native)
+    let second ← liftM (Stage2.plan dir src f b native x)
+    let third ← ExceptT.mk (Stage3.plan dir src f b native x second)
+    ExceptT.mk (← ofExcept (Stage4.plan dir src f.shared fourth b third))
 
 end Nixpkgs.Darwin

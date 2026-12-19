@@ -136,16 +136,18 @@ private def defaults {α : Type} (fields : List (String × α)) (value : α) :=
 /-- Stage 0 needs both conventions used by mkDerivation. Legacy builds
 receive shell strings, while structured builds receive typed JSON. -/
 def BuildEnv.legacy (e : BuildEnv) (name : String) (fields : Env)
-    (extra : List String := []) (script := e.src.defaultBuilder) (strict := false) : Plan Output :=
+    (extra : List String := []) (script := e.src.defaultBuilder) (strict := false)
+    (outputs := "out" :: extra) : Plan Output :=
   let env : Env := [
     ("stdenv", e.stdenv), ("__impureHostDeps", String.intercalate " " buildDeps),
     ("__darwinAllowLocalNetworking", ""), ("__propagatedImpureHostDeps", ""),
     ("__propagatedSandboxProfile", ""), ("__sandboxProfile", ""), ("__structuredAttrs", ""),
     ("strictDeps", if strict then "1" else ""), ("doCheck", ""), ("doInstallCheck", ""),
-    ("outputs", String.intercalate " " ("out" :: extra))]
+    ("outputs", String.intercalate " " outputs)]
+  let env := env.filter fun field => !(fields.map Prod.fst).contains field.1
   let job := plain name system (shell e.tools) ["-e", e.src.sourceEnv, script]
     (env ++ defaults fields "" ++ fields)
-  derivation { job with extraOutputs := extra }
+  derivation { job with extraOutputs := outputs.filter (· != "out") }
 
 def flag (b : Bool) : Attr := .literal (.bool b)
 def strings (xs : List String) : Attr := .array (xs.map fun (x : String) => .str x)

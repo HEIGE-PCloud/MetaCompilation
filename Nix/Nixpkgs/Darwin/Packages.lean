@@ -25,8 +25,31 @@ public def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Has
     ("nativeBuildInputs", paths (e.tools :: extraTools)), ("executable", flag false),
     ("preferHashedMirrors", flag false), ("preferLocalBuild", flag true), ("showURLs", flag false)]
   let mode := if recursive then [("recursiveHash", flag true)] else []
+  let fields := fields.filter fun field => !(extra.map Prod.fst).contains field.1
   e.structured name (fields ++ mode ++ extra) [("SSL_CERT_FILE", .str "/no-cert-file.crt")]
     (script := e.src.fetchBuilder) (fixed := some (if recursive then .nar else .flat, hash))
+
+/-- The pinned bootstrap uses both the original and the full-index patch utilities. -/
+public def fetchPatch (e : BuildEnv) (tool : Output) (url : String) (hash : Hash)
+    (name := "") (includes excludes : List String := []) (revert := false)
+    (relative := "") (decode := "cat") : Plan Output :=
+  -- lib.strings.escapeShellArg leaves only simple, nonempty arguments bare.
+  let escape (s : String) :=
+    if !s.isEmpty && s.toList.all (fun c => c.isAlphanum || ",._+:@%/-".contains c) then s
+    else "'" ++ s.replace "'" "'\\''" ++ "'"
+  let options (key : String) (xs : List String) :=
+    String.intercalate " " (xs.map fun x => key ++ " " ++ escape x)
+  let subdir := if relative.isEmpty then "" else "-p1 -i " ++ escape relative ++ "/'*'"
+  let strip := if relative.isEmpty then 0 else 1 + (relative.splitOn "/").length
+  let prefixes := if relative.isEmpty then "" else
+    "--addoldprefix=a/'' \\\n--addnewprefix=b/'' \\\n"
+  let normalize := (include_str "phases/fetch-patch.sh").replace "@decode@" decode
+    |>.replace "@escaped@" (escape decode) |>.replace "@relative@" subdir
+    |>.replace "@strip@" (toString strip) |>.replace "@prefix@" prefixes
+    |>.replace "@includes@" (options "-i" includes) |>.replace "@excludes@" (options "-x" excludes)
+  let reverse := if revert then "interdiff \"$out\" /dev/null > \"$tmpfile\"\nmv \"$tmpfile\" \"$out\"\n" else ""
+  let name := if name.isEmpty then (url.splitOn "/").getLast?.getD "" else name
+  e.fetch name [url] hash (postFetch := normalize ++ reverse) (extraTools := [tool])
 
 public def configFile (e : BuildEnv) (file : String) (hash : Hash) : Plan Output :=
   let rev := "948ae97ca5703224bd3eada06b7a69f40dd15a02"
@@ -50,29 +73,43 @@ runHook postFixup
     ("fixupPhase", .str fixup)])
 
 public def setupHook (e : BuildEnv) (name : String) (script : StorePath)
-    (subst : Env := []) (propagated : List Output := []) : Plan Output :=
+    (subst : Env := []) (propagated : List Output := [])
+    (propagatedAttrs : Attr := paths propagated) : Plan Output :=
   let command := nix!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
   let flags := String.join (subst.map fun x => " --subst-var " ++ x.1)
   let cmd := if subst.isEmpty then command else
     command ++ nix!"substitute {script} $out/nix-support/setup-hook{flags}\n"
   e.structured name (package name envVersion ++ [
     ("buildCommand", .str cmd), ("passAsFile", strings ["buildCommand"]),
-    ("propagatedBuildInputs", paths propagated)] ++ subst.map fun x => (x.1, .str x.2))
+    ("propagatedBuildInputs", propagatedAttrs)] ++ subst.map fun x => (x.1, .str x.2))
     (parallel := true)
 
-public def sdkSource (e : BuildEnv) : Plan Output :=
-  let url := "https://swcdn.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_macOSNMOS_SDK.pkg"
-  e.fetch "macOS-SDK-14.4" [url, "https://web.archive.org/web/20250211001355/" ++ url]
-    ⟨.sha256, "QozDiwY0Czc0g45vPD7G4v4Ra+3DujCJbSads3fJjjM=", by decide⟩
-    (recursive := true) (postFetch := include_str "phases/fetch-sdk.sh")
-    (extraTools := [e.tools, e.tools]) (extra := package "macOS-SDK" "14.4")
+public def sdkArchive (e : BuildEnv) (cpio pbzx : Output) (version url timestamp : String)
+    (hash : Hash) : Plan Output :=
+  let post := (include_str "phases/fetch-sdk.sh").replace "@version@" version
+  e.fetch ("macOS-SDK-" ++ version) [url, s!"https://web.archive.org/web/{timestamp}/{url}"] hash
+    (recursive := true) (postFetch := post)
+    (extraTools := [cpio, pbzx]) (extra := package "macOS-SDK" version)
 
-public def github (e : BuildEnv) (owner repo rev : String) (hash : Hash) : Plan Output :=
-  e.fetch "source" [s!"https://github.com/{owner}/{repo}/archive/{rev}.tar.gz"] hash
+public def sdk14 (e : BuildEnv) (cpio pbzx : Output) : Plan Output :=
+  let url := "https://swcdn.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_macOSNMOS_SDK.pkg"
+  e.sdkArchive cpio pbzx "14.4" url "20250211001355"
+    ⟨.sha256, "QozDiwY0Czc0g45vPD7G4v4Ra+3DujCJbSads3fJjjM=", by decide⟩
+
+public def sdkSource (e : BuildEnv) : Plan Output := e.sdk14 e.tools e.tools
+
+public def github (e : BuildEnv) (owner repo ref : String) (hash : Hash)
+    (tag := false) (legacyHash := false) (name := "source") (unpadded := false) : Plan Output :=
+  -- A fetcher's original SRI spelling is part of the derivation.
+  let sri := hash.sri.replace "=" ""
+  let overrides : Attrs := if unpadded then [("hash", .str sri), ("outputHash", .str sri)] else []
+  let rev := if tag then "refs/tags/" ++ ref else ref
+  e.fetch name [s!"https://github.com/{owner}/{repo}/archive/{rev}.tar.gz"] hash
     (recursive := true) (postFetch := include_str "phases/fetch-headers.sh")
-    (downloadToTemp := true) (extra := [
+    (downloadToTemp := true) (extra := overrides ++ [
       ("extension", .str "tar.gz"), ("githubBase", .str "github.com"), ("owner", .str owner),
-      ("repo", .str repo), ("rev", .str rev), ("revCustom", .str rev), ("stripRoot", flag true)])
+      ("repo", .str repo), ("rev", .str rev), (if tag then "tag" else "revCustom", .str ref), ("stripRoot", flag true)])
+    (legacyHash := legacyHash)
 
 public def headerSource (e : BuildEnv) : Plan Output :=
   e.github "matthewbauer" "CoreSymbolication" "24c87c23664b3ee05dc7a5a87d647ae476a680e4"
@@ -89,15 +126,19 @@ public def sdkHook (e : BuildEnv) : Plan Output :=
     ("src", e.src.sdkHook), ("substitutions", "--subst-var-by sdkVersion '14 4'")]
     (script := e.src.substitute)
 
-public def appleSDK (e : BuildEnv) (src hook headers llvm : Output) : Plan Output :=
+public def buildSDK (e : BuildEnv) (src hook headers jq llvm : Output)
+    (propagate : BuildString := "") (extra : Attrs := []) : Plan Output :=
   let setup := Attr.str "platformPath=$out/Platforms/MacOSX.platform\nsdkpath=$platformPath/Developer/SDKs\n"
   let build := phase (include_str "phases/build-sdk.sh")
-    [("headers", headers), ("removePackages", e.src.removePackages)]
+    [("headers", headers), ("removePackages", e.src.removePackages), ("propagate", propagate)]
   e.structured "apple-sdk-14.4" (package "apple-sdk" "14.4" ++ [
     ("src", .str src), ("setupHooks", .array [.str e.src.role, .str hook]),
-    ("nativeBuildInputs", paths [e.tools, llvm]), ("dontConfigure", flag true),
+    ("nativeBuildInputs", paths [jq, llvm]), ("dontConfigure", flag true),
     ("preBuild", setup), ("preInstall", setup), ("buildPhase", .str build),
-    ("installPhase", .str (include_str "phases/install-sdk.sh"))])
+    ("installPhase", .str (include_str "phases/install-sdk.sh"))] ++ extra)
+
+public def appleSDK (e : BuildEnv) (src hook headers llvm : Output) : Plan Output :=
+  e.buildSDK src hook headers e.tools llvm
 
 public def expandParams (e : BuildEnv) (sdk : Option Output := none) : Plan Output :=
   let cc : BuildString := match sdk with

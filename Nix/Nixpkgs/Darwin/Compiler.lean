@@ -35,7 +35,7 @@ public structure WrapperTools where
   runtimeShell : Output
 
 private def wrapper (e : BuildEnv) (name : String) (files : WrapperFiles)
-    (sdk expand libc : Output) (install fixup : String) (vars : Env)
+    (sdk expand : Output) (libc : BuildString) (install fixup : String) (vars : Env)
     (tools : WrapperTools) (env : Attrs) (fields : Attrs := []) : Plan Output :=
   let substitutions := [("libSystem", (libc : BuildString))] ++ vars ++ files.substitutions
   let attrs : Attrs := [
@@ -53,29 +53,57 @@ private def wrapper (e : BuildEnv) (name : String) (files : WrapperFiles)
   e.structured (name ++ "-" ++ tools.version) (package name tools.version ++ attrs ++ fields)
     (env ++ common) (parallel := true)
 
-public def wrapBinutils (e : BuildEnv) (sdk expand libc binutils : Output)
+public def wrapBinutils (e : BuildEnv) (sdk expand : Output) (libc : Option Output) (binutils : Output)
     (tools : WrapperTools := ⟨e.tools, e.tools, "boot", e.tools⟩) : Plan Output :=
-  e.wrapper "cctools-binutils-darwin-wrapper" e.src.bintools sdk expand libc
-    (include_str "phases/install-bintools.sh") (include_str "phases/fixup-bintools.sh")
+  let linker := if libc.isSome then include_str "LLVM/dynamic-linker.sh" else ""
+  let fixup := (include_str "phases/fixup-bintools.sh").replace "@dynamic-linker@" linker
+  let lib : BuildString := match libc with | some o => o | none => ""
+  e.wrapper "cctools-binutils-darwin-wrapper" e.src.bintools sdk expand lib
+    (include_str "phases/install-bintools.sh") fixup
     [("binutils", binutils)] tools [
       ("wrapperName", .str "BINTOOLS_WRAPPER"), ("bintools_bin", .str binutils),
       ("darwinPlatform", .str "macos"), ("darwinSdkVersion", .str "14.4"),
-      ("dynamicLinker", .str "/usr/lib/dyld"), ("targetPrefix", .str "")]
+      ("dynamicLinker", .str (if libc.isSome then "/usr/lib/dyld" else "")), ("targetPrefix", .str "")]
 
-public def wrapClang (e : BuildEnv) (sdk expand libc binutils clang clangLib libcxx rt : Output)
-    (tools : WrapperTools := ⟨e.tools, e.tools, "boot", e.tools⟩) (program := "bootstrap-stage0-clang") :
-    Plan Output :=
+/-- compiler-rt is first built without a C library, then with libSystem and
+the previous compiler-rt's builtins. Only the final runtime ships share/. -/
+public structure Runtime where
+  libc : Output
+  libcxx : Output
+  rt : Output
+  builtinsOnly : Bool := false
+
+public def clangWrapper (e : BuildEnv) (sdk expand binutils clang : Output) (clangLib : BuildString)
+    (runtime : Option Runtime) (tools : WrapperTools) (program := "clang") : Plan Output :=
+  let (libc, libcxx, rt, deps, links) : BuildString × BuildString × BuildString × List Output × String :=
+    match runtime with
+    | none => ("", "", "", [], "echo  >> $out/nix-support/cc-cflags")
+    | some r =>
+      let links := if r.builtinsOnly then
+        r##"ln -s "@compilerRt@/lib" "$rsrc/lib"
+echo -rtlib=compiler-rt -Wno-unused-command-line-argument -B@compilerRt@/lib >> $out/nix-support/cc-cflags; echo  >> $out/nix-support/cc-ldflags"##
+        else include_str "LLVM/runtime-links.sh"
+      (r.libc, r.libcxx, r.rt, [r.libcxx, (r.rt.select? "dev").getD r.rt], links)
+  let withLib (s : String) := if runtime.isSome then s else ""
+  let fixup := (((include_str "phases/fixup-cc.sh").trimAsciiEnd.toString.replace "@libc-flags@"
+    (withLib (include_str "LLVM/libc-flags.sh"))).replace "@libcxx-ldflags@"
+    (withLib (include_str "LLVM/libcxx-ldflags.sh"))).replace "@runtime-links@" links
   let unsupported : BuildString := if tools.version == "boot" then
     "fortify3 pacret shadowstack stackclashprotection zerocallusedregs"
     else "fortify3 shadowstack pacret stackclashprotection"
   e.wrapper (program ++ "-wrapper") e.src.cc sdk expand libc
-    (include_str "phases/install-cc.sh") (include_str "phases/fixup-cc.sh")
+    (include_str "phases/install-cc.sh") fixup
     [("clang", clang), ("clangLib", clangLib), ("libcxx", libcxx), ("compilerRt", rt),
      ("unsupported", unsupported)] tools [
       ("wrapperName", .str "CC_WRAPPER"), ("NIX_MAIN_PROGRAM", .str program),
       ("bintools", .str binutils), ("cc", .str clang), ("darwinPlatformForCC", .str "macos"),
       ("isClang", flag true), ("isFlang", flag false), ("useMacroPrefixMap", flag true)] [
-      ("depsTargetTargetPropagated", paths [libcxx, (rt.select? "dev").getD rt]), ("dontCheckForBrokenSymlinks", flag true),
+      ("depsTargetTargetPropagated", paths deps), ("dontCheckForBrokenSymlinks", flag true),
       ("propagatedBuildInputs", paths [binutils]), ("isArocc", flag false), ("wrapper", .str e.src.ccWrapper)]
+
+public def wrapClang (e : BuildEnv) (sdk expand libc binutils clang clangLib libcxx rt : Output)
+    (tools : WrapperTools := ⟨e.tools, e.tools, "boot", e.tools⟩) (program := "bootstrap-stage0-clang") :
+    Plan Output :=
+  e.clangWrapper sdk expand binutils clang clangLib (some {libc, libcxx, rt}) tools program
 
 end Nixpkgs.Darwin.BuildEnv

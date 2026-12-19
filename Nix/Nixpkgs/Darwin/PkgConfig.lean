@@ -34,13 +34,16 @@ def unwrapped (c : Context) (patches : List StorePath) (iconv : Output) : Plan O
     ["out", "man", "doc"] (mainProgram "pkg-config" ++ [("NIX_CFLAGS_COMPILE", .str "-Wno-int-conversion")])
 
 /-- replaceVarsWith for the wrapper's shell-safe substitutions, in attribute order. -/
-private def replace (e : BuildEnv) (name : String) (src : StorePath) (vars : Env) : Plan Output :=
+def replace (e : BuildEnv) (name : String) (src : StorePath) (vars : Env)
+    (executable := false) : Plan Output :=
   let args := join " " (vars.map fun kv => nix!"--replace-fail @{kv.1}@ {kv.2}")
   let build := phase (include_str "phases/replace-vars.sh") [("substitutions", args)]
-  e.structured name [
+  let fields : Attrs := if executable then [("dir", .str "bin"), ("isExecutable", flag true)] else []
+  e.structured name (fields ++ [
     ("src", .str src), ("doCheck", flag true), ("dontUnpack", flag true),
     ("preferLocalBuild", flag true), ("allowSubstitutes", flag false),
-    ("buildPhase", .str build), ("checkPhase", .str (include_str "phases/check-vars.sh"))]
+    ("buildPhase", .str build), ("checkPhase", .str (include_str "phases/check-vars.sh"))])
+    (if executable then mainProgram name else [])
 
 def wrap (e : BuildEnv) (files : Files) (pkg expand : Output) (lite := false) : Plan Output := do
   let program := if lite then "pkgconf" else "pkg-config"

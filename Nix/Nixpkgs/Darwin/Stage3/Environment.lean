@@ -7,48 +7,34 @@ namespace Nixpkgs.Darwin.Stage3
 public section
 
 /-- Packages inherited by stage 4, including the unwrapped LLVM tools. -/
-structure Base (α : Type) where
-  sdk : α
-  cctools : α
-  ld64 : α
-  xml : α
-  openpam : α
-  xcbuild : α
-  binutils : α
-  libcxx : α
-  iconv : α
-  resolv : α
-  sbuf : α
-  util : α
-  adv : α
-  bmake : α
-  rt : α
-  clang : α
-  llvm : α
-  tblgen : α
-  cmake : α
-  ninja : α
+structure Packages where
+  sdk : Output
+  cctools : Output
+  ld64 : Output
+  xml : Output
+  openpam : Output
+  xcbuild : Output
+  binutils : Output
+  libcxx : Output
+  iconv : Output
+  resolv : Output
+  sbuf : Output
+  util : Output
+  adv : Output
+  bmake : Output
+  rt : Output
+  clang : Output
+  llvm : Output
+  tblgen : Output
+  cmake : Output
+  ninja : Output
 
-structure Inherited (α : Type) extends Base α where
-  bash : α
-  ncurses : α
-  gettext : α
-  zlib : α
-  libSystem : α
+  bash : Output
+  ncurses : Output
+  gettext : Output
+  zlib : Output
+  libSystem : Output
 
-/-- The preceding stage supplies a separate SDK without propagated inputs
-for Apple packages that the regular SDK itself depends on. -/
-structure Inputs (α : Type) extends Inherited α where
-  oldCc : α
-  oldSdk : α
-  oldMinimalSDK : α
-  oldFile : α
-  oldConfig : α
-  oldUpdate : α
-  oldLocale : α
-
-/-- Stage 3 rebuilds the tools used to construct the final environment. -/
-structure Packages extends Inherited Output where
   cups : Output
   bzip2 : Output
   coreutils : Output
@@ -66,10 +52,6 @@ structure Packages extends Inherited Output where
   config : Output
   update : Output
   locale : Output
-
-def environment (src : Sources) (seed : Output) (p : Inputs Output) (sdk : Option Output) :=
-  let previous : Transition := ⟨p.bash, p.oldFile, p.oldLocale, p.oldUpdate, p.oldConfig⟩
-  previous.make src seed "stage3" (sdk.map (p.oldCc, ·)) false
 
 def locale (fetch e : BuildEnv) (adv bmake : Output) : Plan Output := do
   let version := "118"

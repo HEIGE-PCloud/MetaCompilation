@@ -9,7 +9,7 @@ from pathlib import Path
 from compare import LEAN, expression, stage1_targets
 
 
-def reference_closure(roots, generated=None, external=frozenset()):
+def reference_closure(roots, generated=None):
     # These static Darwin derivations use the Derive([...],...) ATerm subset.
     # Follow only the inputDrvs field, never path-like text in shell scripts.
     pending = list(roots)
@@ -19,33 +19,27 @@ def reference_closure(roots, generated=None, external=frozenset()):
         if path in seen:
             continue
         seen.add(path)
-        if path in external:
-            continue
         try:
             reference = Path(path).read_bytes()
         except FileNotFoundError:
-            raise SystemExit(f"reference {path} unavailable locally, omit --bytes and --coverage for path comparison")
+            raise SystemExit(f"reference {path} unavailable locally for byte comparison")
         if generated is not None and generated.get(path) != reference:
             raise SystemExit(f"missing or byte-different derivation {path}")
         if not reference.startswith(b"Derive("):
             raise SystemExit(f"unsupported derivation format in {path}")
         inputs = ast.literal_eval(reference[6:].decode())[1]
         pending.extend(drv for drv, _ in inputs)
-    if external - seen:
-        raise SystemExit(f"unused external inputs {sorted(external - seen)}")
-    return seen - external
+    return seen
 
 
-def check_bytes(roots, trace, external=frozenset()):
+def check_bytes(roots, trace):
     generated = {}
     for line in trace:
         path, text = json.loads(line)
         if path in generated:
             raise SystemExit(f"duplicate producer {path}")
         generated[path] = text.encode()
-    if external.intersection(roots):
-        raise SystemExit("cannot import the target as a prerequisite")
-    seen = reference_closure(roots, generated, external)
+    seen = reference_closure(roots, generated)
     extra = generated.keys() - seen
     if extra:
         raise SystemExit(f"unexpected derivations {sorted(extra)}")

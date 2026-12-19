@@ -6,18 +6,7 @@ fi
 if [[ -f "$bintools/nix-support/dynamic-linker-m32" ]]; then
   ln -s "$bintools/nix-support/dynamic-linker-m32" "$out/nix-support"
 fi
-touch "$out/nix-support/libc-cflags"
-touch "$out/nix-support/libc-ldflags"
-echo "-B@libSystem@/lib/" >> $out/nix-support/libc-crt1-cflags
-include "-idirafter" "@libSystem@/include" >> $out/nix-support/libc-cflags
-
-echo "@libSystem@" > $out/nix-support/orig-libc
-echo "@libSystem@" > $out/nix-support/orig-libc-dev
-touch "$out/nix-support/libcxx-cxxflags"
-touch "$out/nix-support/libcxx-ldflags"
-include -cxx-isystem "@libcxx@/include/c++/v1" >> $out/nix-support/libcxx-cxxflags
-echo "-stdlib=libc++" >> $out/nix-support/libcxx-ldflags
-ccLDFlags=()
+@libc-flags@ccLDFlags=()
 ccCFlags=()
 if [ -e "@clangLib@/lib64" -a ! -L "@clangLib@/lib64" ]; then
   ccLDFlags+=("-L@clangLib@/lib64")
@@ -28,8 +17,7 @@ ccCFlags+=("-B@clangLib@/lib")
 
 echo "${ccLDFlags[*]}" >> $out/nix-support/cc-ldflags
 echo "${ccCFlags[*]}" >> $out/nix-support/cc-cflags
-echo "-L@libcxx@/lib" >> $out/nix-support/cc-ldflags
-export hardening_unsupported_flags="@unsupported@"
+@libcxx-ldflags@export hardening_unsupported_flags="@unsupported@"
 echo "-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" >> $out/nix-support/cc-cflags-before
 for flags in "$out/nix-support"/*flags*; do
   substituteInPlace "$flags" --replace-quiet $'\n' ' '
@@ -48,5 +36,4 @@ rsrc="$out/resource-root"
 mkdir "$rsrc"
 echo "-resource-dir=$rsrc" >> $out/nix-support/cc-cflags
 ln -s "@clangLib@/lib/clang/21/include" "$rsrc"
-ln -s "@compilerRt@/lib" "$rsrc/lib"
-ln -s "@compilerRt@/share" "$rsrc/share"
+@runtime-links@

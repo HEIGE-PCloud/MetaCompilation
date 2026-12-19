@@ -19,5 +19,5 @@ for libSystem in libSystem.B.tbd libSystem.B_asan.tbd; do
   llvm-readtapi --filetype=tbd-v4 usr/lib/$libSystem~ -o usr/lib/$libSystem
   rm usr/lib/$libSystem~
 done
-
+@propagate@
 runHook postBuild

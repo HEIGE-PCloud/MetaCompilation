@@ -501,17 +501,15 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
     return { o with siblings := [] }).run []
   check (!missing.isOk && withMissingLib.length < 27) "missing lib output should stop the bootstrap"
 
-/-- Supply opaque prerequisite identities. Every producer in the plan, including
-the final environment and its consumer, must lower without access to Nix. -/
+/-- Supply only source files and assign every recipe a fresh identity. Walking
+back from the returned environment must reach every job and no unknown inputs. -/
 private def testFinal (dir : StoreDir) : IO Unit := do
   let source (file : String) := path s!"source-{hash file}"
   let src ← Nixpkgs.Darwin.Sources.collect source (← path "mirrors-list") ""
-  let files ← Nixpkgs.Darwin.FinalFiles.collect source
+  let files ← Nixpkgs.Darwin.FinalFiles.collect source fun name text => source (name ++ text)
   let output (name : String) (extra : List String) : IO Output := do
     let siblings ← extra.mapM fun k => do return (k, ← path s!"{name}-{k}")
     return {drv := ← IO.ofExcept (← path s!"{name}.drv").asDrv, out := ← path name, siblings}
-  let inputs ← Nixpkgs.Darwin.Stage2.Inputs.collect fun key =>
-    output s!"external-{hash key}" ["dev", "lib", "bin", "libtool", "man", "xcrun", "doc"]
   let record (job : Recipe) : StateT (List Recipe) IO Output := do
     let d ← IO.ofExcept (job.lower dir)
     if dir.path != "/nix/store" then
@@ -519,11 +517,11 @@ private def testFinal (dir : StoreDir) : IO Unit := do
     let index := (← get).length
     modify (job :: ·)
     output s!"{index}-{job.name}" job.extraOutputs
-  let plan ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files inputs)
+  let plan ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files)
   let (result, jobs) ← (plan.run record).run []
   let env ← IO.ofExcept result
   let final :: _ := jobs | throw (IO.userError "empty final plan")
-  check (jobs.length == 211 && final.name == "stdenv-darwin") "unexpected final stdenv plan"
+  check (jobs.length == 503 && final.name == "stdenv-darwin") "unexpected final stdenv plan"
   let count (name : String) := (jobs.filter (·.name == name)).length
   check (count "bash-5.3p20" == 2 && count "bash-5.3.tar.gz" == 1 &&
     count "perl-5.42.3.tar.gz" == 1) "bootstrap variants must share their source"
@@ -536,15 +534,28 @@ private def testFinal (dir : StoreDir) : IO Unit := do
   let [.built bash "out"] := env.shell.inputs | throw (IO.userError "missing Bash")
   check (drv.val.base.endsWith "-stdenv-darwin.drv" && bash.val.base.endsWith "-bash-5.3p20.drv")
     "wrong final environment outputs"
+  -- The recording handler assigned indices in build order. Each reference
+  -- must point backwards to a producer in the same plan.
+  let mut needed := [drv]
+  let mut index := jobs.length
+  for job in jobs do
+    index := index - 1
+    let producer ← output s!"{index}-{job.name}" job.extraOutputs
+    check (needed.contains producer.drv) s!"unreachable producer {job.name}"
+    needed := needed.erase producer.drv
+    for input in job.inputs do
+      if let .built dep _ := input then
+        unless needed.contains dep do needed := dep :: needed
+  check needed.isEmpty "bootstrap depended on unknown or out-of-order producers"
   let hello ← IO.ofExcept (Nixpkgs.PackageSet.ofStdEnv dir env).hello.plan
   let (_, [pkg, _]) ← (hello.run record).run [] | throw (IO.userError "unexpected Hello plan")
   check (pkg.inputs.contains (.built drv "out") && pkg.inputs.contains (.built bash "out"))
     "consumer lost the final environment or shell"
-  let broken := { inputs with clang := { inputs.clang with siblings := [] } }
-  let invalid ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files broken)
-  let (failure, _) ← (invalid.run record).run []
-  let .error "Clang is missing its lib output" := failure
-    | throw (IO.userError "missing clang.lib went undetected")
+  let (failure, _) ← (plan.run fun job => do
+    let result ← record job
+    if job.name == "bootstrap-stage0-clang" then return {result with siblings := []}
+    return result).run []
+  check (!failure.isOk) "missing clang.lib went undetected"
 
 /-- A literal backslash followed by u0009 must survive Nix's JSON encoding.
 The dummy digest is only used to exercise the serializer. -/

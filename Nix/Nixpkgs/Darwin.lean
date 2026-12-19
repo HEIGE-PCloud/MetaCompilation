@@ -60,9 +60,11 @@ public structure Bootstrap where
   noCC : Output
   toolchain : Toolchain
   libSystem : Output
+  llvm : Output
   clang : Output
   libcxx : Output
   rt : Output
+  binutils : Output
   bintools : Output
   guess : Output
   sub : Output
@@ -74,9 +76,9 @@ public def Bootstrap.cc (b : Bootstrap) := b.toolchain.cc
 a compiler. The Clang wrapper needs both of the producer's named outputs. -/
 public def plan (src : Sources) : Except String (Plan (Except String Bootstrap)) := do
   let program ← ((graph src).schedule ["tools", "stage0", "noCC", "sdk", "expand", "libSystem",
-    "bintools", "clang", "libcxx", "rt", "locale", "update", "config", "guess", "sub"]).mapError toString
+    "bintools", "binutils", "llvm", "clang", "libcxx", "rt", "locale", "update", "config", "guess", "sub"]).mapError toString
   return do
-    let [tools, stage0, noCC, sdk, expand, libc, binutils, clang, libcxx, rt, locale, update, config, guess, sub]
+    let [tools, stage0, noCC, sdk, expand, libc, binutils, rawBin, llvm, clang, libcxx, rt, locale, update, config, guess, sub]
         ← program.toPlan | return .error "unexpected Darwin bootstrap selection"
     let some lib := clang.select? "lib" | return .error "bootstrap Clang is missing its lib output"
     let e : BuildEnv := ⟨src, tools, noCC⟩
@@ -85,8 +87,8 @@ public def plan (src : Sources) : Except String (Plan (Except String Bootstrap))
     let stage1 ← environment src tools "bootstrap-stage1-stdenv-darwin"
       (some toolchain)
     return .ok {
-      tools, stage0, noCC, toolchain, stage1, guess, sub, clang, libcxx, rt,
-      libSystem := libc, bintools := binutils }
+      tools, stage0, noCC, toolchain, stage1, guess, sub, llvm, clang, libcxx, rt,
+      libSystem := libc, bintools := binutils, binutils := rawBin }
 
 public def Bootstrap.packages (b : Bootstrap) (dir : StoreDir) : PackageSet :=
   .ofStdEnv dir { system, shell := shell b.tools, stdenv := b.stage1 }
