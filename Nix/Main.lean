@@ -5,17 +5,18 @@ import Nixpkgs
 
 open Nix
 
-private def usage := "usage: metacompilation (hello|zlib|pigz) [--impure] --expr STDENV_EXPR\n\
-  or: metacompilation (hello|zlib|pigz) SYSTEM BASH_STORE_PATH STDENV_STORE_PATH\n\
-  or: metacompilation eval [--impure] EXPR"
+private def usage := "usage: metacompilation PACKAGE [--impure] --expr STDENV_EXPR\n\
+  or: metacompilation PACKAGE SYSTEM BASH_STORE_PATH STDENV_STORE_PATH\n\
+  or: metacompilation eval [--impure] EXPR\n\
+  packages: hello, zlib, pigz, libpng, optipng"
 
 private def packagePlan (name : String) : Option (Nixpkgs.StdEnv → Plan Output) :=
   match name with
   | "hello" => some Nixpkgs.hello
   | "zlib" => some Nixpkgs.zlib
-  | "pigz" => some fun tools => do
-    let zlib ← Nixpkgs.zlib tools
-    Nixpkgs.pigz tools zlib
+  | "pigz" => some fun tools => Nixpkgs.Compression.withZlib tools (·.pigz)
+  | "libpng" => some fun tools => Nixpkgs.Compression.withZlib tools (·.libpng)
+  | "optipng" => some fun tools => Nixpkgs.Compression.withZlib tools (·.optipng)
   | _ => none
 
 public def main (args : List String) : IO Unit := do

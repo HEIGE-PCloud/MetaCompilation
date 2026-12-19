@@ -120,6 +120,49 @@ def main : IO Unit := do
   IO.println (result.drv.val.path dir)
 ```
 
+## Compose package sets
+
+[Compression](Nixpkgs/Compression.lean) is a Lean record of plans and a function. The constructor takes one zlib output and passes it to [pigz](Nixpkgs/Pigz.lean), [libpng](Nixpkgs/Libpng.lean) and [OptiPNG](Nixpkgs/Optipng.lean). OptiPNG also needs libpng. Leaving that argument open lets the caller change libpng after constructing the set.
+
+```text
+zlib ──┬──▶ pigz
+       ├──▶ libpng ──┐
+       └─────────────┴──▶ OptiPNG
+```
+
+The scope of a change follows from where you pass a value. Supply a different zlib when constructing the set to change every consumer. Copy one field to change only that package.
+
+```lean
+import Nixpkgs
+open Nix Nixpkgs
+
+def applications (pkgs : Compression) : Plan (Output × Output) := do
+  return (← pkgs.pigz, ← pkgs.optipng)
+
+def defaults (tools : StdEnv) :=
+  Compression.withZlib tools applications
+
+def allImportedZlib (tools : StdEnv) (dev : Output) :=
+  applications (compression tools dev)
+
+def onlyPigzImportedZlib (tools : StdEnv) (dev : Output) :=
+  Compression.withZlib tools fun pkgs =>
+    let other := compression tools dev
+    applications { pkgs with pigz := other.pigz }
+```
+
+Here `dev` is the imported zlib output from the previous example. Both versions can coexist in one plan. Selecting `pkgs.pigz` alone never registers libpng or OptiPNG. Sharing is explicit. Binding a plan once and passing its output shares the result. Running the same plan twice can issue the same registration requests twice.
+
+Lean proves that replacing `pigz` leaves the entire OptiPNG plan equal, and that setting `libpng := pure png` passes that exact output to OptiPNG without requesting another libpng build. These statements concern the wiring of the plans. The caller is responsible for selecting compatible outputs. The actual builds and upstream tests exercise the resulting binaries.
+
+The CLI also accepts `libpng` and `optipng` with the default Lean zlib.
+
+```sh
+drv=$(.lake/build/bin/metacompilation optipng --impure --expr '(import <nixpkgs> {}).stdenv')
+out=$(nix build --no-link --print-out-paths "$drv^out")
+"$out/bin/optipng" -version
+```
+
 ## Representation and validation
 
 [Path.lean](Nix/Path.lean) separates the [store directory and basename](https://nix.dev/manual/nix/2.35/store/store-path.html). `ValidBase` is a decidable proposition. A `StorePath` carries a basename and evidence of its syntactic validity. Rendering takes a `StoreDir`. A valid basename alone tells us nothing about whether the object exists or can be moved between stores.

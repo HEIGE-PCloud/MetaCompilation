@@ -82,9 +82,7 @@ private def testComposition (dir : StoreDir) : IO Unit := do
   let recordJob (job : Recipe) : StateT (List Recipe) IO Output := do
     modify (job :: ·)
     output job.name
-  let plan : Plan Output := do
-    let lib ← Nixpkgs.zlib tools
-    Nixpkgs.pigz tools lib
+  let plan := Nixpkgs.Compression.withZlib tools (·.pigz)
   let (result, [app, appSrc, lib, libSrc]) ← (plan.run recordJob).run []
     | throw (IO.userError "expected two fetches and two package builds")
   let zlib ← output lib.name
@@ -112,6 +110,36 @@ private def testComposition (dir : StoreDir) : IO Unit := do
   let producer ← IO.ofExcept ((inputDrvsJson lowered.drvs).getObjVal? zlib.drv.val.base)
   check (producer == json% {"outputs": ["dev", "out"], "dynamicOutputs": {}})
     "dropped a selected output"
+
+  -- Select both applications in a single scope. A single zlib fetch and
+  -- build serves pigz, libpng and OptiPNG.
+  let both (pkgs : Nixpkgs.Compression) : Plan (Output × Output) := do
+    return (← pkgs.pigz, ← pkgs.optipng)
+  let (_, [opt, _, png, _, pig, _, shared, _]) ←
+      ((Nixpkgs.Compression.withZlib tools both).run recordJob).run []
+    | throw (IO.userError "expected one shared zlib and three consumers")
+  let buildInputs (job : Recipe) : IO (List Input) := do
+    let some value := job.env.lookup "buildInputs" | throw (IO.userError "missing buildInputs")
+    return value.inputs
+  let z := Input.built zlib.drv "out"
+  let p := Input.built (← output png.name).drv "out"
+  check (shared.name == lib.name && pig.name == app.name) "changed default packages"
+  check ((← buildInputs pig) == [z]) "pigz lost shared zlib"
+  check ((← buildInputs png) == [z]) "libpng lost shared zlib"
+  check ((← buildInputs opt) == [p, z]) "OptiPNG lost libpng or zlib"
+
+  -- Imported outputs are already registered. Replace zlib throughout one
+  -- set, then borrow only its pigz plan for the other set.
+  let imported := Nixpkgs.compression tools dev
+  let localPkgs := Nixpkgs.compression tools zlib
+  let mixed := { localPkgs with pigz := imported.pigz }
+  let d := Input.built dev.drv "dev"
+  for (pkgs, pngZlib) in [(imported, d), (mixed, z)] do
+    let (_, [opt', _, png', _, pig', _]) ← ((both pkgs).run recordJob).run []
+      | throw (IO.userError "already supplied zlib was requested again")
+    check ((← buildInputs pig') == [d]) "pigz lost the imported dev output"
+    check ((← buildInputs png') == [pngZlib]) "wrong zlib scope for libpng"
+    check ((← buildInputs opt') == [p, pngZlib]) "wrong zlib scope for OptiPNG"
 
 private def testPaths (dir : StoreDir) : IO Unit := do
   let p ← path ".hidden-1"
