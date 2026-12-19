@@ -49,6 +49,35 @@ structure Hash where
 
 def Hash.sri (h : Hash) := h.algorithm.name ++ "-" ++ h.digest
 
+-- Hash.digest already carries a proof that the base64 is canonical.
+def Hash.bytes (hash : Hash) : ByteArray := Id.run do
+  let alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList
+  let mut bytes := ByteArray.empty
+  let mut acc := 0
+  let mut bits := 0
+  for ch in hash.digest.toList do
+    if ch == '=' then break
+    acc := acc * 64 + alphabet.idxOf ch
+    bits := bits + 6
+    if bits >= 8 then
+      bits := bits - 8
+      bytes := bytes.push (acc >>> bits).toUInt8
+      acc := acc % (1 <<< bits)
+  return bytes
+
+/-- Nix uses little-endian bytes and prints the most significant group first. -/
+def encodeNix32 (bytes : ByteArray) : String := Id.run do
+  let alphabet := "0123456789abcdfghijklmnpqrsvwxyz".toList.toArray
+  let count := (bytes.size * 8 + 4) / 5
+  let padded := bytes.push 0
+  let mut s := ""
+  for i in [:count] do
+    let bit := (count - 1 - i) * 5
+    let j := bit / 8
+    let word := padded[j]!.toNat + 256 * padded[j+1]!.toNat
+    s := s.push alphabet[(word >>> (bit % 8)) % 32]!
+  return s
+
 /-- Output forms in Nix 2.35. A derivation has one kind. Only 'out' can be
 fixed, and floating outputs share their hash algorithm. -/
 inductive Outputs where

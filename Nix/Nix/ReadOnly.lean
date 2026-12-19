@@ -23,39 +23,16 @@ private def hex (bytes : ByteArray) : String := Id.run do
 
 private def digest (c : Context) (s : String) := hex (c.sha256 s.toUTF8)
 
--- Hash.digest already carries a proof that the base64 is canonical.
-private def decode (hash : Hash) : ByteArray := Id.run do
-  let alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList
-  let mut bytes := ByteArray.empty
-  let mut acc := 0
-  let mut bits := 0
-  for ch in hash.digest.toList do
-    if ch == '=' then break
-    acc := acc * 64 + alphabet.idxOf ch
-    bits := bits + 6
-    if bits >= 8 then
-      bits := bits - 8
-      bytes := bytes.push (acc >>> bits).toUInt8
-      acc := acc % (1 <<< bits)
-  return bytes
-
--- XOR-fold to 160 bits, then print five-bit groups most significant first.
-private def nix32 (bytes : ByteArray) : String := Id.run do
-  let alphabet := "0123456789abcdfghijklmnpqrsvwxyz".toList.toArray
-  let mut folded := Array.replicate 21 (0 : UInt8)
+-- Store paths use the XOR-folded 160-bit digest.
+private def storeHash (bytes : ByteArray) : String := Id.run do
+  let mut folded := Array.replicate 20 (0 : UInt8)
   for i in [:bytes.size] do
     folded := folded.modify (i % 20) (· ^^^ bytes[i]!)
-  let mut s := ""
-  for i in [:32] do
-    let bit := (31 - i) * 5
-    let j := bit / 8
-    let word := folded[j]!.toNat + 256 * folded[j+1]!.toNat
-    s := s.push alphabet[(word >>> (bit % 8)) % 32]!
-  return s
+  return encodeNix32 ⟨folded⟩
 
 private def path (c : Context) (kind hash name : String) : Except String StorePath := do
   let bytes := c.sha256 s!"{kind}:sha256:{hash}:{c.dir.path}:{name}".toUTF8
-  StorePath.ofBase (nix32 bytes ++ "-" ++ name)
+  StorePath.ofBase (storeHash bytes ++ "-" ++ name)
 
 public def textPath (c : Context) (name text : String) (refs : List String := []) :=
   path c (String.intercalate ":" ("text" :: refs.eraseDups.mergeSort)) (digest c text) name
@@ -138,7 +115,7 @@ public def compute (c : Context) (job : Recipe) :
       unless h.algorithm == .sha256 && (mode == .nar || mode == .flat) do
         throw "only flat and NAR SHA-256 fixed outputs are supported"
       let method := if mode == .nar then "r:sha256" else "sha256"
-      let hash := hex (decode h)
+      let hash := hex h.bytes
       let payload := s!"fixed:out:{method}:{hash}:"
       let out ← liftM (if mode == .nar then path c "source" hash d.name
         else path c "output:out" (digest c payload) d.name)

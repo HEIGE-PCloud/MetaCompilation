@@ -26,6 +26,7 @@ inductive Input where
   | source (root : StorePath)
   | built (drv : DrvPath) (name : String)
   | deep (drv : DrvPath)
+  | missingOutput (drv : DrvPath) (name : String)
   deriving DecidableEq, Repr
 
 inductive Fragment where
@@ -77,6 +78,13 @@ def inputs (s : BuildString) : List Input :=
   List.mem_filterMap
 
 end BuildString
+
+/-- Resolve a named output when composing a recipe. Surface incompatible
+package overrides at lowering, before submitting the consumer. -/
+def Output.ref (o : Output) (name : String) : BuildString :=
+  match o.select? name with
+  | some selected => selected
+  | none => ⟨[.context (.missingOutput o.drv name)]⟩
 
 /-- Interpolation preserves references. Plain strings are always literal. -/
 macro "nix!" s:interpolatedStr(term) : term => do
@@ -152,6 +160,8 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
     throw "a builder, argument or environment value contains a NUL byte"
   let inputs := d.inputs
   for input in inputs do
+    if let .missingOutput drv name := input then
+      throw s!"{drv.val.base} has no known output '{name}'"
     if let .deep drv := input then
       throw s!"cannot lower deep derivation context for {drv.val.base} without its closure"
   let spec : DerivationSpec := {

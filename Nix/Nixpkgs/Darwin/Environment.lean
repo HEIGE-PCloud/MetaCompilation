@@ -61,11 +61,12 @@ structure Toolchain where
   config : Output
 
 def environment (src : Sources) (tools : Output) (name : String)
-    (next : Option Toolchain := none) : Plan Output :=
+    (next : Option Toolchain := none) (noCC := false) : Plan Output :=
   let hooks := src.hooks.map (fun (p : StorePath) => (p : BuildString))
   let (native, inputs, locale) : List BuildString × BuildString × BuildString := match next with
     | none => (hooks, "", "")
-    | some t => ([(t.updateConfig : BuildString), t.config] ++ hooks ++ [(t.cc : BuildString)], t.sdk,
+    | some t => ([(t.updateConfig : BuildString), t.config] ++ hooks ++
+        (if noCC then [] else [(t.cc : BuildString)]), (if noCC then "" else t.sdk),
         nix!"export PATH_LOCALE={t.locale}/share/locale\n")
   let preHook : BuildString := r##"# Don't patch #!/interpreter because it leads to retained
 # dependencies on the bootstrapTools in the final stdenv.
@@ -119,7 +120,8 @@ def package (pname version : String) : Attrs := [("pname", .str pname), ("versio
 
 def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
     (env : Attrs := []) (parallel := false) (script := e.src.defaultBuilder)
-    (fixed : Option (Method × Hash) := none) : Plan Output :=
+    (fixed : Option (Method × Hash) := none) (outputs := ["out"])
+    (outChecks : Attrs := []) : Plan Output :=
   let builder := shell e.tools
   let base : Attrs := [
     ("name", .str name), ("system", .str system), ("builder", .str builder),
@@ -127,11 +129,13 @@ def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
     ("__darwinAllowLocalNetworking", flag false), ("__propagatedImpureHostDeps", .array []),
     ("__propagatedSandboxProfile", strings [""]), ("__sandboxProfile", .str ""),
     ("strictDeps", flag true), ("doCheck", flag false), ("doInstallCheck", flag false),
-    ("outputs", strings ["out"]), ("outputChecks", .obj [("out", .obj [])]), ("env", .obj env)]
+    ("outputs", strings outputs), ("env", .obj env),
+    ("outputChecks", .obj (outputs.map fun o => (o, .obj (if o == "out" then outChecks else []))))]
+  let base := base.filter fun x => !(fields.map Prod.fst).contains x.1
   let jobs := if parallel then ["enableParallelBuilding", "enableParallelChecking",
     "enableParallelInstalling"].map (·, flag true) else []
   derivation {
-    name, system, builder, fixed
+    name, system, builder, fixed, extraOutputs := outputs.filter (· != "out")
     args := ["-e", e.src.sourceEnv, script]
     structuredAttrs := some (base ++ defaults fields (.array []) ++ fields ++ env ++ jobs)
   }

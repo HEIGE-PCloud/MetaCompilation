@@ -16,7 +16,35 @@ run can take several minutes to compile evaluators. The command reads the
 Nixpkgs revision and source hash from the same [Lean module](../Nixpkgs/Darwin/Sources.lean)
 as the bootstrap. No previously registered bootstrap derivations are required.
 
-## Apple M1 Pro results
+## Stage-1 packages
+
+```sh
+Nix/bench/run.sh --stage1 --runs 15 --warmups 2 --json .lake/stage1-results.json
+Nix/bench/run.sh --packages openssl file
+```
+
+The [stage-1 expression](stage1.nix) selects attributes from the package set that
+uses the first compiler-equipped environment. The runner checks every path in
+selection order. The full selection covers 13 roots and 87 distinct derivations.
+Run `python3 -B Nix/bench/check.py --bytes` separately to compare the entire
+closure when the reference files are already available locally.
+
+On the Apple M1 Pro, all 120 measured runs agreed on all 13 paths.
+These [stage-1 samples](results/apple-m1-pro-stage1.json) use 15 fresh processes
+per configuration after two warmups.
+
+| Implementation | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Nix wall / wall |
+| --- | ---: | ---: | ---: | ---: |
+| Lean 4.36.0 | 42.32 | 40.08 | 38.3 | 5.15× |
+| iets 0.4.1, 4 workers | 60.58 | 136.24 | 84.0 | 3.60× |
+| iets 0.4.1, 1 worker | 84.78 | 82.97 | 65.2 | 2.57× |
+| Brix 0.1.0 | 120.67 | 119.60 | 91.3 | 1.81× |
+| fix 0.3.0, 4 workers | 147.67 | 549.75 | 104.4 | 1.48× |
+| fix 0.3.0, 1 worker | 209.93 | 207.36 | 85.3 | 1.04× |
+| Nix 2.35.6 | 217.89 | 213.56 | 93.2 | 1.00× |
+| Lix 2.95.4 | 223.38 | 216.50 | 110.2 | 0.98× |
+
+## Bootstrap environment on Apple M1 Pro
 
 On macOS 27.2.1 with Nixpkgs `478c8314`, all 120 measured runs returned
 `2j1xw7g79nqb1p590g0hzclfn7dn8g3q-bootstrap-stage1-stdenv-darwin.drv`.
@@ -74,6 +102,7 @@ lake build bootstrapBench
 root=$(.lake/build/bin/bootstrapBench --source)
 .lake/build/bin/bootstrapBench "$root"
 .lake/build/bin/bootstrapBench "$root" --trace
+.lake/build/bin/bootstrapBench "$root" --packages openssl file --trace
 ```
 
 The optional trace prints a JSON pair of path and ATerm per recipe before

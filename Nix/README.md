@@ -39,13 +39,46 @@ To check compatibility, run the optional test with access to the Nix store.
 lake test -- --bootstrap
 ```
 
-Only the test evaluates the upstream Nix expressions. It finds stage 1 through the upstream bootstrap chain, registers it in a temporary store with the same logical store directory, and compares every file in its derivation closure to the Lean registrations. A missing, extra, renamed or byte-different derivation fails the test. No package build is required.
+The test evaluates the upstream Nix expressions. It finds stage 1 through the upstream bootstrap chain, registers it in a temporary store with the same logical store directory, and compares every file in its derivation closure to the Lean registrations. A missing, extra, renamed or byte-different derivation fails the test. No package build is required.
 
 The [shell phase templates](Nixpkgs/Darwin/phases/) and [mirror list](Nixpkgs/Darwin/mirrors-list) preserve upstream script text, including whitespace, under the [Nixpkgs license](Nixpkgs/Darwin/COPYING). The templates use named substitutions for references. Lean supplies the references and derives their input contexts as it constructs each recipe. The compatibility check covers this pin and configuration. It establishes neither a proof for arbitrary revisions nor reproducibility of realized outputs.
 
+### Select pinned stage-1 packages
+
+[Stage1.packages](Nixpkgs/Darwin/Stage1.lean) uses the first compiler-equipped environment to reproduce a subset of the packages needed by the Darwin `bootstrap-stage-xclang` environment. The 13 roots below share **87 derivations**, including the 27 above. They cover part of the path to the next compiler.
+
+* `zlib`, `libpng`, `xz`, `libiconvReal` and `openssl`
+* `gnum4`, `pkgconf-lite`, `coreutils`, `gnused`, `findutils` and `file`
+* `perl` and `bashNonInteractive`
+
+The same package set API supports individual and joint selections. For example, given the bootstrap results and source files, this plan shares zlib between libpng and Perl.
+
+```lean
+open Nix Nixpkgs Nixpkgs.Darwin
+
+def pngAndPerl (dir : StoreDir) (src : Sources) (files : Stage1.Files) (boot : Bootstrap) :
+    Except String (Plan (List Output)) :=
+  let pkgs := Stage1.packages dir src files boot
+  (pkgs.select [.libpng, ⟨"perl"⟩]).plan
+```
+
+[Perl](Nixpkgs/Darwin/Stage1/Perl.lean) has two variants. The first builds libxcrypt and the second uses it. Both depend on the same archive and the `dev` and `out` outputs of zlib. An override that lacks a required sibling output fails when lowering the consumer.
+
+To check a port on Apple Silicon, build the read-only executable and pass the upstream attribute names. With no names the checker selects all 13 roots.
+
+```sh
+lake build bootstrapBench
+python3 -B Nix/bench/check.py openssl
+python3 -B Nix/bench/check.py --bytes
+```
+
+[The checker](bench/check.py) compares the computed paths with a fresh upstream evaluation using a dummy store. The optional `--bytes` check walks existing local reference files and requires the entire closure to match byte for byte. It fails if any reference file is unavailable. Pass `--source /path/to/pinned/store/tree` to reuse a prefetched tree. Neither check registers or realizes the selected packages.
+
+For a new port, put the recipe and its source pins in a [stage-1 module](Nixpkgs/Darwin/Stage1/). Declare direct inputs in the [package set](Nixpkgs/Darwin/Stage1.lean) and any local patches in [Files.collect](Nixpkgs/Darwin/Stage1/Environment.lean). Keep variants that share a source or break a dependency cycle together. Check the new root on its own before testing the combined set.
+
 ### Compare evaluator speed
 
-Run `Nix/bench/run.sh` on Apple Silicon to compare the same stage-1 derivation path across Lean, Nix, Lix, Brix, iets and fix. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.
+Run `Nix/bench/run.sh` on Apple Silicon to compare the same stage-1 derivation path across Lean, Nix, Lix, Brix, iets and fix. Add `--stage1` for the 13 packages or `--packages openssl file` for a selection. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.
 
 ### Use the resulting environment
 

@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -18,15 +19,30 @@ LEAN = ".lake/build/bin/bootstrapBench"
 HERE = Path(__file__).resolve().parent
 
 
-def commands(tools, source, workload):
+STAGE1 = [
+    "zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
+    "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive",
+]
+
+
+def expression(source, packages):
+    template = "stage1.nix" if packages else "bootstrap.nix"
+    expr = (HERE / template).read_text().replace("<nixpkgs>", source)
+    if any(not re.fullmatch(r"[a-zA-Z0-9_+-]+", name) for name in packages):
+        raise ValueError("expected simple stage-1 attribute names")
+    names = " ".join(map(json.dumps, packages))
+    return f"({expr}) [ {names} ]" if packages else expr
+
+
+def commands(tools, source, workload, packages):
     # Brix requires a literal path in pure mode. Give everyone the same file.
-    workload.write_text((HERE / "bootstrap.nix").read_text().replace("<nixpkgs>", source))
+    workload.write_text(expression(source, packages))
     file = str(workload)
     cases = {
         "Nix": [tools["nix"], "--eval", "--strict", file],
         "Lix": [tools["lix"], "--eval", "--strict", file],
         "Brix": [tools["brix"], "eval", "--no-compiled-inputs", "-I", f"nixpkgs={source}", "--file", file],
-        "Lean": [LEAN, source],
+        "Lean": [LEAN, source] + (["--packages", *packages] if packages else []),
     }
     for workers in ("1", "4"):
         cases["iets w" + workers] = [
@@ -66,11 +82,15 @@ def measure(argv, env):
         }
 
 
-def compare(cases, env, runs, warmups):
+def compare(cases, env, runs, warmups, packages):
     reference, _ = measure(cases["Nix"], env)
-    if not reference.endswith("-bootstrap-stage1-stdenv-darwin.drv"):
+    paths = reference.split(",")
+    if packages:
+        if len(paths) != len(packages) or not all(p.endswith(".drv") for p in paths):
+            raise RuntimeError(f"unexpected Nix result {reference!r}")
+    elif not reference.endswith("-bootstrap-stage1-stdenv-darwin.drv"):
         raise RuntimeError(f"unexpected Nix result {reference!r}")
-    print("Target", reference, flush=True)
+    print("Targets", ", ".join(packages) if packages else reference, flush=True)
     samples = {label: [] for label in cases}
     rng = random.Random(42)
     for i in range(-warmups, runs):
@@ -102,22 +122,25 @@ def main():
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--json", type=Path)
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--stage1", dest="packages", action="store_const", const=STAGE1, default=[])
+    workload.add_argument("--packages", nargs="+", default=[])
     args = parser.parse_args(sys.argv[3:])
     if args.runs < 1 or args.warmups < 0:
         parser.error("need at least one run and nonnegative warmups")
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="", XDG_CACHE_HOME=tmp,
                    BRIX_DELEGATE_NIX="/usr/bin/false")
-        cases = commands(tools, source, Path(tmp) / "bootstrap.nix")
+        cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages)
         versions = {name: subprocess.check_output([path, "--version"], env=env,
                     text=True).strip().splitlines()[0] for name, path in tools.items()}
         versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()
         for name, version in versions.items():
             print(name, version, flush=True)
-        target, samples = compare(cases, env, args.runs, args.warmups)
+        target, samples = compare(cases, env, args.runs, args.warmups, args.packages)
     report(samples)
     if args.json:
-        results = dict(target=target, source=source, tools=tools, versions=versions,
+        results = dict(target=target, packages=args.packages, source=source, tools=tools, versions=versions,
                        platform=platform.platform(), warmups=args.warmups, samples=samples)
         args.json.write_text(json.dumps(results, indent=2) + "\n")
 

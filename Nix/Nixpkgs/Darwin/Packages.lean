@@ -5,14 +5,19 @@ public import Nixpkgs.Darwin.Environment
 open Nix
 namespace Nixpkgs.Darwin.BuildEnv
 
-private def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Hash)
+public def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Hash)
     (recursive := false) (postFetch := "") (downloadToTemp := false)
-    (extraTools : List Output := []) (extra : Attrs := []) : Plan Output :=
+    (extraTools : List Output := []) (extra : Attrs := []) (legacyHash := false) : Plan Output :=
   let vars := ["http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy"]
   let impure := vars ++ vars.map String.toUpper ++ ["NIX_SSL_CERT_FILE", "NIX_CURL_FLAGS",
     "NIX_HASHED_MIRRORS", "NIX_CONNECT_TIMEOUT"] ++ mirrorNames.map ("NIX_MIRRORS_" ++ ·)
-  let fields : Attrs := [
-    ("urls", strings urls), ("hash", .str hash.sri), ("outputHash", .str hash.sri),
+  let hashes : Attrs := if legacyHash then
+      let encoded := encodeNix32 hash.bytes
+      [("hash", .str (hash.algorithm.name ++ ":" ++ encoded)), ("outputHash", .str encoded),
+       ("outputHashAlgo", .str hash.algorithm.name)]
+    else [("hash", .str hash.sri), ("outputHash", .str hash.sri)]
+  let fields : Attrs := hashes ++ [
+    ("urls", strings urls),
     ("outputHashMode", .str (if recursive then "recursive" else "flat")),
     ("mirrorsListFile", .str e.src.mirrors), ("impureEnvVars", strings impure),
     ("curlOpts", .str ""), ("curlOptsList", .array []), ("nixpkgsVersion", .str "27.05"),
@@ -47,8 +52,9 @@ runHook postFixup
 public def setupHook (e : BuildEnv) (name : String) (script : StorePath)
     (subst : Env := []) (propagated : List Output := []) : Plan Output :=
   let command := nix!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
-  let cmd := subst.foldl (fun s x =>
-    s ++ nix!"substitute {script} $out/nix-support/setup-hook --subst-var {x.1}\n") command
+  let flags := String.join (subst.map fun x => " --subst-var " ++ x.1)
+  let cmd := if subst.isEmpty then command else
+    command ++ nix!"substitute {script} $out/nix-support/setup-hook{flags}\n"
   e.structured name (package name envVersion ++ [
     ("buildCommand", .str cmd), ("passAsFile", strings ["buildCommand"]),
     ("propagatedBuildInputs", paths propagated)] ++ subst.map fun x => (x.1, .str x.2))

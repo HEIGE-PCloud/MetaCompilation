@@ -92,6 +92,9 @@ public def plan (p : PackageSet) (body : Request p α) : Plan (Except String α)
 public def register (p : PackageSet) (body : Request p α) : IO α := do
   IO.ofExcept (← (p.plan body).run (Nix.register p.dir))
 
+public def ofGraph (dir : StoreDir) (tools : StdEnv) (graph : Graph) : PackageSet :=
+  ⟨dir, tools, graph⟩
+
 public def ofStdEnv (dir : StoreDir) (tools : StdEnv) : PackageSet :=
   ⟨dir, tools, packages tools⟩
 

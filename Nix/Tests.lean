@@ -450,6 +450,32 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
   let (_, trace) ← (pkg.run recordJob).run []
   check (trace.head?.any fun j => j.inputs.contains (.built b.stage1.drv "out") &&
     j.inputs.contains (.built b.tools.drv "out")) "package did not use the bootstrapped environment"
+  let files ← Nixpkgs.Darwin.Stage1.Files.collect (fun file => path (file.replace "/" "-"))
+  let stage1 := Nixpkgs.Darwin.Stage1.packages dir src files b
+  let targets := ["zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
+    "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive"]
+  let allTools ← IO.ofExcept (stage1.select (targets.map Nixpkgs.Target.mk)).plan
+  let (outputs, tools) ← (allTools.run recordJob).run []
+  check (outputs.length == targets.length && tools.length == 60) "unexpected stage-1 closure"
+  let perls := tools.filter (·.name == "perl-5.42.3")
+  check (perls.length == 2 && (tools.filter (·.name == "perl-5.42.3.tar.gz")).length == 1)
+    "Perl variants must share their source"
+  let zlib ← IO.ofExcept (← path "zlib-1.4.drv").asDrv
+  check (perls.all fun p => p.inputs.contains (.built zlib "dev") && p.inputs.contains (.built zlib "out"))
+    "Perl lost zlib headers or libraries"
+  let png ← IO.ofExcept stage1.libpng.plan
+  let (_, pngJobs) ← (png.run recordJob).run []
+  check (pngJobs.length == 5 && pngJobs.head?.any fun j =>
+    j.inputs.contains (.built zlib "dev") && !j.inputs.contains (.built zlib "out"))
+    "libpng selection must only pull zlib.dev and its own sources"
+  let overridden ← IO.ofExcept (stage1.withOutput .zlib b.tools).libpng.plan
+  let (_, badJobs) ← (overridden.run fun j => do
+    if j.name == "libpng-apng-1.6.59" then
+      modify (j :: ·)
+      return b.tools
+    recordJob j).run []
+  let some bad := badJobs.head? | throw (IO.userError "missing overridden consumer")
+  check (!(bad.lower dir).isOk) "missing dev output must fail lowering"
   let (missing, withMissingLib) ← (jobs.run fun j => do
     let o ← recordJob j
     return { o with siblings := [] }).run []
