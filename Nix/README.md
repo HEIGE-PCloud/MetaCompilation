@@ -7,7 +7,7 @@
 - [`import Nix`](Nix.lean) provides the eDSL and the store backend. [`Nix.Plan`](Nix/Plan.lean) describes a sequence of recipe requests. Each step receives an `Output` that later recipes can reference.
 - [`import Nixpkgs`](Nixpkgs.lean) provides the package set. [Package.lean](Nixpkgs/Package.lean) uses `Nix.Plan` to define `fetchurl`, `Package`, and `StdEnv.mkDerivation`. The choice of Bash, the `stdenv` setup script, and the build phases belongs here.
 
-[Main.lean](Main.lean) runs the plan returned by `Nixpkgs.hello` with `Nix.register`. [Tests.lean](Tests.lean) runs it with deterministic store responses. Both libraries can be built separately from the repository root.
+[Main.lean](Main.lean) chooses a package and runs its plan with `Nix.register`. [Tests.lean](Tests.lean) runs it with deterministic store responses. Both libraries can be built separately from the repository root.
 
 ```sh
 lake build Nix
@@ -74,6 +74,51 @@ out=$(nix build --no-link --print-out-paths "$drv^out")
 ```
 
 In this mode the CLI infers the store directory from the Bash root and records both roots as source inputs. That changes derivation identity compared with imported producer references. The supplied roots and the configured Nix store must share that directory. The CLI checks paths returned by Nix against it. The example was tested on `aarch64-darwin` with Nix 2.35.6. Its hash and Darwin linker flag follow the [Nixpkgs GNU Hello recipe](https://github.com/NixOS/nixpkgs/blob/nixos-25.05/pkgs/by-name/he/hello/package.nix).
+
+## Compose packages
+
+[The pigz recipe](Nixpkgs/Pigz.lean) takes a zlib `Output` as an argument. The caller chooses where that output comes from. Here the caller registers [our zlib](Nixpkgs/Zlib.lean) first.
+
+```lean
+import Nixpkgs
+
+def compression (tools : Nixpkgs.StdEnv) : Nix.Plan Nix.Output := do
+  let zlib ← Nixpkgs.zlib tools
+  Nixpkgs.pigz tools zlib
+```
+
+The binding makes an output available. Using it in `buildInputs := [zlib]` creates the dependency. To share a library across multiple consumers, bind it once and pass the same output to each. Nix can register the whole plan before building anything.
+
+Use `buildInputs` for libraries used by the package and `nativeBuildInputs` for tools that run during the build. Both take explicit outputs. Lean proves that [the conversion to a build string](Nixpkgs/Package.lean) renders their paths in order, separated by spaces, and preserves each producer and output name. Empty lists omit the corresponding environment variable. The caller currently selects outputs and platforms explicitly.
+
+Build the composed plan and check that a file survives compression and decompression.
+
+```sh
+drv=$(.lake/build/bin/metacompilation pigz --impure --expr '(import <nixpkgs> {}).stdenv')
+out=$(nix build --no-link --print-out-paths "$drv^out")
+"$out/bin/pigz" -c Nix/README.md | "$out/bin/unpigz" -c | cmp Nix/README.md -
+```
+
+The `zlib` command also registers the library on its own. The pigz archive comes from the MacPorts mirror with the [upstream SHA-256](https://zlib.net/pigz/).
+
+### Substitute a Nixpkgs dependency
+
+The Lean zlib recipe installs headers and libraries together. For Nixpkgs' split zlib, select `dev` to get the headers. This example imports the toolchain and library together and registers the same pigz recipe with that input. Save it as `ImportedZlib.lean` and run `lake env lean --run ImportedZlib.lean` to print the resulting derivation path.
+
+```lean
+import Nix
+import Nixpkgs
+
+def main : IO Unit := do
+  let (dir, pkgs) ← Nix.eval "import <nixpkgs> {}" {
+    impure := true
+    apply := "p: { tools = (" ++ Nixpkgs.StdEnv.project ++ ") p.stdenv; zlib = p.zlib.dev; }"
+  }
+  let tools ← IO.ofExcept ((pkgs.get "tools").bind Nixpkgs.StdEnv.fromValue)
+  let dev ← IO.ofExcept ((pkgs.get "zlib").bind Nix.Value.asOutput)
+  let result ← (Nixpkgs.pigz tools dev).run (Nix.register dir)
+  IO.println (result.drv.val.path dir)
+```
 
 ## Representation and validation
 

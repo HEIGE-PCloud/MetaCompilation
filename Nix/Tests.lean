@@ -72,6 +72,46 @@ private def testHello (dir : StoreDir) : IO Unit := do
   })
   check (pkg.inputs == [.source bash, .source stdenv, .built tarball.drv tarball.name]) "wrong package inputs"
   check (pkg.env.all fun (key, _) => key != "NIX_LDFLAGS") "Darwin flags leaked to Linux"
+  check (pkg.env.all fun (key, _) => key != "buildInputs" && key != "nativeBuildInputs")
+    "empty dependency lists changed the recipe"
+
+private def testComposition (dir : StoreDir) : IO Unit := do
+  let tools := Nixpkgs.StdEnv.ofPaths "x86_64-linux" (← path "bash") (← path "stdenv")
+  let output (name : String) : IO Output := do
+    return { drv := ← IO.ofExcept (← path (name ++ ".drv")).asDrv, out := ← path name }
+  let recordJob (job : Recipe) : StateT (List Recipe) IO Output := do
+    modify (job :: ·)
+    output job.name
+  let plan : Plan Output := do
+    let lib ← Nixpkgs.zlib tools
+    Nixpkgs.pigz tools lib
+  let (result, [app, appSrc, lib, libSrc]) ← (plan.run recordJob).run []
+    | throw (IO.userError "expected two fetches and two package builds")
+  let zlib ← output lib.name
+  let spec ← IO.ofExcept (app.lower dir)
+  check (result == (← output app.name)) "wrong final package"
+  check (spec.env.lookup "buildInputs" == some (zlib.out.path dir)) "missing zlib path"
+  check (spec.drvs.map (·.drv) == [(← output appSrc.name).drv, zlib.drv])
+    "pigz should depend directly on its source and zlib"
+  check (lib.inputs.contains (.built (← output libSrc.name).drv "out")) "missing zlib source"
+
+  -- Supply split outputs from the same producer and a separate build tool.
+  let dev := { zlib with name := "dev", out := ← path "zlib-dev" }
+  let tool ← output "pkg-config"
+  let consumer := tools.mkDerivation {
+    pname := "consumer", version := "1", src := ← output appSrc.name
+    nativeBuildInputs := [tool], buildInputs := [dev, zlib]
+  }
+  let (_, [job]) ← (consumer.run recordJob).run []
+    | throw (IO.userError "expected just the consumer")
+  let lowered ← IO.ofExcept (job.lower dir)
+  check (lowered.env.lookup "nativeBuildInputs" == some (tool.out.path dir)) "wrong tool"
+  check (lowered.env.lookup "buildInputs" == some s!"{dev.out.path dir} {zlib.out.path dir}")
+    "wrong library order or spacing"
+  check (job.inputs.contains (.built tool.drv "out")) "missing native input"
+  let producer ← IO.ofExcept ((inputDrvsJson lowered.drvs).getObjVal? zlib.drv.val.base)
+  check (producer == json% {"outputs": ["dev", "out"], "dynamicOutputs": {}})
+    "dropped a selected output"
 
 private def testPaths (dir : StoreDir) : IO Unit := do
   let p ← path ".hidden-1"
@@ -210,6 +250,7 @@ public def main (args : List String) : IO Unit := do
     testPaths dir
     testLowering dir
     testHello dir
+    testComposition dir
     testImport dir
   testSpec
   match args with
