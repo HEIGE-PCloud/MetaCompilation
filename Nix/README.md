@@ -16,6 +16,69 @@ lake build
 lake test
 ```
 
+## Use the package set
+
+Save this as `Packages.lean` and run `lake env lean --run Packages.lean`. It registers three packages and prints their derivation paths. Use `nix build` to realize the outputs. The example uses a trusted local `<nixpkgs>` expression to obtain the build environment.
+
+```lean
+import Nixpkgs
+
+def main : IO Unit := do
+  let pkgs ← Nixpkgs.fromExpr "(import <nixpkgs> {}).stdenv" (impure := true)
+  let hello ← pkgs.hello.register
+  IO.println (hello.drv.val.path pkgs.dir)
+  for out in ← (pkgs.select [.pigz, .optipng]).register do
+    IO.println (out.drv.val.path pkgs.dir)
+```
+
+[PackageSet](Nixpkgs/PackageSet.lean) remembers the store directory and build environment. If you already have both, use `Nixpkgs.PackageSet.ofStdEnv dir tools`. Single selections include `pkgs.hello`, `pkgs.zlib`, `pkgs.pigz`, `pkgs.libpng` and `pkgs.optipng`.
+
+- `pkgs.pigz.plan` returns an `Except String (Plan Output)` without contacting Nix. You can run it with your own recipe handler.
+- `pkgs.pigz.register` runs that plan against the store and returns one `Output`.
+- `pkgs.select [.pigz, .optipng]` plans both applications together. They share one zlib registration. Results preserve request order, including duplicates. Separate calls to `register` can repeat work.
+
+### Add a package
+
+A library can define a selector once and use it anywhere. This example adds a second pigz target using the existing recipe.
+
+```lean
+import Nixpkgs
+
+def Nixpkgs.Target.myPigz : Nixpkgs.Target := ⟨"my-pigz"⟩
+
+def exampleSet (pkgs : Nixpkgs.PackageSet) :=
+  pkgs.withPackage .myPigz [.zlib] Nixpkgs.pigz
+
+def registerExample (pkgs : Nixpkgs.PackageSet) : IO Nix.Output :=
+  ((exampleSet pkgs).get .myPigz).register
+```
+
+`withPackage` returns a new set. The recipe receives the build environment followed by one output per declared dependency, in order. Lean checks the number of arguments. The package set resolves their names when you select a package, so later replacements reach earlier definitions. Selectors with the same name identify the same package.
+
+### Replace a dependency
+
+Use `base.withOutput .zlib dev` to supply an existing output to all consumers, including libpng. To change only pigz, use `base.withPackage .pigz [] fun env => Nixpkgs.pigz env dev`. The empty list means the function already captures its zlib input.
+
+This example imports the environment and Nixpkgs' `zlib.dev` together. Run it with `lake env lean --run PackageSetInterop.lean` to compare the default, imported and mixed pairs of derivation paths.
+
+```lean
+import Nixpkgs
+
+def main : IO Unit := do
+  let (dir, values) ← Nix.eval "import <nixpkgs> {}" {
+    impure := true
+    apply := "p: { tools = (" ++ Nixpkgs.StdEnv.project ++ ") p.stdenv; zlib = p.zlib.dev; }"
+  }
+  let tools ← IO.ofExcept ((values.get "tools").bind Nixpkgs.StdEnv.fromValue)
+  let dev ← IO.ofExcept ((values.get "zlib").bind Nix.Value.asOutput)
+  let base := Nixpkgs.PackageSet.ofStdEnv dir tools
+  let imported := base.withOutput .zlib dev
+  let mixed := base.withPackage .pigz [] fun env => Nixpkgs.pigz env dev
+  for pkgs in [base, imported, mixed] do
+    for out in ← (pkgs.select [.pigz, .optipng]).register do
+      IO.println (out.drv.val.path dir)
+```
+
 ## Import a Nix expression
 
 [`Nix.eval`](Nix/Eval.lean) invokes the Nix CLI and returns the evaluator's store directory and a [`Nix.Value`](Nix/Value.lean). This is an optional IO step before constructing a pure plan. The following example imports one named output and uses it in a build string.
@@ -101,7 +164,7 @@ out=$(nix build --no-link --print-out-paths "$drv^out")
 
 The `zlib` command also registers the library on its own. The pigz archive comes from the MacPorts mirror with the [upstream SHA-256](https://zlib.net/pigz/).
 
-## Compile a package graph at runtime
+## How the package compiler works
 
 Pass several targets to share dependencies. The CLI prints one derivation path per argument, in order. Repeated targets return the same path.
 
@@ -109,7 +172,7 @@ Pass several targets to share dependencies. The CLI prints one derivation path p
 .lake/build/bin/metacompilation pigz optipng zlib pigz --impure --expr '(import <nixpkgs> {}).stdenv'
 ```
 
-[The default graph](Nixpkgs.lean) connects ordinary Lean functions by name. A [graph](Nixpkgs/Graph.lean) is a lookup function `String → Option Node`. A node contains its ordered dependency names and a builder that takes their outputs. The `leaf`, `one` and `two` helpers cover common arities. For example, `.two "zlib" "libpng" (optipng tools)` passes the zlib output first. For arbitrary arity, `Fin deps.length` restricts the builder to valid argument positions.
+[The default package set](Nixpkgs/PackageSet.lean) connects ordinary Lean functions by name. A [graph](Nixpkgs/Graph.lean) is a lookup function `String → Option Node`. A node contains its ordered dependency names and a builder that takes their outputs. The `leaf`, `one` and `two` helpers cover common arities. For example, `.two "zlib" "libpng" (optipng tools)` passes the zlib output first. For arbitrary arity, `Fin deps.length` restricts the builder to valid argument positions.
 
 ```text
 zlib ──┬──▶ pigz
@@ -132,31 +195,6 @@ def inspect (tools : StdEnv) : Except Graph.Error (List String) := do
 2. `Program.toPlan` emits a single plan. Each scheduled node receives outputs from earlier slots. A node may issue multiple requests, such as a fetch and a build, or none for an imported output. Sharing is by node name within this compilation. Two different names can run the same recipe twice.
 
 `Graph.compile` combines these stages. The graph describes dependencies between package functions. Dependencies within a function, such as the source fetch, remain in its plan. An optional Nix evaluation to obtain the environment precedes graph compilation.
-
-### Replace a dependency
-
-To use Nixpkgs' split zlib, select `dev` for the headers. Replacing the `zlib` node reaches every consumer, including libpng. To change only pigz, add a separate node and redirect its edge. Save this example as `GraphInterop.lean` and run `lake env lean --run GraphInterop.lean` to compare the default, imported and mixed pairs of derivation paths.
-
-```lean
-import Nix
-import Nixpkgs
-
-def main : IO Unit := do
-  let (dir, pkgs) ← Nix.eval "import <nixpkgs> {}" {
-    impure := true
-    apply := "p: { tools = (" ++ Nixpkgs.StdEnv.project ++ ") p.stdenv; zlib = p.zlib.dev; }"
-  }
-  let tools ← IO.ofExcept ((pkgs.get "tools").bind Nixpkgs.StdEnv.fromValue)
-  let dev ← IO.ofExcept ((pkgs.get "zlib").bind Nix.Value.asOutput)
-  let base := Nixpkgs.packages tools
-  let imported := base.insert "zlib" (.imported dev)
-  let mixed := (base.insert "upstream" (.imported dev)).insert "pigz"
-    (.one "upstream" (Nixpkgs.pigz tools))
-  for graph in [base, imported, mixed] do
-    let plan ← IO.ofExcept ((graph.compile ["pigz", "optipng"]).mapError toString)
-    for out in ← plan.run (Nix.register dir) do
-      IO.println (out.drv.val.path dir)
-```
 
 Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. Reachability, absence of duplicate scheduling and correctness of graph lookup are not yet formally proved. The caller remains responsible for selecting compatible outputs.
 

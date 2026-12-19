@@ -141,19 +141,59 @@ private def testComposition (dir : StoreDir) : IO Unit := do
     check ((← buildInputs png') == [pngZlib]) "wrong zlib scope for libpng"
     check ((← buildInputs opt') == [p, pngZlib]) "wrong zlib scope for OptiPNG"
 
+private def recordRegistration (dir : StoreDir) (r : Recipe) : StateT (List Json) IO Output := do
+  let d ← IO.ofExcept (r.lower dir)
+  modify (d.registrationJson :: ·)
+  return { drv := ← IO.ofExcept (← path (r.name ++ ".drv")).asDrv, out := ← path r.name }
+
+private def testPackageSet (dir : StoreDir) : IO Unit := do
+  let tools := Nixpkgs.StdEnv.ofPaths "x86_64-linux" (← path "bash") (← path "stdenv")
+  let pkgs := Nixpkgs.PackageSet.ofStdEnv dir tools
+  let dev : Output := {
+    drv := ← IO.ofExcept (← path "import.drv").asDrv, name := "dev", out := ← path "import-dev"
+  }
+  let compare {α : Type} [BEq α] (selection : Nixpkgs.Selection α) (expected : Plan α) := do
+    check (selection.dir == dir) "selection lost its store directory"
+    let plan ← IO.ofExcept selection.plan
+    let actual ← (plan.run (recordRegistration dir)).run []
+    let reference ← (expected.run (recordRegistration dir)).run []
+    check (actual == reference) "package selection differs from explicit plan"
+
+  compare pkgs.hello (Nixpkgs.hello tools)
+  compare pkgs.pigz (Nixpkgs.Compression.withZlib tools (·.pigz))
+  compare (pkgs.select []) (pure [])
+  compare (pkgs.select [.pigz, .optipng, .pigz]) do
+    Nixpkgs.Compression.withZlib tools fun c => do
+      let pig ← c.pigz
+      return [pig, ← c.optipng, pig]
+
+  let imported := pkgs.withOutput .zlib dev
+  compare imported.zlib (pure dev)
+  compare imported.optipng (Nixpkgs.compression tools dev).optipng
+  let mixed := pkgs.withPackage .pigz [] fun env => Nixpkgs.pigz env dev
+  compare mixed.pigz (Nixpkgs.pigz tools dev)
+  compare mixed.optipng (Nixpkgs.Compression.withZlib tools (·.optipng))
+
+  -- A user-defined package picks up subsequent overrides and shares inputs.
+  let custom : Nixpkgs.Target := ⟨"my-png"⟩
+  let extended := pkgs.withPackage custom [.zlib, .libpng] Nixpkgs.optipng
+  compare ((extended.withOutput .zlib dev).select [.libpng, custom]) do
+    let png ← Nixpkgs.libpng tools dev
+    return [png, ← Nixpkgs.optipng tools dev png]
+  check (!(pkgs.get custom).plan.isOk) "extension leaked into original set"
+  let cycle := pkgs.withPackage .zlib [.pigz] (fun _ => pure)
+  check (!cycle.pigz.plan.isOk) "accepted dependency cycle through a package override"
+  compare cycle.hello (Nixpkgs.hello tools)
+
 /-- Compare complete recipe traces and returned outputs to hand-wired Lean
 plans. No Nix evaluation or store registration takes place. -/
 private def testGraph (dir : StoreDir) : IO Unit := do
   let tools := Nixpkgs.StdEnv.ofPaths "x86_64-linux" (← path "bash") (← path "stdenv")
   let packages := Nixpkgs.packages tools
-  let record (r : Recipe) : StateT (List Json) IO Output := do
-    let d ← IO.ofExcept (r.lower dir)
-    modify (d.registrationJson :: ·)
-    return { drv := ← IO.ofExcept (← path (r.name ++ ".drv")).asDrv, out := ← path r.name }
   let compare (g : Nixpkgs.Graph) (targets : List String) (expected : Plan (List Output)) := do
     let plan ← IO.ofExcept ((g.compile targets).mapError toString)
-    let actual ← (plan.run record).run []
-    let reference ← (expected.run record).run []
+    let actual ← (plan.run (recordRegistration dir)).run []
+    let reference ← (expected.run (recordRegistration dir)).run []
     check (actual == reference) s!"compiled graph differs from explicit plan for {targets}"
 
   -- A broken branch must not affect unrelated targets.
@@ -342,6 +382,7 @@ public def main (args : List String) : IO Unit := do
     testLowering dir
     testHello dir
     testComposition dir
+    testPackageSet dir
     testGraph dir
     testImport dir
   testSpec
