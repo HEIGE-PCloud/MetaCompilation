@@ -102,22 +102,21 @@ This is the central research question. **Which parts of building a verified comp
 
 Our approach is to build real applications and extract the parts that carry useful laws across domains. There is no required intermediate representation, backend, or sequence of passes. MLIR is one possible target. A language may also emit machine code directly or produce several related artifacts from one specification.
 
-The [Nix frontend](Nix/) gave us our first candidate. A package recipe needs the result of registering one derivation before it can describe the next. The shared library captures that pattern in [`Plan`](MetaCompilation/Plan.lean), a sequence of requests where each response determines the rest of the computation.
+In the [Nix frontend](Nix/), the result of registering one derivation can determine the next recipe. [`Nix.Plan`](Nix/Nix/Plan.lean) captures this pattern. The same plan can run against the real Nix store or a deterministic model in a test. Lean proves that interpreting two composed plans agrees with sequencing their interpretations.
 
-The same plan can run against the real Nix store or a deterministic model in a test. Lean proves that interpreting two composed plans agrees with sequencing their interpretations. Store paths, build strings, and derivation rules all stay in the Nix project.
-
-The test for the next application is whether it becomes easier to build and verify while retaining full control over its output.
+For now, `Plan` belongs to Nix. We will extract a shared abstraction when another application shows which parts of the representation and its laws are useful beyond Nix.
 
 ## Try it
 
 Run these commands from the repository root with the [pinned Lean toolchain](lean-toolchain).
 
 ```sh
-lake build MetaCompilation
+lake build Nix
+lake build Nixpkgs
 lake build
 lake test
 ```
 
-The first command builds the shared library alone. The others build the frontend and run tests without a Nix daemon.
+The first two commands build the [Nix eDSL](Nix/Nix.lean) and the [Nixpkgs package set](Nix/Nixpkgs.lean) separately. The last two build the full frontend and run tests without a Nix daemon.
 
-For an end-to-end example, read the [GNU Hello package definition](Nix/Examples/Hello.lean) and follow the [Nix build instructions](Nix/README.md). Lean constructs the fetch and build recipes directly. Nix computes the store paths, writes the `.drv` files, and runs the build. The current proofs cover specific properties of plans, dependency tracking, and local validation. JSON encoding and build execution remain outside those proofs.
+For an end-to-end example, read the [GNU Hello package definition](Nix/Nixpkgs/Hello.lean) and follow the [Nix build instructions](Nix/README.md). Lean constructs the fetch and build recipes directly. Nix computes the store paths, writes the `.drv` files, and runs the build. The current proofs cover specific properties of plans, dependency tracking, and local validation. JSON encoding and build execution remain outside those proofs.

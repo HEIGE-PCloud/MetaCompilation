@@ -2,7 +2,7 @@ module
 
 import all Init.Data.List.SplitOn.Basic
 import Nix
-import Nix.Examples.Hello
+import Nixpkgs
 
 open Nix Lean
 
@@ -56,7 +56,7 @@ private def testHello (dir : StoreDir) : IO Unit := do
   let stdenv ← path "stdenv"
   let tarball : Output := { drv := ← IO.ofExcept (← path "src.drv").asDrv, out := ← path "src" }
   let built : Output := { drv := ← IO.ofExcept (← path "hello.drv").asDrv, out := ← path "hello" }
-  let plan := Nix.Examples.hello ⟨"x86_64-linux", bash, stdenv⟩
+  let plan := Nixpkgs.hello ⟨"x86_64-linux", bash, stdenv⟩
   let recordJob (d : Recipe) : StateM (List Recipe) Output := do
     modify (d :: ·)
     return if d.builder.render dir == "builtin:fetchurl" then tarball else built

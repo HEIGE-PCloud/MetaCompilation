@@ -1,9 +1,9 @@
 module
 
-public import Nix.Package
+public import Nixpkgs.Package
 
 open Nix
-namespace Nix.Examples
+namespace Nixpkgs
 
 /-- Pin and Darwin link flag from Nixpkgs' GNU Hello 2.12.1 recipe. -/
 @[expose] public def hello (tools : StdEnv) : Plan Output := do
@@ -19,4 +19,4 @@ namespace Nix.Examples
       if tools.system.endsWith "-darwin" then [("NIX_LDFLAGS", "-liconv")] else []
   }
 
-end Nix.Examples
+end Nixpkgs

@@ -1,6 +1,5 @@
 module
 
-public import MetaCompilation
 public import Nix.Derivation
 
 @[expose] public section
@@ -120,9 +119,5 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
   spec.check
 
 end Recipe
-
-abbrev Plan := MetaCompilation.Plan Recipe Output
-
-def derivation (job : Recipe) : Plan Output := .step job .done
 
 end Nix

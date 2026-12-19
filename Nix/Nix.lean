@@ -1,4 +1,4 @@
 module
 
-public import Nix.Package
+public import Nix.Plan
 public import Nix.Store

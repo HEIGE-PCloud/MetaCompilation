@@ -1,10 +1,11 @@
 module
 
-public import Nix.Recipe
+public import Nix.Plan
 
 @[expose] public section
 
-namespace Nix
+open Nix
+namespace Nixpkgs
 
 def fetchurl (name url : String) (hash : Hash) : Plan Output :=
   derivation {
@@ -40,4 +41,4 @@ def StdEnv.mkDerivation (t : StdEnv) (pkg : Package) : Plan Output :=
     ] ++ pkg.env
   }
 
-end Nix
+end Nixpkgs
