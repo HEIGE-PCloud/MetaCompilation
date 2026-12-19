@@ -422,6 +422,83 @@ private def testEval : IO Unit := do
   let [.built stdenv "out"] := tools.stdenv.inputs | throw (IO.userError "missing stdenv dependency")
   check (shell != stdenv && tools.system == "example") "incorrect stdenv projection"
 
+/-- Exercise every recipe at arbitrary store roots, without Nix or a checkout. -/
+private def testBootstrap (dir : StoreDir) : IO Unit := do
+  let src ← Nixpkgs.Darwin.Sources.collect (fun file => path (file.replace "/" "-"))
+    (← path "mirrors-list") ""
+  let jobs ← IO.ofExcept (Nixpkgs.Darwin.plan src)
+  let recordJob (job : Recipe) : StateT (List Recipe) IO Output := do
+    let d ← IO.ofExcept (job.lower dir)
+    check (d.outputs.names == "out" :: job.extraOutputs) s!"wrong outputs for {job.name}"
+    if dir.path != "/nix/store" then
+      check (!(d.registrationJson.compress.contains "/nix/store/")) s!"store leak in {job.name}"
+    modify (job :: ·)
+    let siblings ← job.extraOutputs.mapM fun name => do
+      return (name, ← path (job.name ++ "-" ++ name))
+    return { drv := ← IO.ofExcept (← path (job.name ++ ".drv")).asDrv,
+             out := ← path job.name, siblings }
+  let (result, trace) ← (jobs.run recordJob).run []
+  let b ← IO.ofExcept result
+  check (trace.length == 27 && (trace.map Recipe.name).eraseDups.length == 27)
+    "expected exactly one registration per bootstrap package"
+  let some wrapper := trace.find? (·.name == "bootstrap-stage0-clang-wrapper-boot")
+    | throw (IO.userError "missing Clang wrapper")
+  let clang ← IO.ofExcept (← path "bootstrap-stage0-clang.drv").asDrv
+  check (wrapper.inputs.contains (.built clang "lib") && wrapper.inputs.contains (.built clang "out"))
+    "Clang wrapper lost a named dependency in structured attributes"
+  let pkg ← IO.ofExcept (b.packages dir).zlib.plan
+  let (_, trace) ← (pkg.run recordJob).run []
+  check (trace.head?.any fun j => j.inputs.contains (.built b.stage1.drv "out") &&
+    j.inputs.contains (.built b.tools.drv "out")) "package did not use the bootstrapped environment"
+  let (missing, withMissingLib) ← (jobs.run fun j => do
+    let o ← recordJob j
+    return { o with siblings := [] }).run []
+  check (!missing.isOk && withMissingLib.length < 27) "missing lib output should stop the bootstrap"
+
+/-- Evaluate upstream in a distinct physical store with the same logical store
+directory. Even identical paths then refer to independently written files. -/
+private def testBootstrapParity : IO Unit := IO.FS.withTempDir fun tmp => do
+  let root ← Nixpkgs.Darwin.sourceRoot
+  let (dir, src) ← Nixpkgs.Darwin.Sources.load root
+  let plan ← IO.ofExcept (Nixpkgs.Darwin.plan src)
+  let registerJob (job : Recipe) : StateT (List (String × String)) IO Output := do
+    let o ← Nix.register dir job
+    modify ((job.name ++ ".drv", o.drv.val.path dir) :: ·)
+    return o
+  let (result, actual) ← (plan.run registerJob).run []
+  let b ← IO.ofExcept result
+  let store := "local?root=" ++ (← IO.FS.realPath tmp).toString
+  let expr := r#"
+    let
+      pkgs = import (builtins.toPath (builtins.getEnv "BOOTSTRAP_SOURCE")) {
+        system = "aarch64-darwin";
+        config = {};
+        overlays = [];
+      };
+      find = env: if env.name == "bootstrap-stage1-stdenv-darwin"
+        then env.drvPath else find env.__bootPackages.stdenv;
+    in find pkgs.stdenv
+  "#
+  let expected ← IO.Process.run {
+    cmd := "nix", args := #["eval", "--store", store, "--impure", "--raw", "--expr", expr]
+    env := #[("BOOTSTRAP_SOURCE", some root.toString)]
+  }
+  let closure ← IO.Process.run {
+    cmd := "nix-store", args := #["--store", store, "--query", "--requisites", expected]
+  }
+  let refs := (closure.splitOn "\n").filter (·.endsWith ".drv")
+  check (refs.length == 27) s!"unexpected reference closure of {refs.length} derivations"
+  for ref in refs do
+    let name := ((← IO.ofExcept (StorePath.parse dir ref)).base.drop 33).toString
+    let some file := actual.lookup name
+      | throw (IO.userError s!"missing {ref}")
+    let upstream ← IO.FS.readBinFile (tmp.toString ++ ref)
+    let generated ← IO.FS.readBinFile file
+    check (generated == upstream && file == ref) s!"derivation mismatch\n  Lean {file}\n  Nixpkgs {ref}"
+  check (actual.length == refs.length && b.stage1.drv.val.path dir == expected)
+    "extra registrations or wrong final environment"
+  IO.println s!"{refs.length} byte-identical Darwin bootstrap derivations at {Nixpkgs.Darwin.revision}"
+
 public def main (args : List String) : IO Unit := do
   for root in ["/opt/alternate/store", "/nix/store", "/"] do
     let dir ← IO.ofExcept (StoreDir.parse root)
@@ -433,10 +510,12 @@ public def main (args : List String) : IO Unit := do
     testRequests dir
     testGraph dir
     testImport dir
+    testBootstrap dir
   testSpec
   match args with
   | [] => pure ()
   | ["--eval"] => testEval
+  | ["--bootstrap"] => testBootstrapParity
   | ["--store", root] => testStore (← IO.ofExcept (StoreDir.parse root))
-  | _ => throw (IO.userError "usage: lake test [-- --eval | --store DIRECTORY]")
+  | _ => throw (IO.userError "usage: lake test [-- --eval | --bootstrap | --store DIRECTORY]")
   IO.println "Nix path, derivation, recipe and package graph tests passed"

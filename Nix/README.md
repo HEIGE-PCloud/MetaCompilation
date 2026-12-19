@@ -1,6 +1,6 @@
 # A Lean frontend for the Nix store
 
-[GNU Hello](Nixpkgs/Hello.lean) is a Lean package definition. It creates a fixed-output fetch for the source archive and a second derivation that builds and tests the package. Lean generates both recipes. A caller can supply existing tool paths or import a build environment from a Nix expression. The build reuses an existing Bash and Nixpkgs `stdenv`, including its `genericBuild` shell function.
+[GNU Hello](Nixpkgs/Hello.lean) is a Lean package definition. It creates a fixed-output fetch for the source archive and a second derivation that builds and tests the package. Lean generates both recipes. The caller can bootstrap a Darwin build environment in Lean, supply existing tool paths or import an environment from a Nix expression.
 
 ## Two libraries
 
@@ -15,6 +15,47 @@ lake build Nixpkgs
 lake build
 lake test
 ```
+
+## Bootstrap Darwin from Lean
+
+On `aarch64-darwin`, Lean generates the entire derivation closure of the first compiler-equipped environment in [Nixpkgs at 478c8314](https://github.com/NixOS/nixpkgs/blob/478c8314389ef60a6286b825d8ab363ab62f73bd/pkgs/stdenv/darwin/default.nix). The compatibility target is **the same 27 store paths and byte-identical `.drv` files**. The selected Nixpkgs configuration has no overlays or user overrides. This target was tested with Nix 2.35.6.
+
+From the repository root, register the closure and print the final derivation path.
+
+```sh
+lake build
+.lake/build/bin/metacompilation bootstrap
+```
+
+Registration fetches the pinned Nixpkgs source tree if needed and adds source files to the store. It leaves the derivation outputs unrealized. The two binary seeds are the upstream unpacker and bootstrap tools archive. Their URLs and hashes are part of the generated recipes.
+
+1. [Sources](Nixpkgs/Darwin/Sources.lean) imports the pinned builder scripts, setup hooks, patches and SDK metadata as data. [Environment](Nixpkgs/Darwin/Environment.lean) defines both seed fetches, the unpack step and the two stage-0 environments. Stage 0 has a shell and build phases. It has no default C compiler.
+2. [The bootstrap graph](Nixpkgs/Darwin.lean) shares those inputs across [GNU config, hooks and the Apple SDK](Nixpkgs/Darwin/Packages.lean) and [the LLVM tools and wrappers](Nixpkgs/Darwin/Compiler.lean). The Clang wrapper references both `out` and `lib` from one producer.
+3. The plan assembles `bootstrap-stage1-stdenv-darwin` from the wrapped compiler, SDK, locale, GNU config and hooks. This is the first environment with a compiler. Later stages that rebuild the toolchain are outside this closure.
+
+To check compatibility, run the optional test with access to the Nix store.
+
+```sh
+lake test -- --bootstrap
+```
+
+Only the test evaluates the upstream Nix expressions. It finds stage 1 through the upstream bootstrap chain, registers it in a temporary store with the same logical store directory, and compares every file in its derivation closure to the Lean registrations. A missing, extra, renamed or byte-different derivation fails the test. No package build is required.
+
+The [shell phase templates](Nixpkgs/Darwin/phases/) and [mirror list](Nixpkgs/Darwin/mirrors-list) preserve upstream script text, including whitespace, under the [Nixpkgs license](Nixpkgs/Darwin/COPYING). The templates use named substitutions for references. Lean supplies the references and derives their input contexts as it constructs each recipe. The compatibility check covers this pin and configuration. It establishes neither a proof for arbitrary revisions nor reproducibility of realized outputs.
+
+### Use the resulting environment
+
+```lean
+import Nixpkgs
+
+def main : IO Unit := do
+  let (dir, boot) ← Nixpkgs.Darwin.bootstrap
+  let pkgs := boot.packages dir
+  let out ← pkgs.zlib.register
+  IO.println (out.drv.val.path dir)
+```
+
+The CLI equivalent is `.lake/build/bin/metacompilation bootstrap zlib`. With package names it prints the selected package derivations. These downstream examples use this project's own package recipes and are outside the 27-file comparison.
 
 ## Use the package set
 
@@ -223,9 +264,9 @@ Lean checks that all argument slots precede their consumer. `Program.run_toPlan`
 3. [Json.lean](Nix/Json.lean) encodes the checked object. `registrationJson` also fills in missing empty output slots before Nix computes paths.
 4. [Store.lean](Nix/Store.lean) provides `checkWithStore` for a dry run and `registerDerivation` to register it. Both use [nix derivation add](https://nix.dev/manual/nix/2.35/command-ref/new-cli/nix3-derivation-add). Store-dependent checks include computed output paths and feature support. Acceptance does not guarantee that the build will succeed.
 
-[Recipe.lean](Nix/Recipe.lean) defines single-output recipes and strings that track dependencies. For example, `nix!"{bash}/bin/bash"` renders a path and records the source input. An interpolated `Output` records its producer and selected output name. Literal text carries no dependencies.
+[Recipe.lean](Nix/Recipe.lean) defines recipes with a primary `out` and optional named outputs. Use `output.select? "lib"` to select a sibling. Strings track dependencies in shell fields and nested structured attributes. For example, `nix!"{bash}/bin/bash"` renders a path and records the source input. An interpolated `Output` records its producer and selected output name. Literal text carries no dependencies.
 
-Lean proves that concatenation preserves rendering and inputs, and that recipe dependency collection finds exactly the explicit references in the builder, arguments and environment values. Equivalence to the Nix implementation, JSON encoding and build execution remain unproved.
+Lean proves that concatenation preserves rendering and inputs, and that recipe dependency collection finds exactly the explicit references in the builder, arguments, environment values and structured attributes. Equivalence to the Nix implementation, JSON encoding and build execution remain unproved.
 
 ## Optional Nix tests
 

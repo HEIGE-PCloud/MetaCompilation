@@ -25,19 +25,9 @@ namespace Target
 @[expose, match_pattern] public def optipng : Target := ⟨"optipng"⟩
 end Target
 
-/-- After the build environment, a recipe takes one output per dependency. -/
-@[expose] public def Builder : Nat → Type
-  | 0 => Plan Output
-  | n + 1 => Output → Builder n
-
-private def applyBuilder : (n : Nat) → Builder n → (Fin n → Output) → Plan Output
-  | 0, make, _ => make
-  | n + 1, make, args => applyBuilder n (make (args 0)) (fun i => args i.succ)
-
 private def recipe (tools : StdEnv) (deps : List Target)
-    (make : StdEnv → Builder deps.length) : Node where
-  deps := deps.map Target.name
-  build args := applyBuilder deps.length (make tools) (fun i => args (Fin.cast (by simp) i))
+    (make : StdEnv → Builder deps.length) : Node :=
+  .recipe (deps.map Target.name) (by simpa using make tools)
 
 /-- The default collection uses the same recipe interface as user packages. -/
 public def packages (tools : StdEnv) : Graph := fun key =>

@@ -106,6 +106,8 @@ In the [Nix frontend](Nix/), the result of registering one derivation can determ
 
 At runtime, the [package graph compiler](Nix/Nixpkgs/Graph.lean) schedules the dependencies of the requested packages and emits one shared plan. Lean proves that interpreting this plan agrees with executing the schedule directly. The graph traversal itself is tested against hand-written plans.
 
+The [Darwin bootstrap](Nix/README.md#bootstrap-darwin-from-lean) gives us an independent reference for a concrete output. Lean generates 27 derivations from two binary seeds through the first compiler-equipped environment. A test compares their paths and bytes against a pinned Nixpkgs evaluated in a separate store.
+
 For now, `Plan` belongs to Nix. We will extract a shared abstraction when another application shows which parts of the representation and its laws are useful beyond Nix.
 
 ## Try it

@@ -1,0 +1,69 @@
+module
+
+public import Nixpkgs.Darwin.Environment
+
+open Nix
+namespace Nixpkgs.Darwin.BuildEnv
+
+public def clang (e : BuildEnv) : Plan Output :=
+  e.legacy "bootstrap-stage0-clang" [("version", "boot"),
+    ("buildCommand", phase (include_str "phases/clang.sh") [("tools", e.tools)])] ["lib"]
+
+public def llvm (e : BuildEnv) : Plan Output :=
+  e.legacy "bootstrap-stage0-llvm" [
+    ("buildCommand", phase (include_str "phases/llvm.sh") [("tools", e.tools)])] ["lib"]
+
+public def compilerRt (e : BuildEnv) : Plan Output :=
+  e.legacy "bootstrap-stage0-compiler-rt" [("buildCommand",
+    nix!"mkdir -p $out/lib $out/share\nln -s {e.tools}/lib/libclang_rt* $out/lib\nln -s {e.tools}/lib/darwin       $out/lib\n")]
+
+public def libcxx (e : BuildEnv) : Plan Output :=
+  e.legacy "bootstrap-stage0-libcxx" [("buildCommand",
+    nix!"mkdir -p $out/lib $out/include\nln -s {e.tools}/lib/libc++.dylib $out/lib\nln -s {e.tools}/include/c++      $out/include\n")]
+
+public def binutils (e : BuildEnv) (clang llvm hook : Output) : Plan Output :=
+  -- Preserve whitespace from empty conditional sections in the upstream script.
+  let command := phase ((include_str "phases/binutils.sh") ++ "\n\n\n")
+    [("space", " "), ("tools", e.tools), ("clang", clang), ("llvm", llvm)]
+  e.structured "cctools-binutils-darwin-boot" (package "cctools-binutils-darwin" "boot" ++ [
+    ("buildCommand", .str command), ("nativeBuildInputs", paths [hook])])
+
+private def wrapper (e : BuildEnv) (name : String) (files : WrapperFiles)
+    (sdk expand libc : Output) (install fixup : String) (vars : Env)
+    (env : Attrs) (fields : Attrs := []) : Plan Output :=
+  let substitutions := [("libSystem", (libc : BuildString))] ++ vars ++ files.substitutions
+  let attrs : Attrs := [
+    ("preferLocalBuild", flag true), ("dontBuild", flag true), ("dontConfigure", flag true),
+    ("setupHooks", .array [.str e.src.role, .str files.setup]), ("unpackPhase", .str "src=$PWD\n"),
+    ("installPhase", .str (phase install substitutions)), ("postFixup", .str (phase fixup substitutions))]
+  let common : Attrs := [
+    ("coreutils_bin", .str e.tools), ("gnugrep_bin", .str e.tools), ("shell", .str (shell e.tools)),
+    ("darwinMinVersion", .str "14.0"), ("darwinMinVersionVariable", .str "MACOSX_DEPLOYMENT_TARGET"),
+    ("default_hardening_flags_str", .str "bindnow format fortify fortify3 libcxxhardeningfast pic relro stackclashprotection stackprotector strictflexarrays1 strictoverflow zerocallusedregs"),
+    ("expandResponseParams", .str (nix!"{expand}/bin/expand-response-params")), ("fallback_sdk", .str sdk),
+    ("libc_bin", .str libc), ("libc_dev", .str libc), ("libc_lib", .str libc),
+    ("mktemp", .str (nix!"{e.tools}/bin/mktemp")), ("rm", .str (nix!"{e.tools}/bin/rm")),
+    ("suffixSalt", .str "arm64_apple_darwin")]
+  e.structured (name ++ "-boot") (package name "boot" ++ attrs ++ fields)
+    (env ++ common) (parallel := true)
+
+public def wrapBinutils (e : BuildEnv) (sdk expand libc binutils : Output) : Plan Output :=
+  e.wrapper "cctools-binutils-darwin-wrapper" e.src.bintools sdk expand libc
+    (include_str "phases/install-bintools.sh") (include_str "phases/fixup-bintools.sh")
+    [("binutils", binutils)] [
+      ("wrapperName", .str "BINTOOLS_WRAPPER"), ("bintools_bin", .str binutils),
+      ("darwinPlatform", .str "macos"), ("darwinSdkVersion", .str "14.4"),
+      ("dynamicLinker", .str "/usr/lib/dyld"), ("targetPrefix", .str "")]
+
+public def wrapClang (e : BuildEnv) (sdk expand libc binutils clang clangLib libcxx rt : Output) :
+    Plan Output :=
+  e.wrapper "bootstrap-stage0-clang-wrapper" e.src.cc sdk expand libc
+    (include_str "phases/install-cc.sh") (include_str "phases/fixup-cc.sh")
+    [("clang", clang), ("clangLib", clangLib), ("libcxx", libcxx), ("compilerRt", rt)] [
+      ("wrapperName", .str "CC_WRAPPER"), ("NIX_MAIN_PROGRAM", .str "bootstrap-stage0-clang"),
+      ("bintools", .str binutils), ("cc", .str clang), ("darwinPlatformForCC", .str "macos"),
+      ("isClang", flag true), ("isFlang", flag false), ("useMacroPrefixMap", flag true)] [
+      ("depsTargetTargetPropagated", paths [libcxx, rt]), ("dontCheckForBrokenSymlinks", flag true),
+      ("propagatedBuildInputs", paths [binutils]), ("isArocc", flag false), ("wrapper", .str e.src.ccWrapper)]
+
+end Nixpkgs.Darwin.BuildEnv

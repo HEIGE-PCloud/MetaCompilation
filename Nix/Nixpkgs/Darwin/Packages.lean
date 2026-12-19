@@ -1,0 +1,102 @@
+module
+
+public import Nixpkgs.Darwin.Environment
+
+open Nix
+namespace Nixpkgs.Darwin.BuildEnv
+
+private def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Hash)
+    (recursive := false) (postFetch := "") (downloadToTemp := false)
+    (extraTools : List Output := []) (extra : Attrs := []) : Plan Output :=
+  let vars := ["http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy"]
+  let impure := vars ++ vars.map String.toUpper ++ ["NIX_SSL_CERT_FILE", "NIX_CURL_FLAGS",
+    "NIX_HASHED_MIRRORS", "NIX_CONNECT_TIMEOUT"] ++ mirrorNames.map ("NIX_MIRRORS_" ++ ·)
+  let fields : Attrs := [
+    ("urls", strings urls), ("hash", .str hash.sri), ("outputHash", .str hash.sri),
+    ("outputHashMode", .str (if recursive then "recursive" else "flat")),
+    ("mirrorsListFile", .str e.src.mirrors), ("impureEnvVars", strings impure),
+    ("curlOpts", .str ""), ("curlOptsList", .array []), ("nixpkgsVersion", .str "27.05"),
+    ("downloadToTemp", flag downloadToTemp), ("postFetch", .str postFetch),
+    ("nativeBuildInputs", paths (e.tools :: extraTools)), ("executable", flag false),
+    ("preferHashedMirrors", flag false), ("preferLocalBuild", flag true), ("showURLs", flag false)]
+  let mode := if recursive then [("recursiveHash", flag true)] else []
+  e.structured name (fields ++ mode ++ extra) [("SSL_CERT_FILE", .str "/no-cert-file.crt")]
+    (script := e.src.fetchBuilder) (fixed := some (if recursive then .nar else .flat, hash))
+
+public def configFile (e : BuildEnv) (file : String) (hash : Hash) : Plan Output :=
+  let rev := "948ae97ca5703224bd3eada06b7a69f40dd15a02"
+  e.fetch (file ++ "-948ae97") [s!"https://git.savannah.gnu.org/cgit/config.git/plain/{file}?id={rev}"] hash
+
+public def gnuConfig (e : BuildEnv) (guess sub : Output) : Plan Output :=
+  let unpack := nix!"runHook preUnpack\ncp {guess} ./config.guess\ncp {sub} ./config.sub\nchmod +w ./config.sub ./config.guess\nrunHook postUnpack\n"
+  let fixup := phase r##"runHook preFixup
+if [[ -z "${dontPatchShebangs-}" ]]; then
+  substituteInPlace $out/config.guess \
+    --replace-fail '#! /bin/sh' '#!@shell@'
+  substituteInPlace $out/config.sub \
+    --replace-fail '#! /bin/sh' '#!@shell@'
+fi
+runHook postFixup
+"## [("shell", shell e.tools)]
+  e.structured "gnu-config-2024-01-01" (package "gnu-config" "2024-01-01" ++ [
+    ("dontBuild", flag true), ("dontConfigure", flag true),
+    ("dontUpdateAutotoolsGnuConfigScripts", flag true), ("unpackPhase", .str unpack),
+    ("installPhase", .str "runHook preInstall\ninstall -Dm755 ./config.guess $out/config.guess\ninstall -Dm755 ./config.sub $out/config.sub\nrunHook postInstall\n"),
+    ("fixupPhase", .str fixup)])
+
+public def setupHook (e : BuildEnv) (name : String) (script : StorePath)
+    (subst : Env := []) (propagated : List Output := []) : Plan Output :=
+  let command := nix!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
+  let cmd := subst.foldl (fun s x =>
+    s ++ nix!"substitute {script} $out/nix-support/setup-hook --subst-var {x.1}\n") command
+  e.structured name (package name envVersion ++ [
+    ("buildCommand", .str cmd), ("passAsFile", strings ["buildCommand"]),
+    ("propagatedBuildInputs", paths propagated)] ++ subst.map fun x => (x.1, .str x.2))
+    (parallel := true)
+
+public def sdkSource (e : BuildEnv) : Plan Output :=
+  let url := "https://swcdn.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_macOSNMOS_SDK.pkg"
+  e.fetch "macOS-SDK-14.4" [url, "https://web.archive.org/web/20250211001355/" ++ url]
+    ⟨.sha256, "QozDiwY0Czc0g45vPD7G4v4Ra+3DujCJbSads3fJjjM=", by decide⟩
+    (recursive := true) (postFetch := include_str "phases/fetch-sdk.sh")
+    (extraTools := [e.tools, e.tools]) (extra := package "macOS-SDK" "14.4")
+
+public def headerSource (e : BuildEnv) : Plan Output :=
+  let rev := "24c87c23664b3ee05dc7a5a87d647ae476a680e4"
+  e.fetch "source" [s!"https://github.com/matthewbauer/CoreSymbolication/archive/{rev}.tar.gz"]
+    ⟨.sha256, "PzvLq94eNhP0+rLwGMKcMzxuD6MlrNI7iT/eV0obtSE=", by decide⟩
+    (recursive := true) (postFetch := include_str "phases/fetch-headers.sh")
+    (downloadToTemp := true) (extra := [
+      ("extension", .str "tar.gz"), ("githubBase", .str "github.com"), ("owner", .str "matthewbauer"),
+      ("repo", .str "CoreSymbolication"), ("rev", .str rev), ("revCustom", .str rev), ("stripRoot", flag true)])
+
+public def headers (e : BuildEnv) (src : Output) : Plan Output :=
+  e.legacy "CoreSymbolication-0-unstable-2018-06-17" [
+    ("pname", "CoreSymbolication"), ("version", "0-unstable-2018-06-17"), ("src", src),
+    ("patches", join " " (e.src.patches.map fun (p : StorePath) => (p : BuildString))),
+    ("dontBuild", "1"), ("installPhase", "mkdir -p \"$out/include\"\ncp *.h \"$out/include\"\n")]
+
+public def sdkHook (e : BuildEnv) : Plan Output :=
+  e.legacy "sdk-hook.sh" [("allowSubstitutes", ""), ("preferLocalBuild", "1"),
+    ("src", e.src.sdkHook), ("substitutions", "--subst-var-by sdkVersion '14 4'")]
+    (script := e.src.substitute)
+
+public def appleSDK (e : BuildEnv) (src hook headers llvm : Output) : Plan Output :=
+  let setup := Attr.str "platformPath=$out/Platforms/MacOSX.platform\nsdkpath=$platformPath/Developer/SDKs\n"
+  let build := phase (include_str "phases/build-sdk.sh")
+    [("headers", headers), ("removePackages", e.src.removePackages)]
+  e.structured "apple-sdk-14.4" (package "apple-sdk" "14.4" ++ [
+    ("src", .str src), ("setupHooks", .array [.str e.src.role, .str hook]),
+    ("nativeBuildInputs", paths [e.tools, llvm]), ("dontConfigure", flag true),
+    ("preBuild", setup), ("preInstall", setup), ("buildPhase", .str build),
+    ("installPhase", .str (include_str "phases/install-sdk.sh"))])
+
+public def expandParams (e : BuildEnv) (sdk : Output) : Plan Output :=
+  let cc := nix!"CC={e.tools}/bin/clang\nexport SDKROOT={sdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\n"
+  e.structured "expand-response-params" [
+    ("src", .str e.src.expand), ("unpackPhase", .str "cp \"$src\" expand-response-params.c\nsrc=$PWD\n"),
+    ("buildPhase", .str (cc ++ ("NIX_CC_USE_RESPONSE_FILE=0 \"$CC\" -std=c99 -O3 -o \"expand-response-params\" expand-response-params.c\n" : BuildString))),
+    ("installPhase", .str "mkdir -p $prefix/bin\nmv expand-response-params $prefix/bin/\n")]
+    [("NIX_MAIN_PROGRAM", .str "expand-response-params")] (parallel := true)
+
+end Nixpkgs.Darwin.BuildEnv

@@ -13,6 +13,19 @@ structure Node where
   deps : List String
   build : (Fin deps.length → Output) → Plan Output
 
+/-- A recipe takes one output per dependency. -/
+def Builder : Nat → Type
+  | 0 => Plan Output
+  | n + 1 => Output → Builder n
+
+private def applyBuilder : (n : Nat) → Builder n → (Fin n → Output) → Plan Output
+  | 0, make, _ => make
+  | n + 1, make, args => applyBuilder n (make (args 0)) (fun i => args i.succ)
+
+/-- Check arity even for bootstrap recipes that do not have a stdenv yet. -/
+@[no_expose] def Node.recipe (deps : List String) (make : Builder deps.length) : Node :=
+  ⟨deps, applyBuilder deps.length make⟩
+
 namespace Node
 
 def leaf (make : Unit → Plan Output) : Node := ⟨[], fun _ => make ()⟩

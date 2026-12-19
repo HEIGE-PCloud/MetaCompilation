@@ -22,11 +22,16 @@ def checkWithStore (dir : StoreDir) (d : Derivation) : IO DrvPath :=
 def registerDerivation (dir : StoreDir) (d : Derivation) : IO DrvPath :=
   submit dir d false
 
-/-- The recipe interpreter needs a single statically known output named 'out'. -/
+/-- Query by binding so multiple output paths cannot be confused by order. -/
 def register (dir : StoreDir) (job : Recipe) : IO Output := do
   let drv ← registerDerivation dir (← IO.ofExcept (job.lower dir))
-  let path ← IO.Process.run {cmd := "nix-store", args := #["--query", "--outputs", drv.val.path dir]}
-  let out ← IO.ofExcept (StorePath.parse dir path.trimAscii.toString)
-  return { drv, out }
+  let resolve (key : String) : IO StorePath := do
+    let path ← IO.Process.run {
+      cmd := "nix-store", args := #["--query", "--binding", key, drv.val.path dir]
+    }
+    IO.ofExcept (StorePath.parse dir path.trimAscii.toString)
+  let out ← resolve "out"
+  let siblings ← job.extraOutputs.mapM fun k => do return (k, ← resolve k)
+  return { drv, out, siblings }
 
 end Nix

@@ -1,0 +1,140 @@
+module
+
+public import Nixpkgs.Darwin.Sources
+public import Nixpkgs.Package
+
+open Nix
+namespace Nixpkgs.Darwin
+
+public section
+
+abbrev Env := List (String × BuildString)
+abbrev Attrs := List (String × Attr)
+
+def system := "aarch64-darwin"
+def envVersion := "26.05pre-git"
+
+private def hostDeps := ["/bin/sh", "/usr/lib/libSystem.B.dylib", "/usr/lib/system/libunc.dylib"]
+private def buildDeps := hostDeps ++ ["/dev/zero", "/dev/random", "/dev/urandom", "/bin/sh"]
+
+def join (sep : BuildString) : List BuildString → BuildString
+  | [] => ""
+  | [x] => x
+  | x :: y :: ys => x ++ sep ++ join sep (y :: ys)
+
+/-- Splice store references into literal shell fragments, retaining their contexts. -/
+def phase (text : String) (vars : Env) : BuildString :=
+  vars.foldl (fun acc (key, value) => ⟨acc.parts.flatMap fun
+    | .text s => (join value ((s.splitOn ("@" ++ key ++ "@")).map (fun (x : String) => (x : BuildString)))).parts
+    | ref => [ref]⟩) (text : BuildString)
+
+private def plain (name platform : String) (builder : BuildString) (args : List BuildString)
+    (env : Env) : Recipe :=
+  { name, system := platform, builder, args
+    env := [("name", (name : BuildString)), ("system", (platform : BuildString)), ("builder", builder)] ++ env }
+
+def seed (name : String) (hash : Hash) (unpack : Bool) : Plan Output :=
+  let base := "http://tarballs.nixos.org/stdenv/aarch64-apple-darwin/d8657587c0c1ce2191b4b489299c386b5b7148c6/"
+  let url := base ++ (if unpack then "unpack.nar.xz" else name)
+  let job := plain name "builtin" "builtin:fetchurl" [] [
+    ("url", url), ("urls", url), ("preferLocalBuild", "1"), ("executable", ""),
+    ("impureEnvVars", "http_proxy https_proxy ftp_proxy all_proxy no_proxy"),
+    ("unpack", if unpack then "1" else ""), ("outputHash", hash.sri), ("outputHashAlgo", ""),
+    ("outputHashMode", if unpack then "recursive" else "flat")]
+  derivation { job with fixed := some (if unpack then .nar else .flat, hash) }
+
+def bootstrapTools (unpack archive : Output) : Plan Output :=
+  -- Nix's placeholder for the output named "out", independent of the store directory.
+  let placeholder : BuildString := "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9"
+  derivation <| plain "bootstrap-tools" system (nix!"{unpack}/bin/bash")
+    [nix!"{unpack}/bootstrap-tools-unpack.sh", archive]
+    [("PATH", nix!"{placeholder}/bin:{unpack}/bin"), ("__impureHostDeps", String.intercalate " " hostDeps)]
+
+def shell (tools : Output) : BuildString := nix!"{tools}/bin/bash"
+
+/-- Only the next environment adds the wrapped compiler, SDK and GNU config. -/
+structure Toolchain where
+  cc : Output
+  sdk : Output
+  locale : Output
+  updateConfig : Output
+  config : Output
+
+def environment (src : Sources) (tools : Output) (name : String)
+    (next : Option Toolchain := none) : Plan Output :=
+  let hooks := src.hooks.map (fun (p : StorePath) => (p : BuildString))
+  let (native, inputs, locale) : List BuildString × BuildString × BuildString := match next with
+    | none => (hooks, "", "")
+    | some t => ([(t.updateConfig : BuildString), t.config] ++ hooks ++ [(t.cc : BuildString)], t.sdk,
+        nix!"export PATH_LOCALE={t.locale}/share/locale\n")
+  let preHook : BuildString := r##"# Don't patch #!/interpreter because it leads to retained
+# dependencies on the bootstrapTools in the final stdenv.
+dontPatchShebangs=1
+export NIX_ENFORCE_NO_NATIVE=${NIX_ENFORCE_NO_NATIVE-1}
+export NIX_ENFORCE_PURITY=${NIX_ENFORCE_PURITY-1}
+export NIX_IGNORE_LD_THROUGH_GCC=1
+
+stripDebugFlags="-S" # llvm-strip does not support "-p" for Mach-O
+
+"##
+  let tail : BuildString := "export NIX_DONT_SET_RPATH_FOR_BUILD=1\nexport NIX_DONT_SET_RPATH=1\nexport NIX_NO_SELF_RPATH=1\nexport MACOSX_DEPLOYMENT_TARGET=14.0\n"
+  derivation <| plain name system (shell tools) ["-e", src.builder] [
+    ("__impureHostDeps", String.intercalate " " hostDeps), ("__sandboxProfile", ""),
+    ("pname", name), ("version", envVersion), ("disallowedRequisites", ""),
+    ("setup", src.setup), ("shell", shell tools), ("initialPath", nix!"{tools}  {tools}"),
+    ("preHook", preHook ++ locale ++ tail), ("defaultBuildInputs", inputs),
+    ("defaultNativeBuildInputs", join " " native)]
+
+structure BuildEnv where
+  src : Sources
+  tools : Output
+  stdenv : Output
+
+private def emptyLists := ["buildInputs", "cmakeFlags", "configureFlags", "depsBuildBuild",
+  "depsBuildBuildPropagated", "depsBuildTarget", "depsBuildTargetPropagated", "depsHostHost",
+  "depsHostHostPropagated", "depsTargetTarget", "depsTargetTargetPropagated", "mesonFlags",
+  "nativeBuildInputs", "patches", "propagatedBuildInputs", "propagatedNativeBuildInputs"]
+
+private def defaults {α : Type} (fields : List (String × α)) (value : α) :=
+  (emptyLists.filter fun key => !(fields.map Prod.fst).contains key).map fun key => (key, value)
+
+/-- Stage 0 needs both conventions used by mkDerivation. Legacy builds
+receive shell strings, while structured builds receive typed JSON. -/
+def BuildEnv.legacy (e : BuildEnv) (name : String) (fields : Env)
+    (extra : List String := []) (script := e.src.defaultBuilder) : Plan Output :=
+  let env : Env := [
+    ("stdenv", e.stdenv), ("__impureHostDeps", String.intercalate " " buildDeps),
+    ("__darwinAllowLocalNetworking", ""), ("__propagatedImpureHostDeps", ""),
+    ("__propagatedSandboxProfile", ""), ("__sandboxProfile", ""), ("__structuredAttrs", ""),
+    ("strictDeps", ""), ("doCheck", ""), ("doInstallCheck", ""),
+    ("outputs", String.intercalate " " ("out" :: extra))]
+  let job := plain name system (shell e.tools) ["-e", e.src.sourceEnv, script]
+    (env ++ defaults fields "" ++ fields)
+  derivation { job with extraOutputs := extra }
+
+def flag (b : Bool) : Attr := .literal (.bool b)
+def strings (xs : List String) : Attr := .array (xs.map fun (x : String) => .str x)
+def paths (xs : List Output) : Attr := .array (xs.map fun (x : Output) => .str x)
+def package (pname version : String) : Attrs := [("pname", .str pname), ("version", .str version)]
+
+def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
+    (env : Attrs := []) (parallel := false) (script := e.src.defaultBuilder)
+    (fixed : Option (Method × Hash) := none) : Plan Output :=
+  let builder := shell e.tools
+  let base : Attrs := [
+    ("name", .str name), ("system", .str system), ("builder", .str builder),
+    ("stdenv", .str e.stdenv), ("__impureHostDeps", strings buildDeps),
+    ("__darwinAllowLocalNetworking", flag false), ("__propagatedImpureHostDeps", .array []),
+    ("__propagatedSandboxProfile", strings [""]), ("__sandboxProfile", .str ""),
+    ("strictDeps", flag true), ("doCheck", flag false), ("doInstallCheck", flag false),
+    ("outputs", strings ["out"]), ("outputChecks", .obj [("out", .obj [])]), ("env", .obj env)]
+  let jobs := if parallel then ["enableParallelBuilding", "enableParallelChecking",
+    "enableParallelInstalling"].map (·, flag true) else []
+  derivation {
+    name, system, builder, fixed
+    args := ["-e", e.src.sourceEnv, script]
+    structuredAttrs := some (base ++ defaults fields (.array []) ++ fields ++ env ++ jobs)
+  }
+
+end
+end Nixpkgs.Darwin

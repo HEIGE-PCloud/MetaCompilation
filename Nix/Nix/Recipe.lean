@@ -11,7 +11,16 @@ structure Output where
   drv : DrvPath
   name : String := "out"
   out : StorePath
+  siblings : List (String × StorePath) := []
   deriving DecidableEq, Repr
+
+/-- Select another statically known output without changing the producer. -/
+def Output.select? (o : Output) (name : String) : Option Output := do
+  if name == o.name then return o
+  let out ← o.siblings.lookup name
+  return {
+    drv := o.drv, name, out
+    siblings := (o.name, o.out) :: o.siblings.filter (·.1 != name) }
 
 inductive Input where
   | source (root : StorePath)
@@ -73,7 +82,41 @@ end BuildString
 macro "nix!" s:interpolatedStr(term) : term => do
   s.expandInterpolatedStr (← `(BuildString)) (← `(id (α := BuildString)))
 
-/-- A single-output recipe. The environment variable 'out' belongs to Nix. -/
+local instance : Repr Lean.Json := ⟨fun j _ => j.compress⟩
+
+/-- JSON values whose string leaves can carry store references. -/
+inductive Attr where
+  | literal (value : Lean.Json)
+  | str (value : BuildString)
+  | array (values : List Attr)
+  | obj (fields : List (String × Attr))
+  deriving Repr
+
+def Attr.strings : Attr → List BuildString
+  | .literal _ => []
+  | .str s => [s]
+  | .array xs => xs.flatMap strings
+  | .obj xs => xs.flatMap fun x => x.2.strings
+decreasing_by
+  all_goals
+    rename_i h
+    have := List.sizeOf_lt_of_mem h
+    simp_wf
+    first | omega | (cases x; simp_all; omega)
+
+def Attr.render (dir : StoreDir) : Attr → Lean.Json
+  | .literal x => x
+  | .str s => .str (s.render dir)
+  | .array xs => .arr (xs.map (render dir)).toArray
+  | .obj xs => .mkObj (xs.map fun x => (x.1, x.2.render dir))
+decreasing_by
+  all_goals
+    rename_i h
+    have := List.sizeOf_lt_of_mem h
+    simp_wf
+    first | omega | (cases x; simp_all; omega)
+
+/-- Recipes return 'out' and may also expose named siblings. -/
 structure Recipe where
   name : String
   system : String
@@ -81,12 +124,15 @@ structure Recipe where
   args : List BuildString := []
   env : List (String × BuildString) := []
   fixed : Option (Method × Hash) := none
+  extraOutputs : List String := []
+  structuredAttrs : Option (List (String × Attr)) := none
   deriving Repr
 
 namespace Recipe
 
 def fields (d : Recipe) : List BuildString :=
-  d.builder :: (d.args ++ d.env.map Prod.snd)
+  d.builder :: (d.args ++ d.env.map Prod.snd ++
+    (d.structuredAttrs.getD []).flatMap fun x => x.2.strings)
 
 def inputs (d : Recipe) : List Input :=
   (d.fields.flatMap BuildString.inputs).eraseDups
@@ -97,8 +143,10 @@ theorem mem_inputs (d : Recipe) (i : Input) :
   simp [inputs, List.mem_flatMap]
 
 def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
+  if d.fixed.isSome && !d.extraOutputs.isEmpty then
+    throw "fixed-output recipes can only produce 'out'"
   for (key, _) in d.env do
-    if key == "out" || key.isEmpty || key.contains '=' || key.contains '\x00' then
+    if key == "out" || d.extraOutputs.contains key || key.isEmpty || key.contains '=' || key.contains '\x00' then
       throw s!"invalid or reserved recipe environment key '{key}'"
   if d.fields.any (fun s => (s.render dir).contains '\x00') then
     throw "a builder, argument or environment value contains a NUL byte"
@@ -112,6 +160,7 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
     builder := d.builder.render dir
     args := d.args.map (·.render dir)
     env := d.env.map fun (key, value) => (key, value.render dir)
+    structuredAttrs := d.structuredAttrs.map fun xs => xs.map fun x => (x.1, x.2.render dir)
     srcs := inputs.filterMap fun
       | .source p => some p
       | _ => none
@@ -119,7 +168,7 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
       | .built drv name => some { drv, outputs := [name] }
       | _ => none
     outputs := match d.fixed with
-      | none => .deferred ["out"]
+      | none => .deferred ("out" :: d.extraOutputs)
       | some (method, hash) => .fixed method hash
   }
   spec.check
