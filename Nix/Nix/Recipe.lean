@@ -15,13 +15,23 @@ structure Output where
 
 inductive Input where
   | source (root : StorePath)
-  | built (output : Output)
+  | built (drv : DrvPath) (name : String)
+  | deep (drv : DrvPath)
   deriving DecidableEq, Repr
 
 inductive Fragment where
   | text (value : String)
-  | ref (input : Input)
+  | source (p : StorePath)
+  | output (o : Output)
+  /-- Nix string context can survive even when the path text has been removed. -/
+  | context (input : Input)
   deriving DecidableEq, Repr
+
+def Fragment.input? : Fragment → Option Input
+  | .text _ => none
+  | .source p => some (.source p)
+  | .output o => some (.built o.drv o.name)
+  | .context i => some i
 
 structure BuildString where
   parts : List Fragment
@@ -31,19 +41,18 @@ namespace BuildString
 
 instance : Append BuildString := ⟨fun a b => ⟨a.parts ++ b.parts⟩⟩
 instance : Coe String BuildString := ⟨fun s => ⟨[.text s]⟩⟩
-instance : Coe StorePath BuildString := ⟨fun p => ⟨[.ref (.source p)]⟩⟩
-instance : Coe Output BuildString := ⟨fun p => ⟨[.ref (.built p)]⟩⟩
+instance : Coe StorePath BuildString := ⟨fun p => ⟨[.source p]⟩⟩
+instance : Coe Output BuildString := ⟨fun p => ⟨[.output p]⟩⟩
 
 def render (s : BuildString) (dir : StoreDir) : String :=
   String.join <| s.parts.map fun
     | .text t => t
-    | .ref (.source p) => p.path dir
-    | .ref (.built o) => o.out.path dir
+    | .source p => p.path dir
+    | .output o => o.out.path dir
+    | .context _ => ""
 
 def inputs (s : BuildString) : List Input :=
-  s.parts.filterMap fun
-    | .text _ => none
-    | .ref i => some i
+  s.parts.filterMap Fragment.input?
 
 @[simp] theorem render_append (dir : StoreDir) (a b : BuildString) :
     (a ++ b).render dir = a.render dir ++ b.render dir := by
@@ -55,14 +64,8 @@ def inputs (s : BuildString) : List Input :=
   exact List.filterMap_append
 
 @[simp] theorem mem_inputs (i : Input) (s : BuildString) :
-    i ∈ s.inputs ↔ Fragment.ref i ∈ s.parts := by
-  simp only [inputs, List.mem_filterMap]
-  constructor
-  · rintro ⟨(_ | j), h, e⟩
-    · contradiction
-    · cases e
-      exact h
-  · exact fun h => ⟨.ref i, h, rfl⟩
+    i ∈ s.inputs ↔ ∃ part ∈ s.parts, part.input? = some i :=
+  List.mem_filterMap
 
 end BuildString
 
@@ -90,7 +93,7 @@ def inputs (d : Recipe) : List Input :=
 
 /-- The dependency set covers exactly the explicit references in every build field. -/
 theorem mem_inputs (d : Recipe) (i : Input) :
-    i ∈ d.inputs ↔ ∃ s ∈ d.fields, Fragment.ref i ∈ s.parts := by
+    i ∈ d.inputs ↔ ∃ s ∈ d.fields, ∃ part ∈ s.parts, part.input? = some i := by
   simp [inputs, List.mem_flatMap]
 
 def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
@@ -100,6 +103,9 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
   if d.fields.any (fun s => (s.render dir).contains '\x00') then
     throw "a builder, argument or environment value contains a NUL byte"
   let inputs := d.inputs
+  for input in inputs do
+    if let .deep drv := input then
+      throw s!"cannot lower deep derivation context for {drv.val.base} without its closure"
   let spec : DerivationSpec := {
     name := d.name
     system := d.system
@@ -110,7 +116,7 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
       | .source p => some p
       | _ => none
     drvs := inputs.filterMap fun
-      | .built o => some { drv := o.drv, outputs := [o.name] }
+      | .built drv name => some { drv, outputs := [name] }
       | _ => none
     outputs := match d.fixed with
       | none => .deferred ["out"]

@@ -56,7 +56,7 @@ private def testHello (dir : StoreDir) : IO Unit := do
   let stdenv ← path "stdenv"
   let tarball : Output := { drv := ← IO.ofExcept (← path "src.drv").asDrv, out := ← path "src" }
   let built : Output := { drv := ← IO.ofExcept (← path "hello.drv").asDrv, out := ← path "hello" }
-  let plan := Nixpkgs.hello ⟨"x86_64-linux", bash, stdenv⟩
+  let plan := Nixpkgs.hello (.ofPaths "x86_64-linux" bash stdenv)
   let recordJob (d : Recipe) : StateM (List Recipe) Output := do
     modify (d :: ·)
     return if d.builder.render dir == "builtin:fetchurl" then tarball else built
@@ -70,7 +70,7 @@ private def testHello (dir : StoreDir) : IO Unit := do
     "inputs": {"srcs": [], "drvs": {}},
     "outputs": {"out": {"method": "flat", "hash": "sha256-jZkUKv2SV28wsM18tCqNxoCZmLxdYH2Idh9RLibH2yA="}}
   })
-  check (pkg.inputs == [.source bash, .source stdenv, .built tarball]) "wrong package inputs"
+  check (pkg.inputs == [.source bash, .source stdenv, .built tarball.drv tarball.name]) "wrong package inputs"
   check (pkg.env.all fun (key, _) => key != "NIX_LDFLAGS") "Darwin flags leaked to Linux"
 
 private def testPaths (dir : StoreDir) : IO Unit := do
@@ -146,15 +146,75 @@ private def testStore (dir : StoreDir) : IO Unit := do
     pure (e.toString.contains "incorrect environment variable")
   check rejected "expected Nix to reject the conflicting output path"
 
+/-- A contextual string can retain dependencies absent from its rendered text. -/
+private def testImport (dir : StoreDir) : IO Unit := do
+  let src ← path "file"
+  let drv ← IO.ofExcept (← path "producer.drv").asDrv
+  let ctx := Json.mkObj [
+    (src.path dir, json% {"path": true}),
+    (drv.val.path dir, json% {"outputs": ["dev", "out"]})]
+  let value ← IO.ofExcept (Nix.Value.decode dir (json% ["string", "x", $ctx]))
+  check (!value.asString.isOk) "lost context through plain string conversion"
+  let arg ← IO.ofExcept value.asBuildString
+  let job : Recipe := {name := "use", system := "test", builder := "builder", args := [nix!"-{arg}"]}
+  let spec ← IO.ofExcept (job.lower dir)
+  check (spec.args == ["-x"] && spec.srcs == [src]) "import changed text or lost source input"
+  let drvs := Json.mkObj [(drv.val.base, json% {"outputs": ["dev", "out"], "dynamicOutputs": {}})]
+  check (inputDrvsJson spec.drvs == drvs) "lost named output context"
+  let deep := Json.mkObj [(drv.val.path dir, json% {"allOutputs": true})]
+  let deepString ← IO.ofExcept (Nix.Value.importString dir "" deep)
+  check (deepString.inputs == [.deep drv]) "lost deep context"
+  check (!(({job with args := [deepString]}).lower dir).isOk) "silently dropped deep context"
+  let bad := json% ["derivation", $(src.path dir), "out", $(src.path dir)]
+  check (!(Nix.Value.decode dir bad).isOk) "accepted non-derivation producer"
+
+/-- Exercise the real evaluator without Nixpkgs, builds or store registration. -/
+private def testEval : IO Unit := do
+  let expr := r#"
+    let d = derivation {
+      name = "test"; system = "example"; builder = "builder";
+      outputs = [ "out" "dev" ];
+    }; in {
+      output = d.dev;
+      fragment = builtins.substring 0 1 d.dev.outPath;
+      literal = builtins.unsafeDiscardStringContext d.dev.outPath;
+      outPath = [ true null (-4) 3.5 { x = "ok"; } ];
+      source = builtins.toFile "file" "test";
+    }
+  "#
+  let (dir, v) ← Nix.eval expr {readOnly := true}
+  let dep ← IO.ofExcept ((v.get "output").bind Nix.Value.asOutput)
+  check (dep.name == "dev") "wrong output name"
+  let part ← IO.ofExcept ((v.get "fragment").bind Nix.Value.asBuildString)
+  check (part.render dir == "/" && part.inputs == [.built dep.drv "dev"]) "lost substring context"
+  let literal ← IO.ofExcept ((v.get "literal").bind Nix.Value.asString)
+  check (literal == dep.out.path dir) "literal path changed"
+  let src ← IO.ofExcept ((v.get "source").bind Nix.Value.asBuildString)
+  let [.source p] := src.inputs | throw (IO.userError "lost opaque input")
+  check (src.render dir == p.path dir) "opaque path changed"
+  let .list [.bool true, .null, .int (-4), .float _, inner] ← IO.ofExcept (v.get "outPath")
+    | throw (IO.userError "nested values changed")
+  check ((← IO.ofExcept ((inner.get "x").bind Nix.Value.asString)) == "ok") "wrong nested string"
+  let (_, env) ← Nix.eval r#"
+    let mk = name: derivation {inherit name; system = "example"; builder = "builder";};
+    in (mk "env") // { shell = "${mk "bash"}/bin/bash"; ignored = throw "forced"; }
+  "# {apply := Nixpkgs.StdEnv.project, readOnly := true}
+  let tools ← IO.ofExcept (Nixpkgs.StdEnv.fromValue env)
+  let [.built shell "out"] := tools.shell.inputs | throw (IO.userError "missing shell dependency")
+  let [.built stdenv "out"] := tools.stdenv.inputs | throw (IO.userError "missing stdenv dependency")
+  check (shell != stdenv && tools.system == "example") "incorrect stdenv projection"
+
 public def main (args : List String) : IO Unit := do
   for root in ["/opt/alternate/store", "/nix/store", "/"] do
     let dir ← IO.ofExcept (StoreDir.parse root)
     testPaths dir
     testLowering dir
     testHello dir
+    testImport dir
   testSpec
   match args with
   | [] => pure ()
+  | ["--eval"] => testEval
   | ["--store", root] => testStore (← IO.ofExcept (StoreDir.parse root))
-  | _ => throw (IO.userError "usage: lake test [-- --store DIRECTORY]")
+  | _ => throw (IO.userError "usage: lake test [-- --eval | --store DIRECTORY]")
   IO.println "Nix path, derivation and recipe tests passed"

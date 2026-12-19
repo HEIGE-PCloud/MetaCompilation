@@ -16,11 +16,14 @@ def fetchurl (name url : String) (hash : Hash) : Plan Output :=
     env := [("url", url)]
   }
 
-/-- A prebuilt Nixpkgs build environment and its shell, provided by the caller. -/
+/-- The build platform, shell executable and stdenv root, with dependency context. -/
 structure StdEnv where
   system : String
-  bash : StorePath
-  stdenv : StorePath
+  shell : BuildString
+  stdenv : BuildString
+
+def StdEnv.ofPaths (system : String) (bash stdenv : StorePath) : StdEnv :=
+  { system, shell := nix!"{bash}/bin/bash", stdenv }
 
 structure Package where
   pname : String
@@ -33,7 +36,7 @@ def StdEnv.mkDerivation (t : StdEnv) (pkg : Package) : Plan Output :=
   derivation {
     name
     system := t.system
-    builder := nix!"{t.bash}/bin/bash"
+    builder := t.shell
     args := ["-ec", "source \"$stdenv/setup\"; genericBuild"]
     env := [
       ("name", (name : BuildString)), ("pname", pkg.pname), ("version", pkg.version),
