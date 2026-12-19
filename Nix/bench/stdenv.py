@@ -4,7 +4,7 @@ import os
 import subprocess
 
 from check import check_bytes, evaluate, report_coverage
-from compare import LEAN
+from compare import LEAN, expression
 
 
 def main():
@@ -22,9 +22,7 @@ def main():
         env={"PATH": ""}, text=True).splitlines()
     actual = lines.pop()
     env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="")
-    root = evaluate(f"""
-      (import {source} {{ system = "aarch64-darwin"; config = {{}}; overlays = []; }}).stdenv.drvPath
-    """, env)
+    root = evaluate(expression(source, [], stdenv=True), env)
     if actual != root:
         raise SystemExit(f"final stdenv mismatch\nNix  {root}\nLean {actual}")
     print(root)

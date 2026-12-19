@@ -128,7 +128,7 @@ For a new port, put the recipe and its source pins in a [stage-1 module](Nixpkgs
 
 ### Compare evaluator speed
 
-Run `Nix/bench/run.sh` on Apple Silicon to compare the same stage-1 derivation path across Lean, Nix, Lix, Brix, iets and fix. Add `--stage1` for the 26 packages or `--packages openssl file` for a selection. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.
+Run `Nix/bench/run.sh --stdenv` on Apple Silicon to compare the final Darwin environment across Lean, Nix, Lix, Brix, iets and fix. Omit `--stdenv` for the first compiler-equipped environment, use `--stage1` for the 26 packages or `--packages openssl file` for a selection. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.
 
 ### Use the stage-1 environment
 

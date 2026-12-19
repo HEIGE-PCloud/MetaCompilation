@@ -23,8 +23,8 @@ def stage1_targets():
     return subprocess.check_output([LEAN, "--stage1-targets"], text=True).splitlines()
 
 
-def expression(source, packages):
-    template = "stage1.nix" if packages else "bootstrap.nix"
+def expression(source, packages, stdenv=False):
+    template = "stage1.nix" if packages else "stdenv.nix" if stdenv else "bootstrap.nix"
     expr = (HERE / template).read_text().replace("<nixpkgs>", source)
     if any(not re.fullmatch(r"[a-zA-Z0-9_+-]+", name) for name in packages):
         raise ValueError("expected simple stage-1 attribute names")
@@ -32,15 +32,18 @@ def expression(source, packages):
     return f"({expr}) [ {names} ]" if packages else expr
 
 
-def commands(tools, source, workload, packages):
+def commands(tools, source, workload, packages, stdenv):
     # Brix requires a literal path in pure mode. Give everyone the same file.
-    workload.write_text(expression(source, packages))
+    workload.write_text(expression(source, packages, stdenv))
+    lean_args = ["--stdenv"] if stdenv else []
+    if packages:
+        lean_args = ["--packages", *packages]
     file = str(workload)
     cases = {
         "Nix": [tools["nix"], "--eval", "--strict", file],
         "Lix": [tools["lix"], "--eval", "--strict", file],
         "Brix": [tools["brix"], "eval", "--no-compiled-inputs", "-I", f"nixpkgs={source}", "--file", file],
-        "Lean": [LEAN, source] + (["--packages", *packages] if packages else []),
+        "Lean": [LEAN, source, *lean_args],
     }
     for workers in ("1", "4"):
         cases["iets w" + workers] = [
@@ -80,14 +83,16 @@ def measure(argv, env):
         }
 
 
-def compare(cases, env, runs, warmups, packages):
+def compare(cases, env, runs, warmups, packages, stdenv):
     reference, _ = measure(cases["Nix"], env)
     paths = reference.split(",")
     if packages:
         if len(paths) != len(packages) or not all(p.endswith(".drv") for p in paths):
             raise RuntimeError(f"unexpected Nix result {reference!r}")
-    elif not reference.endswith("-bootstrap-stage1-stdenv-darwin.drv"):
-        raise RuntimeError(f"unexpected Nix result {reference!r}")
+    else:
+        name = "stdenv-darwin" if stdenv else "bootstrap-stage1-stdenv-darwin"
+        if not re.fullmatch(r"[0-9a-z]{32}-" + name + r"\.drv", Path(reference).name):
+            raise RuntimeError(f"unexpected Nix result {reference!r}")
     print("Targets", ", ".join(packages) if packages else reference, flush=True)
     samples = {label: [] for label in cases}
     rng = random.Random(42)
@@ -121,6 +126,7 @@ def main():
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--json", type=Path)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--stdenv", action="store_true", help="final Darwin stdenv")
     workload.add_argument("--stage1", action="store_true")
     workload.add_argument("--packages", nargs="+", default=[])
     args = parser.parse_args(sys.argv[3:])
@@ -131,13 +137,13 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="", XDG_CACHE_HOME=tmp,
                    BRIX_DELEGATE_NIX="/usr/bin/false")
-        cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages)
+        cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages, args.stdenv)
         versions = {name: subprocess.check_output([path, "--version"], env=env,
                     text=True).strip().splitlines()[0] for name, path in tools.items()}
         versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()
         for name, version in versions.items():
             print(name, version, flush=True)
-        target, samples = compare(cases, env, args.runs, args.warmups, args.packages)
+        target, samples = compare(cases, env, args.runs, args.warmups, args.packages, args.stdenv)
     report(samples)
     if args.json:
         results = dict(target=target, packages=args.packages, source=source, tools=tools, versions=versions,

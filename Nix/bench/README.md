@@ -1,8 +1,9 @@
 # Read-only Darwin bootstrap benchmark
 
-How long does it take a fresh process to compute the path of
-`bootstrap-stage1-stdenv-darwin.drv`? This is the first Darwin environment with
-a compiler. Its closure includes all 27 derivations from the [bootstrap](../README.md#bootstrap-darwin-from-lean).
+How long does it take a fresh process to compute a Darwin derivation path?
+The default workload selects `bootstrap-stage1-stdenv-darwin.drv`, the first
+Darwin environment with a compiler. Its closure includes all 27 derivations
+from the [bootstrap](../README.md#bootstrap-darwin-from-lean).
 
 On Apple Silicon with Nix (flakes enabled), Lake and the Apple command line tools, run from the repository root.
 
@@ -15,6 +16,34 @@ and asks Nix to build [the tool set](tools.nix) before timing starts. The first
 run can take several minutes to compile evaluators. The command reads the
 Nixpkgs revision and source hash from the same [Lean module](../Nixpkgs/Darwin/Sources.lean)
 as the bootstrap. No previously registered bootstrap derivations are required.
+
+## Final Darwin stdenv
+
+```sh
+Nix/bench/run.sh --stdenv --runs 15 --warmups 2 --json .lake/stdenv-results.json
+```
+
+The [final environment](stdenv.nix) forces `pkgs.stdenv.drvPath` on
+`aarch64-darwin`. On an Apple M1 Pro with macOS 27.2.1 and Nixpkgs
+`478c8314`, all [120 measured runs](results/apple-m1-pro-stdenv.json) returned
+`lsa5sl7w9m7f4525psk05a82brq95zz1-stdenv-darwin.drv`. A separate run of
+`python3 -B Nix/bench/stdenv.py` confirmed that all 503 derivations generated
+by Lean matched the local reference files byte for byte.
+
+| Implementation | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Nix wall / wall |
+| --- | ---: | ---: | ---: | ---: |
+| iets 0.4.1, 4 workers | 101.33 | 258.74 | 112.5 | 4.59× |
+| Lean 4.36.0 | 168.13 | 165.51 | 40.8 | 2.77× |
+| iets 0.4.1, 1 worker | 172.02 | 169.89 | 88.0 | 2.70× |
+| Brix 0.1.0 | 288.66 | 285.11 | 132.0 | 1.61× |
+| fix 0.3.0, 4 workers | 293.18 | 992.14 | 187.3 | 1.59× |
+| fix 0.3.0, 1 worker | 451.57 | 447.71 | 150.8 | 1.03× |
+| Lix 2.95.4 | 457.86 | 450.17 | 151.4 | 1.02× |
+| Nix 2.35.6 | 465.02 | 460.09 | 123.9 | 1.00× |
+
+Four-worker iets had the shortest wall time. Lean used the least CPU time
+and peak memory. Lean and single-worker iets had similar wall times, with
+overlapping interquartile ranges of 166–171 ms and 167–177 ms respectively.
 
 ## Stage-1 packages
 
@@ -68,9 +97,9 @@ is representative of every Nix evaluation.
 
 ## What the clock covers
 
-* Nix, Lix, Brix, iets and fix evaluate the same [Nix expression](bootstrap.nix).
+* Nix, Lix, Brix, iets and fix evaluate the same Nix expression for each workload.
   The runner substitutes the absolute source path so Brix can use pure mode.
-  The expression walks Nixpkgs' bootstrap environments and forces the stage-1
+  The [default expression](bootstrap.nix) walks Nixpkgs' bootstrap environments and forces the stage-1
   `.drvPath`. Upstream Nix and Lix use `nix-instantiate --eval --strict`.
 * The [native Lean executable](../Benchmark.lean) reads the pinned source inputs,
   compiles the Lean package graph and interprets the plan with the
@@ -101,6 +130,7 @@ It cannot establish a general speed ratio for arbitrary Nix expressions.
 lake build bootstrapBench
 root=$(.lake/build/bin/bootstrapBench --source)
 .lake/build/bin/bootstrapBench "$root"
+.lake/build/bin/bootstrapBench "$root" --stdenv
 .lake/build/bin/bootstrapBench "$root" --trace
 .lake/build/bin/bootstrapBench "$root" --packages openssl file --trace
 ```
