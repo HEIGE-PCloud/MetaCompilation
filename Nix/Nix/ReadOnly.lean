@@ -42,12 +42,38 @@ private def narString (data : ByteArray) : ByteArray := Id.run do
   for i in [:8] do size := size.push (data.size >>> (8 * i)).toUInt8
   return size ++ data ++ ⟨Array.replicate ((8 - data.size % 8) % 8) 0⟩
 
+/-- Regular files and directories in a source tree. The caller supplies
+directory entries in bytewise name order and rejects symlinks. -/
+public inductive Source where
+  | regular (data : ByteArray) (executable : Bool)
+  | directory (entries : List (String × Source))
+
+private def nar : Source → ByteArray
+  | .regular data executable =>
+    let tokens := ["(", "type", "regular"] ++
+      (if executable then ["executable", ""] else []) ++ ["contents"]
+    tokens.foldl (fun b s => b ++ narString s.toUTF8) ByteArray.empty ++
+      narString data ++ narString ")".toUTF8
+  | .directory entries =>
+    let start := narString "(".toUTF8 ++ narString "type".toUTF8 ++ narString "directory".toUTF8
+    let parts := entries.map fun entry =>
+      narString "entry".toUTF8 ++ narString "(".toUTF8 ++ narString "name".toUTF8 ++
+      narString entry.1.toUTF8 ++ narString "node".toUTF8 ++ nar entry.2 ++ narString ")".toUTF8
+    parts.foldl (· ++ ·) start ++ narString ")".toUTF8
+decreasing_by
+  rename_i h
+  have := List.sizeOf_lt_of_mem h
+  simp_wf
+  cases entry
+  simp_all
+  omega
+
+public def sourcePath (c : Context) (name : String) (source : Source) :=
+  let data := narString "nix-archive-1".toUTF8 ++ nar source
+  path c "source" (hex (c.sha256 data)) name
+
 public def filePath (c : Context) (name : String) (data : ByteArray) (executable : Bool) :=
-  let tokens := ["nix-archive-1", "(", "type", "regular"] ++
-    (if executable then ["executable", ""] else []) ++ ["contents"]
-  let header := tokens.foldl (fun b s => b ++ narString s.toUTF8) ByteArray.empty
-  let nar := header ++ narString data ++ narString ")".toUTF8
-  path c "source" (hex (c.sha256 nar)) name
+  sourcePath c name (.regular data executable)
 
 private def quote (s : String) : String :=
   (s.foldl (fun acc ch => match ch with
@@ -77,15 +103,20 @@ private def inputs (d : Derivation) (key : DrvPath → Except String String) :
 private def bindings (dir : StoreDir) (paths : List (String × StorePath)) :=
   (paths.map fun (k, p) => (k, p.path dir)).mergeSort (fun a b => a.1 <= b.1)
 
-private def render (d : Derivation) (srcs : List String) (deps : Inputs)
+-- Nix serializes these control characters with the short JSON escapes.
+-- Split at escaped backslashes so a literal "\\u0009" stays literal.
+private def structuredJson (fields : List (String × Lean.Json)) : String :=
+  let json := (Lean.Json.mkObj fields).compress
+  if !json.contains "\\u000" then json else
+    String.intercalate "\\\\" <| (json.splitOn "\\\\").map fun part =>
+      ((part.replace "\\u0009" "\\t").replace "\\u0008" "\\b").replace "\\u000c" "\\f"
+
+private def render (d : Derivation) (env : List (String × String)) (srcs : List String) (deps : Inputs)
     (outputs : List (String × String)) (algo hash : String) : String :=
   let outs := outputs.map fun (key, value) => tuple ([key, value, algo, hash].map quote)
   let drvs := deps.toList.map fun (key, names) =>
     tuple [quote key, list (names.eraseDups.mergeSort.map quote)]
-  let attrs := match d.structuredAttrs with
-    | none => []
-    | some fields => [("__json", (Lean.Json.mkObj fields).compress)]
-  let env := (d.env ++ attrs ++ outputs).mergeSort (fun a b => a.1 <= b.1)
+  let env := (env ++ outputs).mergeSort (fun a b => a.1 <= b.1)
   "Derive" ++ tuple [list outs, list drvs, list (srcs.map quote), quote d.system,
     quote d.builder, list (d.args.map quote), list (env.map fun (k, v) => tuple [quote k, quote v])]
 
@@ -100,6 +131,10 @@ verification or discard it. Input producers must precede the recipe. -/
 public def compute (c : Context) (job : Recipe) :
     StateT State (Except String) (Output × String) := do
   let d ← liftM (job.lower c.dir)
+  -- The masked, recursive and final forms share the exact same attributes.
+  let env := match d.structuredAttrs with
+    | none => d.env
+    | some fields => ("__json", structuredJson fields) :: d.env
   let srcs := (d.srcs.map (·.path c.dir)).eraseDups.mergeSort
   let actual ← liftM (inputs d fun drv => pure (drv.val.path c.dir))
   let hashes := (← get).hashes
@@ -112,9 +147,9 @@ public def compute (c : Context) (job : Recipe) :
   -- specification and destination, independent of the way it was fetched.
   let (paths, method, hash, recursive) ← match d.outputs with
     | .fixed mode h => do
-      unless h.algorithm == .sha256 && (mode == .nar || mode == .flat) do
-        throw "only flat and NAR SHA-256 fixed outputs are supported"
-      let method := if mode == .nar then "r:sha256" else "sha256"
+      unless mode == .flat || (mode == .nar && h.algorithm == .sha256) do
+        throw "expected a flat fixed output or a SHA-256 NAR"
+      let method := if mode == .nar then "r:sha256" else h.algorithm.name
       let hash := hex h.bytes
       let payload := s!"fixed:out:{method}:{hash}:"
       let out ← liftM (if mode == .nar then path c "source" hash d.name
@@ -122,15 +157,15 @@ public def compute (c : Context) (job : Recipe) :
       pure ([("out", out)], method, hash, digest c (payload ++ out.path c.dir))
     | .deferred names => do
       let masked := names.mergeSort.map (·, "")
-      let hash := digest c (render d srcs modulo masked "" "")
+      let hash := digest c (render d env srcs modulo masked "" "")
       let paths ← names.mapM fun key => do
         let p ← liftM (path c ("output:" ++ key) hash (outputPathName d.name key))
         pure (key, p)
       let values := bindings c.dir paths
-      pure (paths, "", "", digest c (render d srcs modulo values "" ""))
+      pure (paths, "", "", digest c (render d env srcs modulo values "" ""))
     | _ => throw "unsupported recipe outputs"
   let values := bindings c.dir paths
-  let bytes := render d srcs actual values method hash
+  let bytes := render d env srcs actual values method hash
   let root ← liftM (textPath c (d.name ++ ".drv") bytes (srcs ++ actual.keys))
   let drv ← liftM root.asDrv
   let ("out", out) :: siblings := paths | throw "missing primary output"

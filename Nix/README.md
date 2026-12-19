@@ -76,6 +76,61 @@ python3 -B Nix/bench/check.py --bytes
 
 For a new port, put the recipe and its source pins in a [stage-1 module](Nixpkgs/Darwin/Stage1/). Declare direct inputs in the [package set](Nixpkgs/Darwin/Stage1.lean) and any local patches in [Files.collect](Nixpkgs/Darwin/Stage1/Environment.lean). Keep variants that share a source or break a dependency cycle together. Check the new root on its own before testing the combined set.
 
+### Final Darwin environment and five tools
+
+[Darwin.Core](Nixpkgs/Darwin/Core.lean) provides the pinned `aarch64-darwin` package set for six release jobs. Selecting all six generates **1,439 distinct derivations**. Each row includes the dependencies of that target, so the counts overlap.
+
+| Target | Derivations in its closure |
+| --- | ---: |
+| `stdenv` | 503 |
+| `git` | 1,109 |
+| `python3` | 604 |
+| `nix` | 1,429 |
+| `go` | 553 |
+| `cargo` | 943 |
+
+On Apple Silicon, compute the six paths in memory and compare them against a fresh Nix evaluation.
+
+```sh
+lake build bootstrapBench
+root=$(.lake/build/bin/bootstrapBench --source)
+.lake/build/bin/bootstrapBench "$root" --core
+python3 -B Nix/bench/check.py --source "$root" --core
+```
+
+The executable’s `--source` option can prefetch the Nixpkgs source tree. With the tree available, the Lean executable works without a Nix process. The checker uses a dummy store for the reference evaluation. Add `--bytes` when the reference files exist locally. It compares each file in the union of the closures and rejects missing, extra, duplicate or byte-different derivations.
+
+```sh
+python3 -B Nix/bench/check.py --source "$root" --core --bytes
+python3 -B Nix/bench/check.py --source "$root" --core --bytes python3 go
+```
+
+#### What is specialized?
+
+The first 87 recipes are handwritten Lean. The remaining 1,352 use a [generated catalog](Nixpkgs/Darwin/Core/recipes.json) of symbolic arguments to package functions. This is an experiment in specializing Nixpkgs ahead of time for a fixed configuration.
+
+1. During regeneration, [specialize.nix](Nixpkgs/Darwin/Core/specialize.nix) uses scoped imports to observe calls to `derivation` and `toFile`. It records the arguments, the Nix string context and the identity of each producer. Nix evaluates conditionals, overrides and package selection at this point.
+2. [specialize.py](Nixpkgs/Darwin/Core/specialize.py) substitutes symbolic references for concrete paths and factors out common defaults. It uses the Nix 2.35 verbose file hashing log to recover the original source filenames. No reference `.drv` files are read during generation. The catalog contains Nixpkgs build instructions and script text under the [upstream license](Nixpkgs/Darwin/COPYING).
+3. At runtime [the Lean compiler](Nixpkgs/Darwin/Core/Recipe.lean) binds files from the source tree, resolves references to graph slots and constructs `Nix.Recipe` values. For example, `@{stage1/zlib-1.4:dev}` selects a producer's development output. A `literal:` reference computes a path without making it a derivation input. This matters for Cargo's output checks.
+4. Lean builds the first 503 derivations once to obtain the final environment. It then shares those outputs across the requested packages using the regular `PackageSet` API. The [read-only backend](Nix/ReadOnly.lean) computes all output paths, ATerms and derivation paths locally.
+
+`Core.load` takes a store directory and callbacks for source tree entries and generated texts. `catalog.packages src files` returns the bootstrap plan. The result is a package set suitable for ordinary selections.
+
+```lean
+import Nixpkgs
+
+def developerTools (pkgs : Nixpkgs.PackageSet) : Except String (Nix.Plan (List Nix.Output)) :=
+  (pkgs.select [⟨"git"⟩, ⟨"python3"⟩, ⟨"cargo"⟩]).plan
+```
+
+The generated recipes preserve the selected branch of each upstream conditional. A Lean override can replace a producer or rebind a symbolic dependency. To change upstream configuration, platform or version selection, rerun specialization and review the resulting graph. The equivalence check covers this pin and configuration only. It says nothing about the contents of realized outputs.
+
+To reproduce the catalog from the pinned tree with Nix 2.35.6, run the following from the repository root. Omit `--check` to write it, then rebuild `bootstrapBench` and rerun the byte comparison.
+
+```sh
+python3 Nix/Nixpkgs/Darwin/Core/specialize.py --check "$root"
+```
+
 ### Compare evaluator speed
 
 Run `Nix/bench/run.sh` on Apple Silicon to compare the same stage-1 derivation path across Lean, Nix, Lix, Brix, iets and fix. Add `--stage1` for the 13 packages or `--packages openssl file` for a selection. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.

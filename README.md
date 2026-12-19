@@ -108,6 +108,8 @@ At runtime, the [package graph compiler](Nix/Nixpkgs/Graph.lean) schedules the d
 
 The [Darwin bootstrap](Nix/README.md#bootstrap-darwin-from-lean) gives us an independent reference for a concrete output. Lean generates 27 derivations from two binary seeds through the first compiler-equipped environment. A test compares their paths and bytes against a pinned Nixpkgs evaluated in a separate store.
 
+The [final Darwin package set](Nix/README.md#final-darwin-environment-and-five-tools) combines 87 handwritten Lean recipes with 1,352 recipes specialized from Nixpkgs ahead of time. Lean reconstructs all 1,439 derivations for the final environment, Git, Python, Nix, Go and Cargo. We checked every byte against the pinned upstream closure without building any of the packages.
+
 For now, `Plan` belongs to Nix. We will extract a shared abstraction when another application shows which parts of the representation and its laws are useful beyond Nix.
 
 ## Try it

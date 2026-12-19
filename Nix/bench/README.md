@@ -16,6 +16,34 @@ run can take several minutes to compile evaluators. The command reads the
 Nixpkgs revision and source hash from the same [Lean module](../Nixpkgs/Darwin/Sources.lean)
 as the bootstrap. No previously registered bootstrap derivations are required.
 
+## Final Darwin package set
+
+```sh
+Nix/bench/run.sh --core --runs 15 --warmups 2 --json .lake/core-results.json
+```
+
+[The core expression](core.nix) selects the final `stdenv`, Git, Python 3, Nix,
+Go and Cargo. The six roots share 1,439 derivations. All 120 measured
+processes agreed on the six paths. These are the medians from the
+[Apple M1 Pro run](results/apple-m1-pro-core.json).
+
+| Implementation | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Nix wall / wall |
+| --- | ---: | ---: | ---: | ---: |
+| iets 0.4.1, 4 workers | 110.44 | 308.31 | 156.2 | 5.48× |
+| iets 0.4.1, 1 worker | 211.15 | 209.19 | 121.4 | 2.87× |
+| fix 0.3.0, 4 workers | 286.82 | 956.39 | 260.7 | 2.11× |
+| Lean 4.36.0 | 356.88 | 354.92 | 62.9 | 1.70× |
+| Brix 0.1.0 | 384.12 | 381.26 | 206.8 | 1.58× |
+| fix 0.3.0, 1 worker | 467.15 | 465.52 | 197.4 | 1.30× |
+| Lix 2.95.4 | 566.16 | 561.94 | 235.6 | 1.07× |
+| Nix 2.35.6 | 605.46 | 600.83 | 185.3 | 1.00× |
+
+Lean starts from the [specialized catalog](../README.md#what-is-specialized).
+The clock includes parsing the catalog, hashing the source files, scheduling the
+graph and computing every derivation. Preparing the catalog and compiling
+Lean happen before timing. A separate regeneration check took about 2 seconds
+in one run. The other evaluators run the original Nixpkgs expressions each time.
+
 ## Stage-1 packages
 
 ```sh
@@ -70,11 +98,11 @@ is representative of every Nix evaluation.
 
 * Nix, Lix, Brix, iets and fix evaluate the same [Nix expression](bootstrap.nix).
   The runner substitutes the absolute source path so Brix can use pure mode.
-  The expression walks Nixpkgs' bootstrap environments and forces the stage-1
-  `.drvPath`. Upstream Nix and Lix use `nix-instantiate --eval --strict`.
+  Each workload forces the requested `.drvPath` values. Upstream Nix and Lix
+  use `nix-instantiate --eval --strict`.
 * The [native Lean executable](../Benchmark.lean) reads the pinned source inputs,
   compiles the Lean package graph and interprets the plan with the
-  [read-only backend](../Nix/ReadOnly.lean). It computes regular file NARs, text
+  [read-only backend](../Nix/ReadOnly.lean). It computes file and directory NARs, text
   paths, fixed outputs, input-addressed outputs and derivation paths in memory.
   The [native functions](native.c) supply SHA-256 and the file execute bit.
   Lean discards each serialized derivation after computing its path and retains
@@ -103,12 +131,14 @@ root=$(.lake/build/bin/bootstrapBench --source)
 .lake/build/bin/bootstrapBench "$root"
 .lake/build/bin/bootstrapBench "$root" --trace
 .lake/build/bin/bootstrapBench "$root" --packages openssl file --trace
+.lake/build/bin/bootstrapBench "$root" --core --trace
 ```
 
 The optional trace prints a JSON pair of path and ATerm per recipe before
 the final path. The benchmark never enables it. The backend currently handles
 closed static plans with a primary `out`, optional sibling outputs, and flat
-or NAR SHA-256 fixed outputs. Source ingestion covers regular files only.
+SHA-256, flat SHA-512 or NAR SHA-256 fixed outputs. Source ingestion handles
+regular files and directories. It rejects symlinks.
 
 The implementation follows the [Nix store path specification](https://nix.dev/manual/nix/2.35/protocols/store-path)
 and [Nix 2.35.6 derivation serialization and hashing](https://github.com/NixOS/nix/blob/2.35.6/src/libstore/derivations.cc).

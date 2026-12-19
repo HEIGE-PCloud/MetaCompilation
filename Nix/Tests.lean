@@ -452,8 +452,7 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
     j.inputs.contains (.built b.tools.drv "out")) "package did not use the bootstrapped environment"
   let files ← Nixpkgs.Darwin.Stage1.Files.collect (fun file => path (file.replace "/" "-"))
   let stage1 := Nixpkgs.Darwin.Stage1.packages dir src files b
-  let targets := ["zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
-    "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive"]
+  let targets := Nixpkgs.Darwin.Stage1.targets
   let allTools ← IO.ofExcept (stage1.select (targets.map Nixpkgs.Target.mk)).plan
   let (outputs, tools) ← (allTools.run recordJob).run []
   check (outputs.length == targets.length && tools.length == 60) "unexpected stage-1 closure"
@@ -480,6 +479,55 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
     let o ← recordJob j
     return { o with siblings := [] }).run []
   check (!missing.isOk && withMissingLib.length < 27) "missing lib output should stop the bootstrap"
+
+/-- A literal backslash followed by u0009 must survive Nix's JSON encoding.
+The dummy digest is only used to exercise the serializer. -/
+private def testStructuredEscapes : IO Unit := do
+  let dir ← IO.ofExcept (StoreDir.parse "/opt/alternate/store")
+  let ctx : ReadOnly.Context := ⟨dir, fun _ => ⟨Array.replicate 32 0⟩⟩
+  let job : Recipe := {
+    name := "escapes", system := "test", builder := "builder"
+    structuredAttrs := some [("field", .str "tab\tliteral\\u0009")]
+  }
+  let ((_, bytes), _) ← IO.ofExcept ((ReadOnly.compute ctx job).run {})
+  check (bytes.contains r"tab\\tliteral\\\\u0009") "incorrect structured JSON escaping"
+
+/-- Exercise the complete specialization without Nix, a store or the source
+checkout. Each occurrence gets its own identity, even for equal job names. -/
+private def testCore : IO Unit := do
+  let dir ← IO.ofExcept (StoreDir.parse "/opt/alternate/store")
+  let source (file : String) := path s!"source-{hash file}"
+  let src ← Nixpkgs.Darwin.Sources.collect source (← path "mirrors-list") ""
+  let files ← Nixpkgs.Darwin.Stage1.Files.collect source
+  let catalog ← Nixpkgs.Darwin.Core.load dir source (fun name _ => path name)
+  let jobs ← IO.ofExcept (catalog.packages src files)
+  let record (job : Recipe) : StateT Nat IO Output := do
+    let i ← get
+    let d ← IO.ofExcept (job.lower dir)
+    check (!(d.registrationJson.compress.contains "/nix/store/")) s!"store leak in {job.name}"
+    let siblings ← job.extraOutputs.mapM fun name => do
+      return (name, ← path s!"{i}-{name}")
+    set (i + 1)
+    return { drv := ← IO.ofExcept (← path s!"{i}-{job.name}.drv").asDrv,
+             out := ← path s!"{i}-{job.name}", siblings }
+  let (result, n) ← (jobs.run record).run 0
+  let pkgs ← IO.ofExcept result
+  check (n == 503) s!"unexpected final stdenv size {n}"
+  let targets := Nixpkgs.Darwin.Core.targets.map Nixpkgs.Target.mk
+  let selection ← IO.ofExcept (pkgs.select targets).plan
+  let (outputs, count) ← (selection.run record).run n
+  check (count == 1439 && outputs.length == 6) "core dependencies were lost or duplicated"
+  let [stdenv, git, python, nix, go, cargo] := outputs | throw (IO.userError "missing core targets")
+  check (pkgs.tools.stdenv.inputs == [.built stdenv.drv "out"]) "incorrect final stdenv"
+  check ((git.select? "doc").isSome && (nix.select? "dev").isSome && python.siblings.isEmpty)
+    "unexpected core output selections"
+  let subset ← IO.ofExcept (pkgs.select [⟨"go"⟩, ⟨"go"⟩]).plan
+  let (both, goCount) ← (subset.run record).run n
+  check (goCount == 553 && both[0]? == both[1]?) "standalone Go selection did not share dependencies"
+  let overridden := pkgs.withOutput ⟨"nix"⟩ go
+  let replacement ← IO.ofExcept (overridden.get ⟨"nix"⟩).plan
+  let (out, after) ← (replacement.run record).run n
+  check (after == n && out == go && out != nix && out != cargo) "core override did not prune its closure"
 
 /-- Evaluate upstream in a distinct physical store with the same logical store
 directory. Even identical paths then refer to independently written files. -/
@@ -538,6 +586,8 @@ public def main (args : List String) : IO Unit := do
     testImport dir
     testBootstrap dir
   testSpec
+  testStructuredEscapes
+  testCore
   match args with
   | [] => pure ()
   | ["--eval"] => testEval

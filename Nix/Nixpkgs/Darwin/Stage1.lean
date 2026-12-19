@@ -11,6 +11,10 @@ public import Nixpkgs.Darwin.Stage1.Tools
 open Nix
 namespace Nixpkgs.Darwin.Stage1
 
+public def targets : List String := [
+  "zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
+  "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive"]
+
 private def graph (c : Context) (dir : StoreDir) : Graph :=
   let b := c.boot
   let hook (deps : List String) (make : BuildEnv → Builder deps.length) :=
