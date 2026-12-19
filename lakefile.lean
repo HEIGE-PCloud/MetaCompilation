@@ -17,3 +17,16 @@ package MetaCompilation where version := v!"0.1.0"
 @[test_driver] lean_exe tests where
   srcDir := "Nix"
   root := `Tests
+
+-- Only the opt-in Darwin benchmark links against CommonCrypto.
+input_file benchNative where
+  path := "Nix" / "bench" / "native.c"
+
+target benchNativeO pkg : FilePath := do
+  buildO (pkg.buildDir / "bench-native.o") (← benchNative.fetch)
+    #["-I", (← getLeanIncludeDir).toString] #["-O2"]
+
+lean_exe bootstrapBench where
+  srcDir := "Nix"
+  root := `Benchmark
+  moreLinkObjs := #[benchNativeO]

@@ -55,7 +55,7 @@ private def readRemovals (data : Lean.Json) : Except String String := do
     blocks := blocks.push (String.intercalate "\n" lines.toList ++ "\n")
   return String.intercalate "\n" blocks.toList
 
-private def mirrorsList := include_str "mirrors-list"
+public def mirrorsList := include_str "mirrors-list"
 
 public def mirrorNames : List String :=
   mirrorsList.splitOn "\n" |>.map fun line =>
@@ -101,11 +101,14 @@ public def Sources.collect {m : Type → Type} [Monad m] (add : String → m Sto
       ["add-darwin-ldflags-before.sh", "gnu-binutils-strip-wrapper.sh", "ld-wrapper.sh"]
   }
 
+public def readPackageRemovals (pkgs : System.FilePath) : IO String := do
+  let metadata ← IO.FS.readFile (pkgs / "by-name/ap/apple-sdk/metadata/disallowed-packages.json")
+  IO.ofExcept ((Lean.Json.parse metadata).bind readRemovals)
+
 public def Sources.load (root : System.FilePath) : IO (StoreDir × Sources) := do
   let dir ← IO.ofExcept (StoreDir.ofRoot root.toString)
   let pkgs := root / "pkgs"
-  let metadata ← IO.FS.readFile (pkgs / "by-name/ap/apple-sdk/metadata/disallowed-packages.json")
-  let removals ← IO.ofExcept ((Lean.Json.parse metadata).bind readRemovals)
+  let removals ← readPackageRemovals pkgs
   let parse (path : String) := IO.ofExcept (StorePath.parse dir path.trimAscii.toString)
   let mirrors ← IO.FS.withTempFile fun h path => do
     h.putStr mirrorsList

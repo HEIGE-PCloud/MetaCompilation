@@ -43,6 +43,10 @@ Only the test evaluates the upstream Nix expressions. It finds stage 1 through t
 
 The [shell phase templates](Nixpkgs/Darwin/phases/) and [mirror list](Nixpkgs/Darwin/mirrors-list) preserve upstream script text, including whitespace, under the [Nixpkgs license](Nixpkgs/Darwin/COPYING). The templates use named substitutions for references. Lean supplies the references and derives their input contexts as it constructs each recipe. The compatibility check covers this pin and configuration. It establishes neither a proof for arbitrary revisions nor reproducibility of realized outputs.
 
+### Compare evaluator speed
+
+Run `Nix/bench/run.sh` on Apple Silicon to compare the same stage-1 derivation path across Lean, Nix, Lix, Brix, iets and fix. The [benchmark harness](bench/README.md) computes the paths in memory and discards the derivations. Tool builds and source acquisition happen before timing.
+
 ### Use the resulting environment
 
 ```lean

@@ -1,0 +1,126 @@
+"""Fresh-process, read-only evaluation of the Darwin bootstrap.
+
+Run through run.sh so executable paths and the workload come from Nix.
+"""
+import argparse
+import json
+import os
+import platform
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+LEAN = ".lake/build/bin/bootstrapBench"
+HERE = Path(__file__).resolve().parent
+
+
+def commands(tools, source, workload):
+    # Brix requires a literal path in pure mode. Give everyone the same file.
+    workload.write_text((HERE / "bootstrap.nix").read_text().replace("<nixpkgs>", source))
+    file = str(workload)
+    cases = {
+        "Nix": [tools["nix"], "--eval", "--strict", file],
+        "Lix": [tools["lix"], "--eval", "--strict", file],
+        "Brix": [tools["brix"], "eval", "--no-compiled-inputs", "-I", f"nixpkgs={source}", "--file", file],
+        "Lean": [LEAN, source],
+    }
+    for workers in ("1", "4"):
+        cases["iets w" + workers] = [
+            tools["iets"], "eval", "--impure", "--strict", "--no-cache",
+            "--workers", workers, file,
+        ]
+        cases["fix w" + workers] = [
+            tools["fix"], "eval", "--strict", "--no-progress", "--no-compile-cache",
+            # fix has no dummy store. Its eval mode defaults to read-only.
+            "--store", "unix:///nonexistent", "--option", "pure-eval", "false",
+            "--workers", workers, file,
+        ]
+    return cases
+
+
+def measure(argv, env):
+    # wait4 gives per-child CPU and maximum RSS (bytes on macOS). Redirect
+    # output before starting the timer, then decode and verify after stopping it.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        actions = [(os.POSIX_SPAWN_DUP2, stdout.fileno(), 1),
+                   (os.POSIX_SPAWN_DUP2, stderr.fileno(), 2)]
+        start = time.perf_counter_ns()
+        pid = os.posix_spawn(argv[0], argv, env, file_actions=actions)
+        _, status, usage = os.wait4(pid, 0)
+        wall_ms = (time.perf_counter_ns() - start) / 1e6
+        stdout.seek(0)
+        stderr.seek(0)
+        value = stdout.read().decode().strip()
+        if status:
+            raise RuntimeError(f"{argv[0]} failed\n{stderr.read().decode(errors='replace')}")
+        if value.startswith('"'):
+            value = json.loads(value)
+        return value, {
+            "wall_ms": wall_ms,
+            "cpu_ms": (usage.ru_utime + usage.ru_stime) * 1000,
+            "peak_mib": usage.ru_maxrss / 2**20,
+        }
+
+
+def compare(cases, env, runs, warmups):
+    reference, _ = measure(cases["Nix"], env)
+    if not reference.endswith("-bootstrap-stage1-stdenv-darwin.drv"):
+        raise RuntimeError(f"unexpected Nix result {reference!r}")
+    print("Target", reference, flush=True)
+    samples = {label: [] for label in cases}
+    rng = random.Random(42)
+    for i in range(-warmups, runs):
+        order = list(cases)
+        rng.shuffle(order)
+        for label in order:
+            value, stats = measure(cases[label], env)
+            if value != reference:
+                raise RuntimeError(f"{label} returned {value!r}, expected {reference!r}")
+            if i >= 0:
+                samples[label].append(stats)
+    return reference, samples
+
+
+def report(samples):
+    def median(name, key="wall_ms"):
+        return statistics.median(row[key] for row in samples[name])
+
+    print("Medians            wall ms    CPU ms   peak MiB    Nix / wall")
+    for label in sorted(samples, key=median):
+        wall = median(label)
+        print(f"{label:17} {wall:8.2f}  {median(label, 'cpu_ms'):8.2f}  "
+              f"{median(label, 'peak_mib'):9.1f}   {median('Nix') / wall:9.2f}x")
+
+
+def main():
+    tools, source = json.loads(sys.argv[1]), sys.argv[2]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--warmups", type=int, default=2)
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args(sys.argv[3:])
+    if args.runs < 1 or args.warmups < 0:
+        parser.error("need at least one run and nonnegative warmups")
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="", XDG_CACHE_HOME=tmp,
+                   BRIX_DELEGATE_NIX="/usr/bin/false")
+        cases = commands(tools, source, Path(tmp) / "bootstrap.nix")
+        versions = {name: subprocess.check_output([path, "--version"], env=env,
+                    text=True).strip().splitlines()[0] for name, path in tools.items()}
+        versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()
+        for name, version in versions.items():
+            print(name, version, flush=True)
+        target, samples = compare(cases, env, args.runs, args.warmups)
+    report(samples)
+    if args.json:
+        results = dict(target=target, source=source, tools=tools, versions=versions,
+                       platform=platform.platform(), warmups=args.warmups, samples=samples)
+        args.json.write_text(json.dumps(results, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
