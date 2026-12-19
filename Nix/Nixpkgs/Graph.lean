@@ -1,0 +1,171 @@
+module
+
+public import Nix.Plan
+import Std.Data.HashMap
+
+open Nix
+namespace Nixpkgs
+
+@[expose] public section
+
+/-- Dependency positions follow the declaration order, including repeated names. -/
+structure Node where
+  deps : List String
+  build : (Fin deps.length → Output) → Plan Output
+
+namespace Node
+
+def leaf (make : Unit → Plan Output) : Node := ⟨[], fun _ => make ()⟩
+
+def one (a : String) (make : Output → Plan Output) : Node :=
+  ⟨[a], fun d => make (d 0)⟩
+
+def two (a b : String) (make : Output → Output → Plan Output) : Node :=
+  ⟨[a, b], fun d => make (d 0) (d 1)⟩
+
+def imported (out : Output) : Node := leaf fun _ => pure out
+
+end Node
+
+/-- Only the part reachable from the selected roots needs to be finite. -/
+abbrev Graph := String → Option Node
+
+namespace Graph
+
+def insert (g : Graph) (name : String) (node : Node) : Graph :=
+  fun key => if key == name then some node else g key
+
+inductive Error where
+  | missing (path : List String)
+  | cycle (path : List String)
+  deriving Repr, DecidableEq
+
+instance : ToString Error where
+  toString
+    | .missing path => "missing package on dependency path " ++ String.intercalate " → " path
+    | .cycle path => "package dependency cycle " ++ String.intercalate " → " path
+
+/-- A schedule of n nodes has n output slots. Each new node can read only
+slots allocated by its predecessors. -/
+inductive Schedule : Nat → Type where
+  | empty : Schedule 0
+  | push (prev : Schedule n) (name : String) (node : Node)
+      (args : Vector (Fin n) node.deps.length) : Schedule (n + 1)
+
+namespace Schedule
+
+/-- Inspect the package order without constructing any recipes. -/
+def order (s : Schedule n) : List String :=
+  go s []
+where
+  go {m : Nat} : Schedule m → List String → List String
+    | .empty, acc => acc
+    | .push prev name _ _, acc => go prev (name :: acc)
+
+/-- Thread the continuation backwards through the schedule so that plan
+construction does not repeatedly traverse the already assembled prefix. -/
+def emit : Schedule n → (Vector Output n → Plan α) → Plan α
+  | .empty, k => k #v[]
+  | .push prev _ node args, k =>
+    prev.emit fun values => do
+      let out ← node.build (fun i => values.get (args.get i))
+      k (values.push out)
+
+/-- Reference semantics. Execute each node in order under the given handler. -/
+def eval {m : Type → Type} [Monad m] (handle : Recipe → m Output) :
+    Schedule n → m (Vector Output n)
+  | .empty => pure #v[]
+  | .push prev _ node args => do
+    let values ← prev.eval handle
+    let out ← (node.build (fun i => values.get (args.get i))).run handle
+    return values.push out
+
+theorem run_emit {m : Type → Type} [Monad m] [LawfulMonad m]
+    (handle : Recipe → m Output) (s : Schedule n) (k : Vector Output n → Plan α) :
+    (s.emit k).run handle = (s.eval handle >>= fun vs => (k vs).run handle) := by
+  induction s with
+  | empty => simp [emit, eval]
+  | push prev name node args ih => simp [emit, eval, ih, Plan.run_bind, bind_assoc]
+
+end Schedule
+
+structure Program where
+  size : Nat
+  schedule : Schedule size
+  targets : List (Fin size)
+
+def Program.toPlan (p : Program) : Plan (List Output) :=
+  p.schedule.emit fun vs => pure (p.targets.map vs.get)
+
+/-- The compiled plan has the same effects and selected results as direct
+execution of the schedule, for any lawful handler monad. -/
+theorem Program.run_toPlan {m : Type → Type} [Monad m] [LawfulMonad m]
+    (handle : Recipe → m Output) (p : Program) :
+    p.toPlan.run handle = (p.schedule.eval handle >>= fun vs => pure (p.targets.map vs.get)) := by
+  unfold toPlan
+  rw [Schedule.run_emit]
+  rfl
+
+end Graph
+end
+
+namespace Graph
+
+private inductive Mark where
+  | visiting
+  | done (slot : Nat)
+
+private structure State where
+  size : Nat
+  steps : Schedule size
+  marks : Std.HashMap String Mark
+
+private def State.slot (s : State) (name : String) : Except Error (Fin s.size) := do
+  if let some (.done i) := s.marks[name]? then
+    if h : i < s.size then return ⟨i, h⟩
+  throw (.missing [name])
+
+private inductive Task where
+  | visit (name : String) (ancestors : List String)
+  | finish (name : String) (node : Node)
+
+/-- Explicit DFS stack. Each visit either reuses a slot, reports an error,
+or defers the node until all its dependencies have been assigned slots.
+A lookup function can describe an infinite chain of distinct names, hence
+the finite reachable graph assumption. -/
+private def walk (g : Graph) (todo : List Task) (s : State) : Except Error State :=
+  match todo with
+  | [] => .ok s
+  | .visit name ancestors :: rest =>
+    match s.marks[name]? with
+    | some (.done _) => walk g rest s
+    | some .visiting =>
+      let cycle := ancestors.takeWhile (· != name)
+      .error (.cycle (name :: cycle.reverse ++ [name]))
+    | none =>
+      let path := name :: ancestors
+      match g name with
+      | none => .error (.missing path.reverse)
+      | some node =>
+        let deps := node.deps.map (Task.visit · path)
+        walk g (deps ++ .finish name node :: rest)
+          { s with marks := s.marks.insert name .visiting }
+  | .finish name node :: rest =>
+    let names : Vector String node.deps.length := ⟨node.deps.toArray, by simp⟩
+    match names.mapM s.slot with
+    | .error e => .error e
+    | .ok args =>
+      walk g rest ⟨s.size + 1, .push s.steps name node args, s.marks.insert name (.done s.size)⟩
+partial_fixpoint
+
+/-- Resolve every requested target before invoking any node builder. -/
+public def schedule (g : Graph) (targets : List String) : Except Error Program := do
+  let s ← walk g (targets.map (Task.visit · [])) ⟨0, .empty, {}⟩
+  return ⟨s.size, s.steps, ← targets.mapM s.slot⟩
+
+/-- Emit one plan for the selected roots, preserving order and multiplicity. -/
+public def compile (g : Graph) (targets : List String) : Except Error (Plan (List Output)) :=
+  (schedule g targets).map Program.toPlan
+
+end Graph
+end Nixpkgs

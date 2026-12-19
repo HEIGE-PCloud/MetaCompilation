@@ -141,6 +141,69 @@ private def testComposition (dir : StoreDir) : IO Unit := do
     check ((← buildInputs png') == [pngZlib]) "wrong zlib scope for libpng"
     check ((← buildInputs opt') == [p, pngZlib]) "wrong zlib scope for OptiPNG"
 
+/-- Compare complete recipe traces and returned outputs to hand-wired Lean
+plans. No Nix evaluation or store registration takes place. -/
+private def testGraph (dir : StoreDir) : IO Unit := do
+  let tools := Nixpkgs.StdEnv.ofPaths "x86_64-linux" (← path "bash") (← path "stdenv")
+  let packages := Nixpkgs.packages tools
+  let record (r : Recipe) : StateT (List Json) IO Output := do
+    let d ← IO.ofExcept (r.lower dir)
+    modify (d.registrationJson :: ·)
+    return { drv := ← IO.ofExcept (← path (r.name ++ ".drv")).asDrv, out := ← path r.name }
+  let compare (g : Nixpkgs.Graph) (targets : List String) (expected : Plan (List Output)) := do
+    let plan ← IO.ofExcept ((g.compile targets).mapError toString)
+    let actual ← (plan.run record).run []
+    let reference ← (expected.run record).run []
+    check (actual == reference) s!"compiled graph differs from explicit plan for {targets}"
+
+  -- A broken branch must not affect unrelated targets.
+  let broken := (packages.insert "loop" (.one "back" pure)).insert "back" (.one "loop" pure)
+  let program ← IO.ofExcept ((broken.schedule ["pigz", "optipng", "zlib", "pigz"]).mapError toString)
+  check (program.schedule.order == ["zlib", "pigz", "libpng", "optipng"]) "unexpected graph order"
+  check (program.targets.map Fin.val == [1, 3, 0, 1]) "incorrect target slots"
+  compare broken [] (pure [])
+  compare broken ["pigz"] do
+    let lib ← Nixpkgs.zlib tools
+    return [← Nixpkgs.pigz tools lib]
+  compare packages ["pigz", "optipng", "zlib", "pigz"] do
+    let lib ← Nixpkgs.zlib tools
+    let pig ← Nixpkgs.pigz tools lib
+    let png ← Nixpkgs.libpng tools lib
+    let opt ← Nixpkgs.optipng tools lib png
+    return [pig, opt, lib, pig]
+
+  let dev : Output := {
+    drv := ← IO.ofExcept (← path "upstream.drv").asDrv, name := "dev", out := ← path "upstream-dev"
+  }
+  let imported := packages.insert "zlib" (.imported dev)
+  compare imported ["optipng", "pigz"] do
+    let png ← Nixpkgs.libpng tools dev
+    return [← Nixpkgs.optipng tools dev png, ← Nixpkgs.pigz tools dev]
+  let mixed := (packages.insert "alternate" (.imported dev)).insert "pigz"
+    (.one "alternate" (Nixpkgs.pigz tools))
+  compare mixed ["pigz", "optipng"] do
+    let pig ← Nixpkgs.pigz tools dev
+    let lib ← Nixpkgs.zlib tools
+    let png ← Nixpkgs.libpng tools lib
+    return [pig, ← Nixpkgs.optipng tools lib png]
+
+  -- One slot can appear in multiple argument positions.
+  let repeated := packages.insert "twice" (.two "zlib" "zlib" fun a b =>
+    derivation { name := "pair", system := tools.system, builder := a, args := [b] })
+  compare repeated ["twice"] do
+    let z ← Nixpkgs.zlib tools
+    return [← derivation { name := "pair", system := tools.system, builder := z, args := [z] }]
+
+  let reject (g : Nixpkgs.Graph) (targets : List String) (expected : Nixpkgs.Graph.Error) : IO Unit :=
+    match g.compile targets with
+    | .error e => check (e == expected) s!"expected {expected}, got {e}"
+    | .ok _ => throw (IO.userError s!"accepted invalid graph for {targets}")
+  reject packages ["hello", "missing"] (.missing ["missing"])
+  reject (packages.insert "libpng" (.one "absent" pure)) ["optipng"]
+    (.missing ["optipng", "libpng", "absent"])
+  reject (broken.insert "start" (.one "loop" pure)) ["start"] (.cycle ["loop", "back", "loop"])
+  reject (packages.insert "zlib" (.one "zlib" pure)) ["pigz"] (.cycle ["zlib", "zlib"])
+
 private def testPaths (dir : StoreDir) : IO Unit := do
   let p ← path ".hidden-1"
   let s := p.path dir
@@ -279,6 +342,7 @@ public def main (args : List String) : IO Unit := do
     testLowering dir
     testHello dir
     testComposition dir
+    testGraph dir
     testImport dir
   testSpec
   match args with
@@ -286,4 +350,4 @@ public def main (args : List String) : IO Unit := do
   | ["--eval"] => testEval
   | ["--store", root] => testStore (← IO.ofExcept (StoreDir.parse root))
   | _ => throw (IO.userError "usage: lake test [-- --eval | --store DIRECTORY]")
-  IO.println "Nix path, derivation and recipe tests passed"
+  IO.println "Nix path, derivation, recipe and package graph tests passed"

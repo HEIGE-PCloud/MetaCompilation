@@ -104,6 +104,8 @@ Our approach is to build real applications and extract the parts that carry usef
 
 In the [Nix frontend](Nix/), the result of registering one derivation can determine the next recipe. [`Nix.Plan`](Nix/Nix/Plan.lean) captures this pattern. The same plan can run against the real Nix store or a deterministic model in a test. Lean proves that interpreting two composed plans agrees with sequencing their interpretations.
 
+At runtime, the [package graph compiler](Nix/Nixpkgs/Graph.lean) schedules the dependencies of the requested packages and emits one shared plan. Lean proves that interpreting this plan agrees with executing the schedule directly. The graph traversal itself is tested against hand-written plans.
+
 For now, `Plan` belongs to Nix. We will extract a shared abstraction when another application shows which parts of the representation and its laws are useful beyond Nix.
 
 ## Try it
