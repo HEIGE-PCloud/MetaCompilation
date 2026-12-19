@@ -67,14 +67,16 @@ public def sdkSource (e : BuildEnv) : Plan Output :=
     (recursive := true) (postFetch := include_str "phases/fetch-sdk.sh")
     (extraTools := [e.tools, e.tools]) (extra := package "macOS-SDK" "14.4")
 
-public def headerSource (e : BuildEnv) : Plan Output :=
-  let rev := "24c87c23664b3ee05dc7a5a87d647ae476a680e4"
-  e.fetch "source" [s!"https://github.com/matthewbauer/CoreSymbolication/archive/{rev}.tar.gz"]
-    ⟨.sha256, "PzvLq94eNhP0+rLwGMKcMzxuD6MlrNI7iT/eV0obtSE=", by decide⟩
+public def github (e : BuildEnv) (owner repo rev : String) (hash : Hash) : Plan Output :=
+  e.fetch "source" [s!"https://github.com/{owner}/{repo}/archive/{rev}.tar.gz"] hash
     (recursive := true) (postFetch := include_str "phases/fetch-headers.sh")
     (downloadToTemp := true) (extra := [
-      ("extension", .str "tar.gz"), ("githubBase", .str "github.com"), ("owner", .str "matthewbauer"),
-      ("repo", .str "CoreSymbolication"), ("rev", .str rev), ("revCustom", .str rev), ("stripRoot", flag true)])
+      ("extension", .str "tar.gz"), ("githubBase", .str "github.com"), ("owner", .str owner),
+      ("repo", .str repo), ("rev", .str rev), ("revCustom", .str rev), ("stripRoot", flag true)])
+
+public def headerSource (e : BuildEnv) : Plan Output :=
+  e.github "matthewbauer" "CoreSymbolication" "24c87c23664b3ee05dc7a5a87d647ae476a680e4"
+    ⟨.sha256, "PzvLq94eNhP0+rLwGMKcMzxuD6MlrNI7iT/eV0obtSE=", by decide⟩
 
 public def headers (e : BuildEnv) (src : Output) : Plan Output :=
   e.legacy "CoreSymbolication-0-unstable-2018-06-17" [

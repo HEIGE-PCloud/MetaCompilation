@@ -19,31 +19,28 @@ LEAN = ".lake/build/bin/bootstrapBench"
 HERE = Path(__file__).resolve().parent
 
 
-CORE = ["stdenv", "git", "python3", "nix", "go", "cargo"]
-STAGE1 = [
-    "zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
-    "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive",
-]
+def stage1_targets():
+    return subprocess.check_output([LEAN, "--stage1-targets"], text=True).splitlines()
 
 
-def expression(source, packages, core=False):
-    template = "core.nix" if core else "stage1.nix" if packages else "bootstrap.nix"
+def expression(source, packages):
+    template = "stage1.nix" if packages else "bootstrap.nix"
     expr = (HERE / template).read_text().replace("<nixpkgs>", source)
     if any(not re.fullmatch(r"[a-zA-Z0-9_+-]+", name) for name in packages):
-        raise ValueError("expected simple attribute names")
+        raise ValueError("expected simple stage-1 attribute names")
     names = " ".join(map(json.dumps, packages))
     return f"({expr}) [ {names} ]" if packages else expr
 
 
-def commands(tools, source, workload, packages, core=False):
+def commands(tools, source, workload, packages):
     # Brix requires a literal path in pure mode. Give everyone the same file.
-    workload.write_text(expression(source, packages, core))
+    workload.write_text(expression(source, packages))
     file = str(workload)
     cases = {
         "Nix": [tools["nix"], "--eval", "--strict", file],
         "Lix": [tools["lix"], "--eval", "--strict", file],
         "Brix": [tools["brix"], "eval", "--no-compiled-inputs", "-I", f"nixpkgs={source}", "--file", file],
-        "Lean": [LEAN, source] + (["--core" if core else "--packages", *packages] if packages else []),
+        "Lean": [LEAN, source] + (["--packages", *packages] if packages else []),
     }
     for workers in ("1", "4"):
         cases["iets w" + workers] = [
@@ -124,18 +121,17 @@ def main():
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--json", type=Path)
     workload = parser.add_mutually_exclusive_group()
-    workload.add_argument("--stage1", dest="packages", action="store_const", const=STAGE1, default=[])
+    workload.add_argument("--stage1", action="store_true")
     workload.add_argument("--packages", nargs="+", default=[])
-    workload.add_argument("--core", action="store_true", help="final Darwin toolchain and packages")
     args = parser.parse_args(sys.argv[3:])
-    if args.core:
-        args.packages = CORE
+    if args.stage1:
+        args.packages = stage1_targets()
     if args.runs < 1 or args.warmups < 0:
         parser.error("need at least one run and nonnegative warmups")
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="", XDG_CACHE_HOME=tmp,
                    BRIX_DELEGATE_NIX="/usr/bin/false")
-        cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages, args.core)
+        cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages)
         versions = {name: subprocess.check_output([path, "--version"], env=env,
                     text=True).strip().splitlines()[0] for name, path in tools.items()}
         versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()

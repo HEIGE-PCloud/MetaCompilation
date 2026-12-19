@@ -14,6 +14,13 @@ structure Archive where
 
 def Archive.fetch (a : Archive) (env : BuildEnv) := env.fetch a.name a.urls a.hash
 
+def Archive.tarball (base name version ext : String) (hash : Hash) : Archive :=
+  let file := s!"{name}-{version}.tar.{ext}"
+  ⟨file, [s!"{base}/{file}"], hash⟩
+
+def Archive.gnu (name version ext : String) (hash : Hash) : Archive :=
+  tarball s!"mirror://gnu/{name}" name version ext hash
+
 structure Files where
   binaryWrapper : StorePath
   versionCheck : StorePath
@@ -26,6 +33,15 @@ structure Files where
   findutilsPatch : StorePath
   opensslPatches : List StorePath
   bashPatch : StorePath
+  lzipHook : StorePath
+  unifdefPatch : StorePath
+  tzdataHook : StorePath
+  gettextPatches : List StorePath
+  gettextHook : StorePath
+  automakeHook : StorePath
+  autoreconfHook : StorePath
+  bzip2Patches : List StorePath
+  ffiPatches : List StorePath
 
 def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
   let lib file := add ("development/libraries/" ++ file)
@@ -43,6 +59,18 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     findutilsPatch := ← add "by-name/fi/findutils/no-install-statedir.patch"
     opensslPatches := ← ["nix-ssl-cert-file.patch", "openssl-disable-kernel-detection.patch",
       "use-etc-ssl-certs.patch"].mapM fun f => lib ("openssl/3.5/" ++ f)
+    lzipHook := ← add "by-name/lz/lzip/lzip-setup-hook.sh"
+    unifdefPatch := ← add "by-name/un/unifdef/unifdef-fix-build-with-gcc15.patch"
+    tzdataHook := ← add "by-name/tz/tzdata/tzdata-setup-hook.sh"
+    gettextPatches := ← ["absolute-paths.diff", "0001-msginit-Do-not-use-POT-Creation-Date.patch"].mapM
+      fun f => lib ("gettext/" ++ f)
+    gettextHook := ← lib "gettext/gettext-setup-hook.sh"
+    automakeHook := ← add "by-name/au/automake/setup-hook.sh"
+    autoreconfHook := ← add "by-name/au/autoreconfHook/autoreconf.sh"
+    bzip2Patches := ← ["CVE-2026-42250.patch", "bzip2-1.0.6.2-autoconfiscated.patch"].mapM
+      fun f => add ("by-name/bz/bzip2/patches/" ++ f)
+    ffiPatches := ← ["fix-tramponline-memory-leak.patch", "automake-1.18.patch"].mapM
+      fun f => add ("os-specific/darwin/by-name/li/libffi/patches/" ++ f)
     bashPatch := ← add "shells/bash/pgrp-pipe-5.patch"
   }
 
@@ -59,6 +87,16 @@ def Context.build (c : Context) (pname version : String) (src : Output) (fields 
   c.env.structured (pname ++ "-" ++ version)
     (package pname version ++ [("src", .str src)] ++ fields) env parallel
     (outputs := outputs) (outChecks := outChecks)
+
+/-- mkDerivation uses getDev for dependency lists. Direct interpolation
+(e.g. a tool's executable path) still selects the ordinary output. -/
+def inputs (deps : List Output) : Attr :=
+  paths (deps.map fun o => (o.select? "dev").getD o)
+
+def configureBuildHost (flags : List String := []) : Attrs :=
+  let triple := "arm64-apple-darwin"
+  [("configurePlatforms", strings ["build", "host"]),
+   ("configureFlags", strings (flags ++ [s!"--build={triple}", s!"--host={triple}"]))]
 
 def mainProgram (name : String) : Attrs := [("NIX_MAIN_PROGRAM", .str name)]
 

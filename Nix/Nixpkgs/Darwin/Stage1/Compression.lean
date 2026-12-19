@@ -53,6 +53,46 @@ def xz (c : Context) : Plan Output := do
     ("preCheck", .str "# Tests have a /bin/sh dependency...\npatchShebangs tests\n"),
     ("preConfigure", .str "CONFIG_SHELL=/bin/sh")] ["bin", "dev", "out", "man", "doc"]
 
+def lzip (c : Context) : Plan Output := do
+  let version := "1.26"
+  let archive := Archive.tarball "mirror://savannah/lzip" "lzip" version "gz"
+    ⟨.sha256, "ZBzzCWFSXL47NAzIg0NsiFTp9QMvRZ9ETeR4K2IeZXI=", by decide⟩
+  c.build "lzip" version (← archive.fetch c.fetchEnv) [
+    ("configureFlags", strings ["CPPFLAGS=-DNDEBUG", "CFLAGS=-O3", "CXXFLAGS=-O3", "CXX=c++"]),
+    ("setupHook", .str c.files.lzipHook), ("doCheck", flag true)] ["out", "man", "info"]
+    (mainProgram "lzip")
+
+def bzip2Version := "1.0.8"
+
+def bzip2Source (c : Context) : Plan Output :=
+  let archive := Archive.tarball "https://sourceware.org/pub/bzip2" "bzip2" bzip2Version "gz"
+    ⟨.sha256, "q1oDF27hBtPw+pDjgdpHjdrkBZGBU8yiSOaCzQxKImk=", by decide⟩
+  archive.fetch c.fetchEnv
+
+def bzip2 (c : Context) (src autoreconf : Output) (enableStatic := false) (enableShared := true) :
+    Plan Output :=
+  let version := bzip2Version
+  let revision := (version.splitOn ".").getLast!
+  let patch := s!"patch <<-EOF
+  --- configure.ac
+  +++ configure.ac
+  @@ -3,3 +3,3 @@
+  -AC_INIT([bzip2], [1.0.6], [Julian Seward <jseward@bzip.org>])
+  +AC_INIT([bzip2], [{version}], [Julian Seward <jseward@bzip.org>])
+   BZIP2_LT_CURRENT=1
+  -BZIP2_LT_REVISION=6
+  +BZIP2_LT_REVISION={revision}
+EOF
+"
+  let flags := (if enableStatic then ["--enable-static"] else []) ++
+    (if enableShared then [] else ["--disable-shared"])
+  c.build "bzip2" version src [
+    ("patchFlags", strings ["-p0"]), ("patches", sourcePaths c.files.bzip2Patches),
+    ("postPatch", .str patch), ("nativeBuildInputs", inputs [autoreconf]),
+    ("configureFlags", strings flags), ("dontDisableStatic", flag enableStatic),
+    ("postInstall", .str "ln -s $out/lib/libbz2.so.1.0.* $out/lib/libbz2.so.1.0\n")]
+    ["bin", "dev", "out", "man"]
+
 end
 end Context
 end Nixpkgs.Darwin.Stage1

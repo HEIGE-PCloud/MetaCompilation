@@ -131,13 +131,13 @@ def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
     ("strictDeps", flag true), ("doCheck", flag false), ("doInstallCheck", flag false),
     ("outputs", strings outputs), ("env", .obj env),
     ("outputChecks", .obj (outputs.map fun o => (o, .obj (if o == "out" then outChecks else []))))]
-  let base := base.filter fun x => !(fields.map Prod.fst).contains x.1
   let jobs := if parallel then ["enableParallelBuilding", "enableParallelChecking",
     "enableParallelInstalling"].map (·, flag true) else []
+  let base := (base ++ jobs).filter fun x => !(fields.map Prod.fst).contains x.1
   derivation {
     name, system, builder, fixed, extraOutputs := outputs.filter (· != "out")
     args := ["-e", e.src.sourceEnv, script]
-    structuredAttrs := some (base ++ defaults fields (.array []) ++ fields ++ env ++ jobs)
+    structuredAttrs := some (base ++ defaults fields (.array []) ++ fields ++ env)
   }
 
 end

@@ -58,7 +58,7 @@ def bash (c : Context) (update bison : Output) : Plan Output := do
 "# |>.replace "@out@" outPlaceholder
   c.build "bash" "5.3p20" src (hardening "format" ++ [
     ("configureFlags", strings ["--without-bash-malloc", "--disable-readline"]),
-    ("depsBuildBuild", paths [c.boot.cc]), ("nativeBuildInputs", paths [update, bison, c.boot.bintools]),
+    ("depsBuildBuild", inputs [c.boot.cc]), ("nativeBuildInputs", inputs [update, bison, c.boot.bintools]),
     ("patchFlags", strings ["-p0"]), ("patch_suffix", .str "p20"),
     ("patches", .array (patches.map (fun (p : Output) => Attr.str p) ++ [.str c.files.bashPatch])),
     ("postFixup", .str "rm -rf \"$out/share\" \"$out/bin/bashbug\"\n"),
@@ -67,10 +67,9 @@ def bash (c : Context) (update bison : Output) : Plan Output := do
     (mainProgram "bash" ++ [("NIX_CFLAGS_COMPILE", .str flags)])
 
 def bison (c : Context) (m4 perl : Output) : Plan Output := do
-  c.build "bison" "3.8.2" (← Archive.bison.fetch c.fetchEnv) [
-    ("configureFlags", strings ["--build=arm64-apple-darwin", "--host=arm64-apple-darwin"]),
-    ("configurePlatforms", strings ["build", "host"]), ("nativeBuildInputs", paths [m4, perl]),
-    ("postFixup", .str "patchShebangs --build $out/bin/yacc\n"), ("propagatedBuildInputs", paths [m4])]
+  c.build "bison" "3.8.2" (← Archive.bison.fetch c.fetchEnv) (configureBuildHost ++ [
+    ("nativeBuildInputs", inputs [m4, perl]),
+    ("postFixup", .str "patchShebangs --build $out/bin/yacc\n"), ("propagatedBuildInputs", inputs [m4])])
 
 end
 end Context

@@ -1,6 +1,8 @@
 module
 
+public import Nixpkgs.Darwin.Stage1.Autotools
 public import Nixpkgs.Darwin.Stage1.Bash
+public import Nixpkgs.Darwin.Stage1.DarwinTools
 public import Nixpkgs.Darwin.Stage1.Compression
 public import Nixpkgs.Darwin.Stage1.Coreutils
 public import Nixpkgs.Darwin.Stage1.Libraries
@@ -13,7 +15,9 @@ namespace Nixpkgs.Darwin.Stage1
 
 public def targets : List String := [
   "zlib", "libpng", "gnum4", "xz", "pkgconf-lite", "libiconvReal", "coreutils",
-  "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive"]
+  "gnused", "perl", "findutils", "file", "openssl", "bashNonInteractive", "pcre2", "lzip", "ed",
+  "unifdef", "tzdata", "gettext", "libtool", "texinfo", "autoconf", "automake",
+  "autoreconfHook", "bzip2", "libffi"]
 
 private def graph (c : Context) (dir : StoreDir) : Graph :=
   let b := c.boot
@@ -49,6 +53,24 @@ private def graph (c : Context) (dir : StoreDir) : Graph :=
   | "openssl" => some <| .recipe ["makeBinaryWrapper", "perl", "coreutils"] c.openssl
   | "file" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "versionCheckHook", "zlib"] c.file
   | "bashNonInteractive" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "bison" c.bash
+  | "pcre2" => some <| .one "updateAutotoolsGnuConfigScriptsHook" c.pcre2
+  | "lzip" => some <| .leaf fun _ => c.lzip
+  | "ed" => some <| .two "lzip" "bashNonInteractive" c.ed
+  | "unifdef" => some <| .leaf fun _ => c.unifdef
+  | "tzdata" => some <| .one "bashNonInteractive" c.tzdata
+  | "gettext" => some <| .recipe
+      ["updateAutotoolsGnuConfigScriptsHook", "bashNonInteractive", "libiconvReal"] c.gettext
+  | "libtool" => some <| .recipe
+      ["updateAutotoolsGnuConfigScriptsHook", "gnum4", "file", "bashNonInteractive"] c.libtool
+  | "texinfo" => some <| .recipe
+      ["updateAutotoolsGnuConfigScriptsHook", "bashNonInteractive", "gettext", "perl"] c.texinfo
+  | "autoconf" => some <| .recipe ["gnum4", "perl", "texinfo"] c.autoconf
+  | "automake" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "autoconf", "perl"] c.automake
+  | "autoreconfHook" => some <| hook ["autoconf", "automake", "gettext", "libtool"] fun e ac am gt lt =>
+      e.setupHook "autoreconf-hook" c.files.autoreconfHook [] [ac, am, gt, lt]
+  | "bzip2Source" => some <| .leaf fun _ => c.bzip2Source
+  | "bzip2" => some <| .two "bzip2Source" "autoreconfHook" fun src hook => c.bzip2 src hook
+  | "libffi" => some <| .two "autoreconfHook" "texinfo" c.libffi
   | _ => none
 
 /-- The pinned Darwin stage-1 collection, selectable and overridable like any package set. -/

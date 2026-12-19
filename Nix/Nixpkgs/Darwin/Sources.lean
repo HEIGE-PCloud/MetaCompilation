@@ -1,6 +1,7 @@
 module
 
 public import Nix.Recipe
+public import Nixpkgs.Darwin.Mirrors
 
 open Nix
 namespace Nixpkgs.Darwin
@@ -54,12 +55,6 @@ private def readRemovals (data : Lean.Json) : Except String String := do
           lines := lines.push s!"rm -rf -- {base}/{path}"
     blocks := blocks.push (String.intercalate "\n" lines.toList ++ "\n")
   return String.intercalate "\n" blocks.toList
-
-public def mirrorsList := include_str "mirrors-list"
-
-public def mirrorNames : List String :=
-  mirrorsList.splitOn "\n" |>.map fun line =>
-    ((line.drop "declare -a _mirror_".length).toString.takeWhile (· != '=')).toString
 
 /-- Keep source acquisition outside the pure recipe graph. -/
 public def Sources.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
