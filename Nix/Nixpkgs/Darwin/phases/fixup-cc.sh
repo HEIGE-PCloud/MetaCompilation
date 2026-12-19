@@ -29,7 +29,7 @@ ccCFlags+=("-B@clangLib@/lib")
 echo "${ccLDFlags[*]}" >> $out/nix-support/cc-ldflags
 echo "${ccCFlags[*]}" >> $out/nix-support/cc-cflags
 echo "-L@libcxx@/lib" >> $out/nix-support/cc-ldflags
-export hardening_unsupported_flags="fortify3 pacret shadowstack stackclashprotection zerocallusedregs"
+export hardening_unsupported_flags="@unsupported@"
 echo "-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" >> $out/nix-support/cc-cflags-before
 for flags in "$out/nix-support"/*flags*; do
   substituteInPlace "$flags" --replace-quiet $'\n' ' '

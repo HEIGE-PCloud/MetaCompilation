@@ -44,7 +44,7 @@ private def bashPatches (env : BuildEnv) : Plan (List Output) :=
 namespace Context
 public section
 
-def bash (c : Context) (update bison : Output) : Plan Output := do
+def bash (c : Context) (update bison : Output) (bintools := c.boot.bintools) : Plan Output := do
   let src ← Archive.bash.fetch c.fetchEnv
   let patches ← bashPatches c.fetchEnv
   let flags := r#"-DSYS_BASHRC="/etc/bashrc"
@@ -58,7 +58,7 @@ def bash (c : Context) (update bison : Output) : Plan Output := do
 "# |>.replace "@out@" outPlaceholder
   c.build "bash" "5.3p20" src (hardening "format" ++ [
     ("configureFlags", strings ["--without-bash-malloc", "--disable-readline"]),
-    ("depsBuildBuild", inputs [c.boot.cc]), ("nativeBuildInputs", inputs [update, bison, c.boot.bintools]),
+    ("depsBuildBuild", inputs [c.host.cc]), ("nativeBuildInputs", inputs [update, bison, bintools]),
     ("patchFlags", strings ["-p0"]), ("patch_suffix", .str "p20"),
     ("patches", .array (patches.map (fun (p : Output) => Attr.str p) ++ [.str c.files.bashPatch])),
     ("postFixup", .str "rm -rf \"$out/share\" \"$out/bin/bashbug\"\n"),

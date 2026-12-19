@@ -74,13 +74,24 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     bashPatch := ← add "shells/bash/pgrp-pipe-5.patch"
   }
 
+/-- The build tools advance between stages. Fetches keep the seed environment. -/
+structure Host where
+  bash : Output
+  stdenv : Output
+  cc : Output
+  clang : Output
+  libSystem : Output
+  sdk : Output
+  clangMajor : Option Nat
+
 structure Context where
   src : Sources
   files : Files
   boot : Bootstrap
+  host : Host := ⟨boot.tools, boot.stage1, boot.cc, boot.clang, boot.libSystem, boot.toolchain.sdk, none⟩
 
 def Context.fetchEnv (c : Context) : BuildEnv := ⟨c.src, c.boot.tools, c.boot.stage0⟩
-def Context.env (c : Context) : BuildEnv := ⟨c.src, c.boot.tools, c.boot.stage1⟩
+def Context.env (c : Context) : BuildEnv := ⟨c.src, c.host.bash, c.host.stdenv⟩
 
 def Context.build (c : Context) (pname version : String) (src : Output) (fields : Attrs)
     (outputs := ["out"]) (env : Attrs := []) (parallel := true) (outChecks : Attrs := []) :=

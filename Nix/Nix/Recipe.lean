@@ -45,7 +45,7 @@ def Fragment.input? : Fragment → Option Input
 
 structure BuildString where
   parts : List Fragment
-  deriving Repr
+  deriving Repr, BEq
 
 namespace BuildString
 
@@ -98,7 +98,7 @@ inductive Attr where
   | str (value : BuildString)
   | array (values : List Attr)
   | obj (fields : List (String × Attr))
-  deriving Repr
+  deriving Repr, BEq
 
 def Attr.strings : Attr → List BuildString
   | .literal _ => []
@@ -134,7 +134,7 @@ structure Recipe where
   fixed : Option (Method × Hash) := none
   extraOutputs : List String := []
   structuredAttrs : Option (List (String × Attr)) := none
-  deriving Repr
+  deriving Repr, BEq
 
 namespace Recipe
 

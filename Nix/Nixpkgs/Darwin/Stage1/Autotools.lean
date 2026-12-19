@@ -26,7 +26,7 @@ def texinfo (c : Context) (update bash intl perl : Output) : Plan Output := do
     ⟨.sha256, "UfdOsPUc+phzuFJk391dRuiVfslbiPD7di9j2eFkxy4=", by decide⟩
   c.build "texinfo" version (← archive.fetch c.fetchEnv) [
     ("postPatch", .str "patchShebangs tta/maintain/regenerate_commands_perl_info.pl\n"),
-    ("depsBuildBuild", inputs [c.boot.cc, perl]),
+    ("depsBuildBuild", inputs [c.host.cc, perl]),
     ("nativeBuildInputs", inputs [update]), ("buildInputs", inputs [bash, intl]),
     ("configureFlags", .array [.str (nix!"PERL={perl}/bin/perl")]),
     ("installFlags", strings ["TEXMF=$(out)/texmf-dist"]),

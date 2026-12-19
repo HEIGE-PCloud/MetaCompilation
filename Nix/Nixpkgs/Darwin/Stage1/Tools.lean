@@ -27,7 +27,7 @@ public section
 
 def gnum4 (c : Context) : Plan Output := do
   c.build "gnum4" "1.4.21" (← Archive.m4.fetch c.fetchEnv) (hardening "format" ++ [
-    ("configureFlags", .array [.str (nix!"--with-syscmd-shell={shell c.boot.tools}")]),
+    ("configureFlags", .array [.str (nix!"--with-syscmd-shell={shell c.host.bash}")]),
     ("postPatch", patchUname)]) (env := mainProgram "m4")
 
 def pkgconf (c : Context) : Plan Output := do

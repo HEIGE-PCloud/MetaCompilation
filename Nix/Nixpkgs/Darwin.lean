@@ -7,6 +7,13 @@ public import Nixpkgs.PackageSet
 open Nix
 namespace Nixpkgs.Darwin
 
+public def BuildEnv.libSystem (e : BuildEnv) :=
+  e.legacy "libSystem-B" [("pname", "libSystem"), ("version", "B"),
+    ("buildCommand", "mkdir -p \"$out/include\" \"$out/lib\"\n")]
+
+public def BuildEnv.updateConfig (e : BuildEnv) (config : Output) :=
+  e.setupHook "update-autotools-gnu-config-scripts-hook" e.src.updateConfig [("gnu_config", config)]
+
 private def graph (src : Sources) : Graph :=
   let build (env : String) (deps : List String) (make : BuildEnv → Builder deps.length) :=
     Node.recipe ("tools" :: env :: deps) fun tools stdenv => make ⟨src, tools, stdenv⟩
@@ -22,15 +29,13 @@ private def graph (src : Sources) : Graph :=
   | "noCC" => some <| .one "tools" fun t => environment src t "bootstrap-stage0-stdenv-darwin-no-cc"
   | "locale" => some <| stage [] fun e =>
       e.legacy "bootstrap-stage0-locale" [("buildCommand", "mkdir -p $out/share/locale\n")]
-  | "libSystem" => some <| noCC [] fun e => e.legacy "libSystem-B" [
-      ("pname", "libSystem"), ("version", "B"), ("buildCommand", "mkdir -p \"$out/include\" \"$out/lib\"\n")]
+  | "libSystem" => some <| noCC [] BuildEnv.libSystem
   | "guess" => some <| stage [] fun e => e.configFile "config.guess"
       ⟨.sha256, "ZByuPAx0xJNU0+3gCfP+vYD+vhUBp3wdn6yNQsxFtss=", by decide⟩
   | "sub" => some <| stage [] fun e => e.configFile "config.sub"
       ⟨.sha256, "/jovMvuv9XhIcyVJ9I2YP9ZSYCTsLw9ancdcL0NZo6Y=", by decide⟩
   | "config" => some <| stage ["guess", "sub"] BuildEnv.gnuConfig
-  | "update" => some <| noCC ["config"] fun e config =>
-      e.setupHook "update-autotools-gnu-config-scripts-hook" src.updateConfig [("gnu_config", config)]
+  | "update" => some <| noCC ["config"] BuildEnv.updateConfig
   | "die" => some <| noCC [] fun e => e.setupHook "die-hook" src.die
   | "makeWrapper" => some <| noCC ["die"] fun e die =>
       e.setupHook "make-shell-wrapper-hook" src.makeWrapper [("shell", shell e.tools)] [die]
@@ -39,13 +44,14 @@ private def graph (src : Sources) : Graph :=
   | "headerSource" => some <| stage [] BuildEnv.headerSource
   | "headers" => some <| noCC ["headerSource"] BuildEnv.headers
   | "sdk" => some <| noCC ["sdkSource", "sdkHook", "headers", "llvm"] BuildEnv.appleSDK
-  | "expand" => some <| stage ["sdk"] BuildEnv.expandParams
+  | "expand" => some <| stage ["sdk"] fun e sdk => e.expandParams (some sdk)
   | "llvm" => some <| stage [] BuildEnv.llvm
   | "clang" => some <| stage [] BuildEnv.clang
   | "rt" => some <| stage [] BuildEnv.compilerRt
   | "libcxx" => some <| stage [] BuildEnv.libcxx
   | "binutils" => some <| noCC ["clang", "llvm", "makeWrapper"] BuildEnv.binutils
-  | "bintools" => some <| noCC ["sdk", "expand", "libSystem", "binutils"] BuildEnv.wrapBinutils
+  | "bintools" => some <| noCC ["sdk", "expand", "libSystem", "binutils"] fun e sdk expand libc bin =>
+      e.wrapBinutils sdk expand libc bin
   | _ => none
 
 public structure Bootstrap where
@@ -55,6 +61,8 @@ public structure Bootstrap where
   toolchain : Toolchain
   libSystem : Output
   clang : Output
+  libcxx : Output
+  rt : Output
   bintools : Output
   guess : Output
   sub : Output
@@ -77,7 +85,7 @@ public def plan (src : Sources) : Except String (Plan (Except String Bootstrap))
     let stage1 ← environment src tools "bootstrap-stage1-stdenv-darwin"
       (some toolchain)
     return .ok {
-      tools, stage0, noCC, toolchain, stage1, guess, sub, clang,
+      tools, stage0, noCC, toolchain, stage1, guess, sub, clang, libcxx, rt,
       libSystem := libc, bintools := binutils }
 
 public def Bootstrap.packages (b : Bootstrap) (dir : StoreDir) : PackageSet :=

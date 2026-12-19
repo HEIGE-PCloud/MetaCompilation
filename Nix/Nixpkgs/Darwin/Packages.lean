@@ -32,7 +32,7 @@ public def configFile (e : BuildEnv) (file : String) (hash : Hash) : Plan Output
   let rev := "948ae97ca5703224bd3eada06b7a69f40dd15a02"
   e.fetch (file ++ "-948ae97") [s!"https://git.savannah.gnu.org/cgit/config.git/plain/{file}?id={rev}"] hash
 
-public def gnuConfig (e : BuildEnv) (guess sub : Output) : Plan Output :=
+public def gnuConfig (e : BuildEnv) (guess sub : Output) (runtimeShell := e.tools) : Plan Output :=
   let unpack := nix!"runHook preUnpack\ncp {guess} ./config.guess\ncp {sub} ./config.sub\nchmod +w ./config.sub ./config.guess\nrunHook postUnpack\n"
   let fixup := phase r##"runHook preFixup
 if [[ -z "${dontPatchShebangs-}" ]]; then
@@ -42,7 +42,7 @@ if [[ -z "${dontPatchShebangs-}" ]]; then
     --replace-fail '#! /bin/sh' '#!@shell@'
 fi
 runHook postFixup
-"## [("shell", shell e.tools)]
+"## [("shell", shell runtimeShell)]
   e.structured "gnu-config-2024-01-01" (package "gnu-config" "2024-01-01" ++ [
     ("dontBuild", flag true), ("dontConfigure", flag true),
     ("dontUpdateAutotoolsGnuConfigScripts", flag true), ("unpackPhase", .str unpack),
@@ -99,8 +99,10 @@ public def appleSDK (e : BuildEnv) (src hook headers llvm : Output) : Plan Outpu
     ("preBuild", setup), ("preInstall", setup), ("buildPhase", .str build),
     ("installPhase", .str (include_str "phases/install-sdk.sh"))])
 
-public def expandParams (e : BuildEnv) (sdk : Output) : Plan Output :=
-  let cc := nix!"CC={e.tools}/bin/clang\nexport SDKROOT={sdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\n"
+public def expandParams (e : BuildEnv) (sdk : Option Output := none) : Plan Output :=
+  let cc : BuildString := match sdk with
+    | none => ""
+    | some sdk => nix!"CC={e.tools}/bin/clang\nexport SDKROOT={sdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\n"
   e.structured "expand-response-params" [
     ("src", .str e.src.expand), ("unpackPhase", .str "cp \"$src\" expand-response-params.c\nsrc=$PWD\n"),
     ("buildPhase", .str (cc ++ ("NIX_CC_USE_RESPONSE_FILE=0 \"$CC\" -std=c99 -O3 -o \"expand-response-params\" expand-response-params.c\n" : BuildString))),

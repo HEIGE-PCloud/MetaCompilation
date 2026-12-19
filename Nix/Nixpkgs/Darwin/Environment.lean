@@ -12,6 +12,7 @@ abbrev Env := List (String × BuildString)
 abbrev Attrs := List (String × Attr)
 
 def system := "aarch64-darwin"
+def llvmVersion := "21.1.8"
 def envVersion := "26.05pre-git"
 
 private def hostDeps := ["/bin/sh", "/usr/lib/libSystem.B.dylib", "/usr/lib/system/libunc.dylib"]
@@ -60,31 +61,64 @@ structure Toolchain where
   updateConfig : Output
   config : Output
 
-def environment (src : Sources) (tools : Output) (name : String)
-    (next : Option Toolchain := none) (noCC := false) : Plan Output :=
-  let hooks := src.hooks.map (fun (p : StorePath) => (p : BuildString))
-  let (native, inputs, locale) : List BuildString × BuildString × BuildString := match next with
-    | none => (hooks, "", "")
-    | some t => ([(t.updateConfig : BuildString), t.config] ++ hooks ++
-        (if noCC then [] else [(t.cc : BuildString)]), (if noCC then "" else t.sdk),
-        nix!"export PATH_LOCALE={t.locale}/share/locale\n")
-  let preHook : BuildString := r##"# Don't patch #!/interpreter because it leads to retained
-# dependencies on the bootstrapTools in the final stdenv.
-dontPatchShebangs=1
-export NIX_ENFORCE_NO_NATIVE=${NIX_ENFORCE_NO_NATIVE-1}
+/-- The last step of stdenv/generic/default.nix, shared across Darwin stages. -/
+def mkEnvironment (src : Sources) (name : String) (bash : Output)
+    (initial native build : List BuildString) (locale : Option Output)
+    (bootstrapShell : Bool) (allowed : Option (List BuildString) := none)
+    (disallowed : List BuildString := []) (stageHook := true) : Plan Output :=
+  let bootstrap : BuildString := if bootstrapShell then
+    "# Don't patch #!/interpreter because it leads to retained\n# dependencies on the bootstrapTools in the final stdenv.\ndontPatchShebangs=1\n"
+    else ""
+  let common : BuildString := r##"export NIX_ENFORCE_NO_NATIVE=${NIX_ENFORCE_NO_NATIVE-1}
 export NIX_ENFORCE_PURITY=${NIX_ENFORCE_PURITY-1}
 export NIX_IGNORE_LD_THROUGH_GCC=1
 
 stripDebugFlags="-S" # llvm-strip does not support "-p" for Mach-O
-
 "##
+  -- The intermediate stage function also appends its empty extra pre-hook.
+  let extra : BuildString := if stageHook then "\n" else ""
+  let localeHook : BuildString := match locale with
+    | none => ""
+    | some o => nix!"export PATH_LOCALE={o}/share/locale\n"
   let tail : BuildString := "export NIX_DONT_SET_RPATH_FOR_BUILD=1\nexport NIX_DONT_SET_RPATH=1\nexport NIX_NO_SELF_RPATH=1\nexport MACOSX_DEPLOYMENT_TARGET=14.0\n"
-  derivation <| plain name system (shell tools) ["-e", src.builder] [
+  let limits : Env := allowed.toList.map fun paths =>
+    ("allowedRequisites", join " " (paths ++ native ++ build))
+  derivation <| plain name system (shell bash) ["-e", src.builder] (limits ++ ([
     ("__impureHostDeps", String.intercalate " " hostDeps), ("__sandboxProfile", ""),
-    ("pname", name), ("version", envVersion), ("disallowedRequisites", ""),
-    ("setup", src.setup), ("shell", shell tools), ("initialPath", nix!"{tools}  {tools}"),
-    ("preHook", preHook ++ locale ++ tail), ("defaultBuildInputs", inputs),
-    ("defaultNativeBuildInputs", join " " native)]
+    ("pname", name), ("version", envVersion), ("disallowedRequisites", join " " disallowed),
+    ("setup", src.setup), ("shell", shell bash), ("initialPath", join " " initial),
+    ("preHook", bootstrap ++ common ++ extra ++ localeHook ++ tail),
+    ("defaultBuildInputs", join " " build), ("defaultNativeBuildInputs", join " " native)] : Env))
+
+def nativeHooks (src : Sources) : List BuildString :=
+  src.hooks.map (fun (p : StorePath) => (p : BuildString))
+
+def environment (src : Sources) (tools : Output) (name : String)
+    (next : Option Toolchain := none) (noCC := false) : Plan Output :=
+  let hooks := nativeHooks src
+  let (native, inputs, locale) : List BuildString × List BuildString × Option Output := match next with
+    | none => (hooks, [], none)
+    | some t => ([(t.updateConfig : BuildString), t.config] ++ hooks ++
+        (if noCC then [] else [(t.cc : BuildString)]), (if noCC then [] else [t.sdk]), some t.locale)
+  mkEnvironment src name tools [tools, "", tools] native inputs locale true
+
+/-- At each transition the previous shell, file and locale initialize the
+builder. The no-CC variant omits both the compiler and the SDK. -/
+structure Transition where
+  shell : Output
+  file : Output
+  locale : Output
+  update : Output
+  config : Output
+
+def Transition.make (t : Transition) (src : Sources) (seed : Output) (stage : String)
+    (compiler : Option (Output × Output)) (bootstrapShell : Bool) (builder := t.shell) : Plan Output :=
+  let native : List BuildString := [t.update, t.config]
+  let name := "bootstrap-" ++ stage ++ "-stdenv-darwin" ++ if compiler.isNone then "-no-cc" else ""
+  let cc := compiler.toList.map fun pair => (pair.1 : BuildString)
+  let sdk := compiler.toList.map fun pair => (pair.2 : BuildString)
+  mkEnvironment src name builder [t.shell, t.file, seed] (native ++ nativeHooks src ++ cc)
+    sdk (some t.locale) bootstrapShell
 
 structure BuildEnv where
   src : Sources
@@ -102,12 +136,12 @@ private def defaults {α : Type} (fields : List (String × α)) (value : α) :=
 /-- Stage 0 needs both conventions used by mkDerivation. Legacy builds
 receive shell strings, while structured builds receive typed JSON. -/
 def BuildEnv.legacy (e : BuildEnv) (name : String) (fields : Env)
-    (extra : List String := []) (script := e.src.defaultBuilder) : Plan Output :=
+    (extra : List String := []) (script := e.src.defaultBuilder) (strict := false) : Plan Output :=
   let env : Env := [
     ("stdenv", e.stdenv), ("__impureHostDeps", String.intercalate " " buildDeps),
     ("__darwinAllowLocalNetworking", ""), ("__propagatedImpureHostDeps", ""),
     ("__propagatedSandboxProfile", ""), ("__sandboxProfile", ""), ("__structuredAttrs", ""),
-    ("strictDeps", ""), ("doCheck", ""), ("doInstallCheck", ""),
+    ("strictDeps", if strict then "1" else ""), ("doCheck", ""), ("doInstallCheck", ""),
     ("outputs", String.intercalate " " ("out" :: extra))]
   let job := plain name system (shell e.tools) ["-e", e.src.sourceEnv, script]
     (env ++ defaults fields "" ++ fields)

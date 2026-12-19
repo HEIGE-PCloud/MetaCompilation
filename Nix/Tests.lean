@@ -462,7 +462,7 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
   check (usesBash "gettext-1.0" "dev" && usesBash "libtool-2.6.2" "out")
     "dependency lists and runtime shell interpolation select different Bash outputs"
   -- The two variants share their source and the full Autotools dependency chain.
-  let c : Nixpkgs.Darwin.Stage1.Context := ⟨src, files, b⟩
+  let c : Nixpkgs.Darwin.Stage1.Context := {src, files, boot := b}
   let variants := stage1.withPackage ⟨"staticBzip2"⟩ [⟨"bzip2Source"⟩, ⟨"autoreconfHook"⟩]
     fun _ archive hook => c.bzip2 archive hook (enableStatic := true) (enableShared := false)
   let pair ← IO.ofExcept (variants.select [⟨"bzip2"⟩, ⟨"staticBzip2"⟩]).plan
@@ -500,6 +500,51 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
     let o ← recordJob j
     return { o with siblings := [] }).run []
   check (!missing.isOk && withMissingLib.length < 27) "missing lib output should stop the bootstrap"
+
+/-- Supply opaque prerequisite identities. Every producer in the plan, including
+the final environment and its consumer, must lower without access to Nix. -/
+private def testFinal (dir : StoreDir) : IO Unit := do
+  let source (file : String) := path s!"source-{hash file}"
+  let src ← Nixpkgs.Darwin.Sources.collect source (← path "mirrors-list") ""
+  let files ← Nixpkgs.Darwin.FinalFiles.collect source
+  let output (name : String) (extra : List String) : IO Output := do
+    let siblings ← extra.mapM fun k => do return (k, ← path s!"{name}-{k}")
+    return {drv := ← IO.ofExcept (← path s!"{name}.drv").asDrv, out := ← path name, siblings}
+  let inputs ← Nixpkgs.Darwin.Stage2.Inputs.collect fun key =>
+    output s!"external-{hash key}" ["dev", "lib", "bin", "libtool", "man", "xcrun", "doc"]
+  let record (job : Recipe) : StateT (List Recipe) IO Output := do
+    let d ← IO.ofExcept (job.lower dir)
+    if dir.path != "/nix/store" then
+      check (!(d.registrationJson.compress.contains "/nix/store/")) s!"store leak in {job.name}"
+    let index := (← get).length
+    modify (job :: ·)
+    output s!"{index}-{job.name}" job.extraOutputs
+  let plan ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files inputs)
+  let (result, jobs) ← (plan.run record).run []
+  let env ← IO.ofExcept result
+  let final :: _ := jobs | throw (IO.userError "empty final plan")
+  check (jobs.length == 211 && final.name == "stdenv-darwin") "unexpected final stdenv plan"
+  let count (name : String) := (jobs.filter (·.name == name)).length
+  check (count "bash-5.3p20" == 2 && count "bash-5.3.tar.gz" == 1 &&
+    count "perl-5.42.3.tar.gz" == 1) "bootstrap variants must share their source"
+  let attrs := (← IO.ofExcept (final.lower dir)).env
+  check (attrs.lookup "initialPath" |>.any fun value =>
+    value.contains "bash-5.3p20" && !value.contains "bootstrap-tools") "unexpected final PATH"
+  check (attrs.lookup "disallowedRequisites" |>.any (·.endsWith "-bootstrap-tools"))
+    "final stdenv must exclude bootstrap tools"
+  let [.built drv "out"] := env.stdenv.inputs | throw (IO.userError "missing stdenv")
+  let [.built bash "out"] := env.shell.inputs | throw (IO.userError "missing Bash")
+  check (drv.val.base.endsWith "-stdenv-darwin.drv" && bash.val.base.endsWith "-bash-5.3p20.drv")
+    "wrong final environment outputs"
+  let hello ← IO.ofExcept (Nixpkgs.PackageSet.ofStdEnv dir env).hello.plan
+  let (_, [pkg, _]) ← (hello.run record).run [] | throw (IO.userError "unexpected Hello plan")
+  check (pkg.inputs.contains (.built drv "out") && pkg.inputs.contains (.built bash "out"))
+    "consumer lost the final environment or shell"
+  let broken := { inputs with clang := { inputs.clang with siblings := [] } }
+  let invalid ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files broken)
+  let (failure, _) ← (invalid.run record).run []
+  let .error "Clang is missing its lib output" := failure
+    | throw (IO.userError "missing clang.lib went undetected")
 
 /-- A literal backslash followed by u0009 must survive Nix's JSON encoding.
 The dummy digest is only used to exercise the serializer. -/
@@ -569,6 +614,7 @@ public def main (args : List String) : IO Unit := do
     testGraph dir
     testImport dir
     testBootstrap dir
+    testFinal dir
   testSpec
   testStructuredEscapes
   match args with

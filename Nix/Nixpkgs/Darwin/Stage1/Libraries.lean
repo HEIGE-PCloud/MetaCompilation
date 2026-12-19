@@ -28,7 +28,7 @@ def gmp (c : Context) (m4 : Output) : Plan Output := do
   c.build "gmp-with-cxx" "6.3.0" (← Archive.gmp.fetch c.fetchEnv) [
     ("configureFlags", strings ["--with-pic", "CFLAGS=-std=c99", "--enable-cxx", "--disable-fat",
       "--build=arm64-apple-darwin", "CPPFLAGS=-fexceptions", "ABI=64"]),
-    ("depsBuildBuild", paths [c.boot.cc]), ("doCheck", flag true),
+    ("depsBuildBuild", paths [c.host.cc]), ("doCheck", flag true),
     ("dontDisableStatic", flag false), ("nativeBuildInputs", paths [m4])] ["out", "dev", "info"]
 
 end

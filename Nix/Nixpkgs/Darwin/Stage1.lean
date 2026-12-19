@@ -19,22 +19,23 @@ public def targets : List String := [
   "unifdef", "tzdata", "gettext", "libtool", "texinfo", "autoconf", "automake",
   "autoreconfHook", "bzip2", "libffi"]
 
-private def graph (c : Context) (dir : StoreDir) : Graph :=
+public def versionCheck (e : BuildEnv) (files : Files) (dir : StoreDir) (core : Output) :=
+  e.setupHook "version-check-hook" files.versionCheck
+    [("envCommand", nix!"{core}/bin/env"), ("storeDir", dir.path)]
+
+public def graph (c : Context) (dir : StoreDir) : Graph :=
   let b := c.boot
   let hook (deps : List String) (make : BuildEnv → Builder deps.length) :=
-    Node.recipe ("stdenvNoCC" :: deps) fun env => make ⟨c.src, b.tools, env⟩
+    Node.recipe ("stdenvNoCC" :: deps) fun env => make ⟨c.src, c.host.bash, env⟩
   fun key => match key with
   | "stdenvNoCC" => some <| .leaf fun _ =>
       environment c.src b.tools "bootstrap-stage1-stdenv-darwin-no-cc" (some b.toolchain) true
   | "gnu-config" => some <| .leaf fun _ => c.env.gnuConfig b.guess b.sub
-  | "updateAutotoolsGnuConfigScriptsHook" => some <| hook ["gnu-config"] fun e config =>
-      e.setupHook "update-autotools-gnu-config-scripts-hook" c.src.updateConfig [("gnu_config", config)]
+  | "updateAutotoolsGnuConfigScriptsHook" => some <| hook ["gnu-config"] BuildEnv.updateConfig
   | "dieHook" => some <| hook [] fun e => e.setupHook "die-hook" c.src.die
   | "makeBinaryWrapper" => some <| hook ["dieHook"] fun e die =>
-      e.setupHook "make-binary-wrapper-hook" c.files.binaryWrapper [("cc", nix!"{b.cc}/bin/cc ")] [die]
-  | "versionCheckHook" => some <| hook ["coreutils"] fun e coreutils =>
-      e.setupHook "version-check-hook" c.files.versionCheck
-        [("envCommand", nix!"{coreutils}/bin/env"), ("storeDir", dir.path)]
+      e.setupHook "make-binary-wrapper-hook" c.files.binaryWrapper [("cc", nix!"{c.host.cc}/bin/cc ")] [die]
+  | "versionCheckHook" => some <| hook ["coreutils"] fun e => versionCheck e c.files dir
   | "gnum4" => some <| .leaf fun _ => c.gnum4
   | "pkgconf-lite" => some <| .leaf fun _ => c.pkgconf
   | "xz" => some <| .leaf fun _ => c.xz
@@ -52,7 +53,7 @@ private def graph (c : Context) (dir : StoreDir) : Graph :=
   | "findutils" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "coreutils" c.findutils
   | "openssl" => some <| .recipe ["makeBinaryWrapper", "perl", "coreutils"] c.openssl
   | "file" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "versionCheckHook", "zlib"] c.file
-  | "bashNonInteractive" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "bison" c.bash
+  | "bashNonInteractive" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "bison" fun update bison => c.bash update bison
   | "pcre2" => some <| .one "updateAutotoolsGnuConfigScriptsHook" c.pcre2
   | "lzip" => some <| .leaf fun _ => c.lzip
   | "ed" => some <| .two "lzip" "bashNonInteractive" c.ed
@@ -75,6 +76,6 @@ private def graph (c : Context) (dir : StoreDir) : Graph :=
 
 /-- The pinned Darwin stage-1 collection, selectable and overridable like any package set. -/
 public def packages (dir : StoreDir) (src : Sources) (files : Files) (b : Bootstrap) : PackageSet :=
-  .ofGraph dir { system, shell := shell b.tools, stdenv := b.stage1 } (graph ⟨src, files, b⟩ dir)
+  .ofGraph dir { system, shell := shell b.tools, stdenv := b.stage1 } (graph {src, files, boot := b} dir)
 
 end Nixpkgs.Darwin.Stage1

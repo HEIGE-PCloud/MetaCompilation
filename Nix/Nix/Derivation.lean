@@ -45,7 +45,7 @@ structure Hash where
   algorithm : Algorithm
   digest : String
   valid : ValidDigest algorithm digest
-  deriving Repr
+  deriving Repr, BEq
 
 def Hash.sri (h : Hash) := h.algorithm.name ++ "-" ++ h.digest
 
