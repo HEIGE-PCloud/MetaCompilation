@@ -9,29 +9,29 @@ public section
 /-- Native tools are retained across both compiler builds. Library inputs
 advance with the SDK. The second LLVM enables the test dependencies. -/
 structure Inputs where
-  cmake : Output
-  ninja : Output
-  meson : Output
-  python : Output
-  darwinTools : Output
-  update : Output
-  zlib : Output
-  ncurses : Output
-  ffi : Output
-  xml : Output
-  ssl : Output
-  pkgConfig : Output
-  xar : Output
-  makeWrapper : Output
-  checks : Option (Output × Output × Output) := none
+  cmake : Ref
+  ninja : Ref
+  meson : Ref
+  python : Ref
+  darwinTools : Ref
+  update : Ref
+  zlib : Ref
+  ncurses : Ref
+  ffi : Ref
+  xml : Ref
+  ssl : Ref
+  pkgConfig : Ref
+  xar : Ref
+  makeWrapper : Ref
+  checks : Option (Ref × Ref × Ref) := none
 
 structure Results where
-  clang : Output
-  llvm : Output
-  tblgen : Output
-  ld64 : Output
-  cctools : Output
-  binutils : Output
+  clang : Ref
+  llvm : Ref
+  tblgen : Ref
+  ld64 : Ref
+  cctools : Ref
+  binutils : Ref
 
 structure Files where
   common : List StorePath
@@ -101,29 +101,29 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     mesonBuild := ← cc "meson.build"
     mesonOptions := ← cc "meson.options" }
 
-def cmakeBool (name : String) (enabled : Bool) : Attr :=
+def cmakeBool (name : String) (enabled : Bool) : TemplateAttr :=
   .str ("-D" ++ name ++ ":BOOL=" ++ if enabled then "TRUE" else "FALSE")
 
-def feature (name : String) (value : BuildString) : Attr := .str (nix!"-D{name}:STRING={value}")
+def feature (name : String) (value : TemplateString) : TemplateAttr := .str (pkg!"-D{name}:STRING={value}")
 
-def monorepo (fetch : BuildEnv) : Plan Output :=
+def monorepo (fetch : BuildEnv) : Define Ref :=
   fetch.github "llvm" "llvm-project" s!"llvmorg-{llvmVersion}"
     ⟨.sha256, "pgd8g9Yfvp7abjCCKSmIn1smAROjqtfZaJkaUkBSKW0=", by decide⟩
 
-def runCommand (e : BuildEnv) (name : String) (command : BuildString) : Plan Output :=
+def runCommand (e : BuildEnv) (name : String) (command : TemplateString) : Define Ref :=
   e.structured name [("buildCommand", .str command), ("passAsFile", strings ["buildCommand"])]
     (parallel := true)
 
 /-- Each project takes its own subset of the source release. -/
-def subset (e : BuildEnv) (src : Output) (name : String) (dirs : List String)
-    (polly := false) : Plan Output :=
-  let copy := join "" (dirs.map fun (dir : String) => nix!"cp -r {src}/{dir} \"$out\"\n")
-  let extra : BuildString := if polly then
-    nix!"chmod u+w \"$out/llvm/tools\"\ncp -r {src}/polly \"$out/llvm/tools\"\ncp -r {src}/libc \"$out\"\n"
+def subset (e : BuildEnv) (src : Ref) (name : String) (dirs : List String)
+    (polly := false) : Define Ref :=
+  let copy := join "" (dirs.map fun (dir : String) => pkg!"cp -r {src}/{dir} \"$out\"\n")
+  let extra : TemplateString := if polly then
+    pkg!"chmod u+w \"$out/llvm/tools\"\ncp -r {src}/polly \"$out/llvm/tools\"\ncp -r {src}/libc \"$out\"\n"
     else ""
-  runCommand e s!"{name}-src-{llvmVersion}" (nix!"mkdir -p \"$out\"\n{copy}{extra}")
+  runCommand e s!"{name}-src-{llvmVersion}" (pkg!"mkdir -p \"$out\"\n{copy}{extra}")
 
-def sourceRoot (name dir : String) : Attr := .str s!"{name}-src-{llvmVersion}/{dir}"
+def sourceRoot (name dir : String) : TemplateAttr := .str s!"{name}-src-{llvmVersion}/{dir}"
 
 end
 end Nixpkgs.Darwin.LLVM

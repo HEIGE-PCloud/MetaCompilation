@@ -19,63 +19,111 @@ public def targets : List String := [
   "unifdef", "tzdata", "gettext", "libtool", "texinfo", "autoconf", "automake",
   "autoreconfHook", "bzip2", "libffi"]
 
-public def versionCheck (e : BuildEnv) (files : Files) (dir : StoreDir) (core : Output) :=
+public def versionCheck (e : BuildEnv) (files : Files) (dir : StoreDir) (core : Ref) :=
   e.setupHook "version-check-hook" files.versionCheck
-    [("envCommand", nix!"{core}/bin/env"), ("storeDir", dir.path)]
+    [("envCommand", pkg!"{core}/bin/env"), ("storeDir", dir.path)]
 
-public def graph (c : Context) (dir : StoreDir) : Graph :=
+public section
+open Define
+
+/-- The minimal Perl breaks the cycle through libxcrypt. -/
+def perlPackages (c : Context) (zlib : Ref) : Define Ref := do
+  let src ← named "perlSource" (Archive.perl.fetch c.fetchEnv)
+  let minimal ← named "perlMinimal" (c.perl src zlib none)
+  let crypt ← named "libxcrypt" (c.libxcrypt minimal)
+  named "perl" (c.perl src zlib (some crypt))
+
+def autoreconf (e : BuildEnv) (f : Files) (ac am intl lt : Ref) : Define Ref :=
+  named "autoreconfHook" (e.setupHook "autoreconf-hook" f.autoreconfHook [] [ac, am, intl, lt])
+
+def binaryWrapper (e : BuildEnv) (c : Context) (die : Ref) : Define Ref :=
+  named "makeBinaryWrapper" (e.setupHook "make-binary-wrapper-hook" c.files.binaryWrapper
+    [("cc", pkg!"{c.host.cc}/bin/cc ")] [die])
+
+/-- References consumed by the native tools. No stage has to run to obtain them. -/
+structure Tools where
+  env : Ref
+  bash : Ref
+  file : Ref
+  update : Ref
+  pcre : Ref
+  core : Ref
+  zlib : Ref
+  bison : Ref
+  pkgconf : Ref
+  autoconf : Ref
+  automake : Ref
+  libtool : Ref
+  m4 : Ref
+  perl : Ref
+  texinfo : Ref
+  ac : Ref
+  die : Ref
+  binary : Ref
+  bzip2Source : Ref
+  bzip2 : Ref
+  xz : Ref
+  ffi : Ref
+  openssl : Ref
+  tz : Ref
+  find : Ref
+  ed : Ref
+  lzip : Ref
+  intl : Ref
+  png : Ref
+  unifdef : Ref
+  gnused : Ref
+
+def define (c : Context) (dir : StoreDir) : Define Tools := do
   let b := c.boot
-  let hook (deps : List String) (make : BuildEnv → Builder deps.length) :=
-    Node.recipe ("stdenvNoCC" :: deps) fun env => make ⟨c.src, c.host.bash, env⟩
-  fun key => match key with
-  | "stdenvNoCC" => some <| .leaf fun _ =>
-      environment c.src b.tools "bootstrap-stage1-stdenv-darwin-no-cc" (some b.toolchain) true
-  | "gnu-config" => some <| .leaf fun _ => c.env.gnuConfig b.guess b.sub
-  | "updateAutotoolsGnuConfigScriptsHook" => some <| hook ["gnu-config"] BuildEnv.updateConfig
-  | "dieHook" => some <| hook [] fun e => e.setupHook "die-hook" c.src.die
-  | "makeBinaryWrapper" => some <| hook ["dieHook"] fun e die =>
-      e.setupHook "make-binary-wrapper-hook" c.files.binaryWrapper [("cc", nix!"{c.host.cc}/bin/cc ")] [die]
-  | "versionCheckHook" => some <| hook ["coreutils"] fun e => versionCheck e c.files dir
-  | "gnum4" => some <| .leaf fun _ => c.gnum4
-  | "pkgconf-lite" => some <| .leaf fun _ => c.pkgconf
-  | "xz" => some <| .leaf fun _ => c.xz
-  | "zlib" => some <| .leaf fun _ => c.zlib
-  | "libpng" => some <| .one "zlib" c.libpng
-  | "libiconvReal" => some <| .one "updateAutotoolsGnuConfigScriptsHook" c.libiconv
-  | "gmp" => some <| .one "gnum4" c.gmp
-  | "perlSource" => some <| .leaf fun _ => Archive.perl.fetch c.fetchEnv
-  | "perlMinimal" => some <| .two "perlSource" "zlib" fun src z => c.perl src z none
-  | "libxcrypt" => some <| .one "perlMinimal" c.libxcrypt
-  | "perl" => some <| .recipe ["perlSource", "zlib", "libxcrypt"] fun src z crypt => c.perl src z (some crypt)
-  | "bison" => some <| .two "gnum4" "perl" c.bison
-  | "gnused" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "perl" c.gnused
-  | "coreutils" => some <| .recipe ["gmp", "perl", "xz"] c.coreutils
-  | "findutils" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "coreutils" c.findutils
-  | "openssl" => some <| .recipe ["makeBinaryWrapper", "perl", "coreutils"] c.openssl
-  | "file" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "versionCheckHook", "zlib"] c.file
-  | "bashNonInteractive" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "bison" fun update bison => c.bash update bison
-  | "pcre2" => some <| .one "updateAutotoolsGnuConfigScriptsHook" c.pcre2
-  | "lzip" => some <| .leaf fun _ => c.lzip
-  | "ed" => some <| .two "lzip" "bashNonInteractive" c.ed
-  | "unifdef" => some <| .leaf fun _ => c.unifdef
-  | "tzdata" => some <| .one "bashNonInteractive" c.tzdata
-  | "gettext" => some <| .recipe
-      ["updateAutotoolsGnuConfigScriptsHook", "bashNonInteractive", "libiconvReal"] c.gettext
-  | "libtool" => some <| .recipe
-      ["updateAutotoolsGnuConfigScriptsHook", "gnum4", "file", "bashNonInteractive"] c.libtool
-  | "texinfo" => some <| .recipe
-      ["updateAutotoolsGnuConfigScriptsHook", "bashNonInteractive", "gettext", "perl"] c.texinfo
-  | "autoconf" => some <| .recipe ["gnum4", "perl", "texinfo"] c.autoconf
-  | "automake" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "autoconf", "perl"] c.automake
-  | "autoreconfHook" => some <| hook ["autoconf", "automake", "gettext", "libtool"] fun e ac am gt lt =>
-      e.setupHook "autoreconf-hook" c.files.autoreconfHook [] [ac, am, gt, lt]
-  | "bzip2Source" => some <| .leaf fun _ => c.bzip2Source
-  | "bzip2" => some <| .two "bzip2Source" "autoreconfHook" fun src hook => c.bzip2 src hook
-  | "libffi" => some <| .two "autoreconfHook" "texinfo" c.libffi
-  | _ => none
+  let env ← named "stdenvNoCC" (environment c.src b.tools "bootstrap-stage1-stdenv-darwin-no-cc"
+    (some b.toolchain) true)
+  let e : BuildEnv := ⟨c.src, c.host.bash, env⟩
+  let config ← named "gnu-config" (c.env.gnuConfig b.guess b.sub)
+  let update ← named "updateAutotoolsGnuConfigScriptsHook" (e.updateConfig config)
+  let die ← named "dieHook" (e.setupHook "die-hook" c.src.die)
+  let binary ← binaryWrapper e c die
+  let m4 ← named "gnum4" c.gnum4
+  let pkgconf ← named "pkgconf-lite" c.pkgconf
+  let xz ← named "xz" c.xz
+  let zlib ← named "zlib" c.zlib
+  let png ← named "libpng" (c.libpng zlib)
+  let iconv ← named "libiconvReal" (c.libiconv update)
+  let gmp ← named "gmp" (c.gmp m4)
+  let perl ← perlPackages c zlib
+  let bison ← named "bison" (c.bison m4 perl)
+  let gnused ← named "gnused" (c.gnused update perl)
+  let core ← named "coreutils" (c.coreutils gmp perl xz)
+  let find ← named "findutils" (c.findutils update core)
+  let openssl ← named "openssl" (c.openssl binary perl core)
+  let check ← named "versionCheckHook" (versionCheck e c.files dir core)
+  let file ← named "file" (c.file update check zlib)
+  let bash ← named "bashNonInteractive" (c.bash update bison)
+  let pcre ← named "pcre2" (c.pcre2 update)
+  let lzip ← named "lzip" c.lzip
+  let ed ← named "ed" (c.ed lzip bash)
+  let unifdef ← named "unifdef" c.unifdef
+  let tz ← named "tzdata" (c.tzdata bash)
+  let intl ← named "gettext" (c.gettext update bash iconv)
+  let libtool ← named "libtool" (c.libtool update m4 file bash)
+  let texinfo ← named "texinfo" (c.texinfo update bash intl perl)
+  let autoconf ← named "autoconf" (c.autoconf m4 perl texinfo)
+  let automake ← named "automake" (c.automake update autoconf perl)
+  let ac ← autoreconf e c.files autoconf automake intl libtool
+  let bz ← named "bzip2Source" c.bzip2Source
+  let bzip2 ← named "bzip2" (c.bzip2 bz ac)
+  let ffi ← named "libffi" (c.libffi ac texinfo)
+  return {
+    env := env, bash, file, update, pcre, core, zlib, bison, pkgconf, autoconf, automake, libtool,
+    m4, perl, texinfo, ac, die, binary, bzip2Source := bz, bzip2, xz, ffi, openssl, tz, find, ed, lzip, intl, png,
+    unifdef, gnused }
 
-/-- The pinned Darwin stage-1 collection, selectable and overridable like any package set. -/
-public def packages (dir : StoreDir) (src : Sources) (files : Files) (b : Bootstrap) : PackageSet :=
-  .ofGraph dir { system, shell := shell b.tools, stdenv := b.stage1 } (graph {src, files, boot := b} dir)
+/-- The standalone collection binds the initial toolchain to existing outputs. -/
+def packages (dir : StoreDir) (src : Sources) (files : Files) (b : Bootstrap)
+    (extend : Context → Tools → Define Unit := fun _ _ => pure ()) : PackageSet :=
+  let c : Context := {src, files, boot := b}
+  let (_, defs) := (do extend c (← define c dir) : Define Unit).run {}
+  .ofDefinitions dir {system, shell := nix!"{b.tools}/bin/bash", stdenv := b.stage1} defs
 
+end
 end Nixpkgs.Darwin.Stage1

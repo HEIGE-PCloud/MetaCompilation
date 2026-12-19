@@ -12,7 +12,7 @@ structure Release where
   version : String
   hash : Hash
 
-def Release.fetch (r : Release) (e : BuildEnv) : Plan Output :=
+def Release.fetch (r : Release) (e : BuildEnv) : Define Ref :=
   e.github "apple-oss-distributions" r.name (r.name ++ "-" ++ r.version) r.hash
 
 namespace Release

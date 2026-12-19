@@ -6,17 +6,17 @@ open Nix Nixpkgs.Darwin.Stage1
 namespace Nixpkgs.Darwin.Stage4
 public section
 
-def diffutils (c : Context) (files : Files) (update xz core : Output) : Plan Output := do
+def diffutils (c : Context) (files : Files) (update xz core : Ref) : Define Ref := do
   let version := "3.12"
   let archive := Archive.gnu "diffutils" version "xz"
     ⟨.sha256, "fIt/n8hgkUH96pzs6FJJ0whiQ5H/Yd7a9Sj8szdyff0=", by decide⟩
   c.build "diffutils" version (← archive.fetch c.fetchEnv) [
     ("patches", sourcePaths files.diff), ("nativeBuildInputs", .array [.str update, .str (xz.ref "bin")]),
     ("buildInputs", inputs [core]), ("postPatch", .str "sed -i 's:gnulib-tests::g' Makefile.in\n"),
-    ("configureFlags", .array [.str (nix!"PR_PROGRAM={core}/bin/pr")]), ("doCheck", flag true)]
+    ("configureFlags", .array [.str (pkg!"PR_PROGRAM={core}/bin/pr")]), ("doCheck", flag true)]
     ["out", "info"]
 
-def gzip (c : Context) (files : Files) (update bash : Output) : Plan Output := do
+def gzip (c : Context) (files : Files) (update bash : Ref) : Define Ref := do
   let version := "1.15"
   let archive := Archive.gnu "gzip" version "xz"
     ⟨.sha256, "mqDMeA3sFWuCgoRIM7NCq3ywjCXSzZoYac3Q3zHe/0g=", by decide⟩
@@ -29,7 +29,7 @@ def gzip (c : Context) (files : Files) (update bash : Output) : Plan Output := d
     ("makeFlags", strings ["SHELL=/bin/sh", "GREP=grep", "ZLESS_MAN=zless.1", "ZLESS_PROG=zless"])]
     ["out", "man", "info"] (mainProgram "gzip")
 
-def patch (c : Context) (autoreconf ed : Output) : Plan Output := do
+def patch (c : Context) (autoreconf ed : Ref) : Define Ref := do
   let version := "2.8.1"
   let archive := Archive.gnu "patch" version "xz"
     ⟨.sha256, "MkDHlZxTR8jtNH48QgHAM3v0JA1c8J1oiJ5Y7qujDhc=", by decide⟩
@@ -38,7 +38,7 @@ def patch (c : Context) (autoreconf ed : Output) : Plan Output := do
     ("nativeBuildInputs", inputs [autoreconf, ed]), ("doCheck", flag true)]
     (env := mainProgram "patch") (parallel := false)
 
-def tar (c : Context) (files : Files) (autoreconf check gettext : Output) : Plan Output := do
+def tar (c : Context) (files : Files) (autoreconf check gettext : Ref) : Define Ref := do
   let version := "1.35"
   let archive := Archive.gnu "tar" version "xz"
     ⟨.sha256, "TWL/NzQux67XSFNTI5MMfPlKz3HDWRiCsmp+pQ8+3BY=", by decide⟩
@@ -49,7 +49,7 @@ def tar (c : Context) (files : Files) (autoreconf check gettext : Output) : Plan
     ("doCheck", flag true), ("doInstallCheck", flag true)] ["out", "info"]
     (mainProgram "tar" ++ [("FORCE_UNSAFE_CONFIGURE", .str "")])
 
-def awk (c : Context) (files : Files) (autoreconf texinfo locale : Output) : Plan Output := do
+def awk (c : Context) (files : Files) (autoreconf texinfo locale : Ref) : Define Ref := do
   let version := "5.4.1"
   let archive := Archive.gnu "gawk" version "xz"
     ⟨.sha256, "B/b3NCt/6+QxP8LCVCrZPWT+IK2HFyABCfEFqCb1/Tc=", by decide⟩
@@ -63,7 +63,7 @@ ln -s gawk.1 "${!outputMan}"/share/man/man1/awk.1
     ("makeFlags", strings ["AR=ar"]), ("postInstall", .str install)] ["out", "info", "man"]
     (mainProgram "gawk" ++ [("NIX_CFLAGS_COMPILE", .str "-Wno-implicit-function-declaration")])
 
-def make (c : Context) (files : Files) (autoreconf pkgConfig texinfo check : Output) : Plan Output := do
+def make (c : Context) (files : Files) (autoreconf pkgConfig texinfo check : Ref) : Define Ref := do
   let version := "4.4.1"
   let archive := Archive.gnu "make" version "gz"
     ⟨.sha256, "3Rb7HWe/q3mnL16DkHNcSePo5wtJRaFasfgd23hlj7M=", by decide⟩

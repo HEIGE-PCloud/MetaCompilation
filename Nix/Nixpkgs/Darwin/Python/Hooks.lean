@@ -18,28 +18,28 @@ private def magicalSedExpression : String :=
     skip 1 "'\"'''\"'" ++ skip 2 "\"\"\"" ++ skip 3 "\"" ++ skip 4 "'\"'\"'" ++
     "\n  /^[^# ]/i " ++ preamble ++ "\n}\n"
 
-private def ensureNewer (e : BuildEnv) (findutils : Output) : Plan Output := do
+private def ensureNewer (e : BuildEnv) (findutils : Ref) : Define Ref := do
   let text := phase (include_str "ensure-newer.sh") [("findutils", findutils)]
   let script ← e.structured "ensure-newer-sources-hook.sh" [
     ("buildCommand", .str (include_str "write-text.sh")),
     ("executable", flag true), ("destination", .str ""), ("checkPhase", .str ""),
     ("text", .str text), ("allowSubstitutes", flag false), ("preferLocalBuild", flag true)]
-  let command := nix!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
+  let command := pkg!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
   let name := "ensure-newer-sources-hook"
   e.structured name (package name envVersion ++ [
     ("buildCommand", .str command), ("passAsFile", strings ["buildCommand"])]) (parallel := true)
 
 structure Hooks where
-  wrap : Output
-  newer : Output
-  removeTests : Output
-  removeBytecode : Output
-  imports : Output
-  namespaces : Output
-  outputDist : Output
-  conflicts : Output
+  wrap : Ref
+  newer : Ref
+  removeTests : Ref
+  removeBytecode : Ref
+  imports : Ref
+  namespaces : Ref
+  outputDist : Ref
+  conflicts : Ref
 
-def hooks (e : BuildEnv) (files : Files) (p : Inputs) (python : Output) : Plan Hooks := do
+def hooks (e : BuildEnv) (files : Files) (p : Inputs) (python : Ref) : Define Hooks := do
   let exe := interpreter python
   let wrap ← e.setupHook "wrap-python-hook" files.wrap [
     ("executable", exe), ("magicalSedExpression", magicalSedExpression),
@@ -56,23 +56,23 @@ def hooks (e : BuildEnv) (files : Files) (p : Inputs) (python : Output) : Plan H
     ("catchConflicts", files.conflictScript), ("pythonInterpreter", exe), ("pythonSitePackages", site)]
   return {wrap, newer, removeTests, removeBytecode, imports, namespaces, outputDist, conflicts}
 
-def runtimeHook (e : BuildEnv) (files : Files) (python packaging : Output) :=
+def runtimeHook (e : BuildEnv) (files : Files) (python packaging : Ref) :=
   e.setupHook "python-runtime-deps-check-hook.sh" files.checkRuntime [
     ("hook", files.runtimeScript), ("pythonInterpreter", interpreter python), ("pythonSitePackages", site)]
     [packaging]
 
-def installHook (e : BuildEnv) (files : Files) (python installer : Output) :=
+def installHook (e : BuildEnv) (files : Files) (python installer : Ref) :=
   e.setupHook "pypa-install-hook" files.pypaInstall [
     ("python", interpreter python), ("pythonInterpreter", interpreter python),
     ("pythonSitePackages", site)] [installer]
 
-def buildHook (e : BuildEnv) (files : Files) (build : Output) (wheel : Option Output) : Plan Output := do
+def buildHook (e : BuildEnv) (files : Files) (build : Ref) (wheel : Option Ref) : Define Ref := do
   -- The bootstrap override sets wheel to null, retaining its list position.
-  let propagated := wheel.map (fun w => Attr.str w) |>.getD (.literal .null)
+  let propagated := wheel.map (fun w => TemplateAttr.str w) |>.getD (.literal .null)
   e.setupHook "pypa-build-hook.sh" files.pypaBuild [("build", build)]
     (propagatedAttrs := .array [propagated])
 
-def metadataHook (e : BuildEnv) (files : Files) (python withPackaging : Output) :=
+def metadataHook (e : BuildEnv) (files : Files) (python withPackaging : Ref) :=
   e.setupHook "python-metadata-check-hook.sh" files.checkMetadata [
     ("compareMetadata", files.compareScript), ("pythonInterpreter", interpreter python),
     ("pythonSitePackages", site), ("pythonWithPackaging", interpreter withPackaging),
@@ -80,17 +80,17 @@ def metadataHook (e : BuildEnv) (files : Files) (python withPackaging : Output) 
 
 /-- The interpreter and its chosen packages are linked into an environment.
 Each package gets its default output and the explicitly requested out output. -/
-def withPackages (e : BuildEnv) (p : Inputs) (builder bin python : Output) (extra : List Output) : Plan Output :=
+def withPackages (e : BuildEnv) (p : Inputs) (builder bin python : Ref) (extra : List Ref) : Define Ref :=
   let selected := python :: extra ++ [bin]
-  let chosen := selected.map fun o => Attr.obj [("paths", paths [o, o]), ("priority", .literal (.num 5))]
+  let chosen := selected.map fun o => TemplateAttr.obj [("paths", paths [o, o]), ("priority", .literal (.num 5))]
   let post := phase (include_str "wrap-env.sh") [
-    ("paths", join " " (selected.map (fun (o : Output) => (o : BuildString)))),
+    ("paths", join " " (selected.map (fun (o : Ref) => (o : TemplateString)))),
     ("python.executable", executable), ("python.interpreter", interpreter python), ("args", ""),
-    ("pythonExecutable", nix!"{outPlaceholder}/bin/{executable}"),
-    ("pythonPath", nix!"{outPlaceholder}/{site}")]
+    ("pythonExecutable", pkg!"{outPlaceholder}/bin/{executable}"),
+    ("pythonPath", pkg!"{outPlaceholder}/{site}")]
   e.structured s!"python3-{version}-env" [
     ("nativeBuildInputs", inputs [p.makeBinaryWrapper]),
-    ("buildCommand", .str (nix!"{p.perl}/bin/perl -w {builder}\neval \"$postBuild\"\n")),
+    ("buildCommand", .str (pkg!"{p.perl}/bin/perl -w {builder}\neval \"$postBuild\"\n")),
     ("chosenOutputs", .array chosen), ("postBuild", .str post), ("extraOutputsToInstall", strings ["out"]),
     ("pathsToLink", strings ["/"]), ("allowSubstitutes", flag false), ("preferLocalBuild", flag true),
     ("manifest", .str ""), ("extraPathsFrom", .str ""), ("extraPrefix", .str ""),

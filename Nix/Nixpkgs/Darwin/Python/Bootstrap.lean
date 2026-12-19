@@ -10,7 +10,7 @@ public section
 structure Module where
   name : String
   version : String
-  src : Output
+  src : Ref
 
 structure Sources where
   flit : Module
@@ -20,13 +20,13 @@ structure Sources where
   tomli : Module
   build : Module
 
-private def pypi (fetch : BuildEnv) (name version : String) (hash : Hash) : Plan Module := do
+private def pypi (fetch : BuildEnv) (name version : String) (hash : Hash) : Define Module := do
   let pname := name.replace "-" "_"
   let file := s!"{pname}-{version}.tar.gz"
   let src ← fetch.fetch file [s!"mirror://pypi/{pname.take 1}/{pname}/{file}"] hash
   return ⟨name, version, src⟩
 
-def sources (fetch : BuildEnv) : Plan Sources := do
+def sources (fetch : BuildEnv) : Define Sources := do
   let flit := "3.12.0"
   let installer := "1.0.1"
   let tomli := "2.4.1"
@@ -46,37 +46,37 @@ def sources (fetch : BuildEnv) : Plan Sources := do
       ⟨.sha256, "vm47wuSEKfU4CjonokylTyGe62jGS/5m2dhLKhY5TPc=", by decide⟩ (tag := true)⟩ }
 
 structure Wheels where
-  installer : Output
-  packaging : Output
-  build : Output
+  installer : Ref
+  packaging : Ref
+  build : Ref
 
 /-- Bootstrap flit-core and installer directly. Then build the PEP 517
 frontend with its dependencies kept private to the wrapper. -/
-def bootstrap (c : Context) (files : Files) (s : Sources) (python wrapper : Output) : Plan Wheels := do
+def bootstrap (c : Context) (files : Files) (s : Sources) (python wrapper : Ref) : Define Wheels := do
   let py := interpreter python
-  let module (m : Module) (build install : BuildString) (extra : Attrs := []) (env : Attrs := []) :=
+  let module (m : Module) (build install : TemplateString) (extra : Attrs := []) (env : Attrs := []) :=
     c.build s!"{executable}-bootstrap-{m.name}" m.version m.src (extra ++ [
-      ("buildPhase", .str (nix!"runHook preBuild\n\n{build}\n\nrunHook postBuild\n")),
-      ("installPhase", .str (nix!"runHook preInstall\n\n{install}\n\nrunHook postInstall\n"))])
+      ("buildPhase", .str (pkg!"runHook preBuild\n\n{build}\n\nrunHook postBuild\n")),
+      ("installPhase", .str (pkg!"runHook preInstall\n\n{install}\n\nrunHook postInstall\n"))])
       (env := env) (parallel := false)
-  let build := nix!"{py} -m flit_core.wheel"
+  let build := pkg!"{py} -m flit_core.wheel"
   let flit ← module s.flit build
-    (nix!"{py} bootstrap_install.py dist/flit_core-*.whl \\\n  --install-root \"$out\" --installdir \"/{site}\"")
+    (pkg!"{py} bootstrap_install.py dist/flit_core-*.whl \\\n  --install-root \"$out\" --installdir \"/{site}\"")
     [("postPatch", .str "cd flit_core")]
-  let build := nix!"PYTHONPATH=\"{flit}/{site}\" \\\n  {build}"
+  let build := pkg!"PYTHONPATH=\"{flit}/{site}\" \\\n  {build}"
   let installer ← module s.installer build
-    (nix!"PYTHONPATH=src {py} -m installer \\\n  --destdir \"$out\" --prefix \"\" dist/installer-*.whl")
+    (pkg!"PYTHONPATH=src {py} -m installer \\\n  --destdir \"$out\" --prefix \"\" dist/installer-*.whl")
     [("patches", sourcePaths [files.cross])]
-  let install := nix!"PYTHONPATH=\"{installer}/{site}\" \\\n  {py} -m installer \\\n    --destdir \"$out\" --prefix \"\" dist/*.whl"
+  let install := pkg!"PYTHONPATH=\"{installer}/{site}\" \\\n  {py} -m installer \\\n    --destdir \"$out\" --prefix \"\" dist/*.whl"
   -- The runtime dependency checker needs a packaging wheel without makeWrapper.
   let packaging ← module s.packaging build install
   let deps : Attrs := [("nativeBuildInputs", inputs [wrapper])]
-  let wrapped ← module s.packaging build install deps
+  let wrapped ← Define.named "packagingWrapped" (module s.packaging build install deps)
   let hooks ← module s.hooks build install deps
   let tomli ← module s.tomli build install deps
-  let wrap := join " \\\n  " (("wrapProgram $out/bin/pyproject-build" : BuildString) ::
-    ([("$out" : BuildString), hooks, wrapped, tomli].map fun lib => nix!"--prefix PYTHONPATH : \"{lib}/{site}\""))
-  let frontend ← module s.build build (nix!"{install}\n\n{wrap}") deps (mainProgram "pyproject-build")
+  let wrap := join " \\\n  " (("wrapProgram $out/bin/pyproject-build" : TemplateString) ::
+    ([("$out" : TemplateString), hooks, wrapped, tomli].map fun lib => pkg!"--prefix PYTHONPATH : \"{lib}/{site}\""))
+  let frontend ← module s.build build (pkg!"{install}\n\n{wrap}") deps (mainProgram "pyproject-build")
   return {installer, packaging, build := frontend}
 
 end

@@ -17,14 +17,14 @@ private def Archive.gmp : Archive := ⟨"gmp-6.3.0.tar.bz2",
 namespace Context
 public section
 
-def libiconv (c : Context) (update : Output) : Plan Output := do
+def libiconv (c : Context) (update : Ref) : Define Ref := do
   c.build "libiconv" "1.19" (← Archive.iconv.fetch c.fetchEnv) [
     ("configureFlags", strings ["--disable-static", "--enable-shared"]),
     ("hardeningDisable", strings []), ("nativeBuildInputs", paths [update]),
     ("postBuild", .str ""), ("postPatch", .str ""),
     ("setupHooks", sourcePaths [c.src.role, c.files.iconvHook])] (env := mainProgram "iconv")
 
-def gmp (c : Context) (m4 : Output) : Plan Output := do
+def gmp (c : Context) (m4 : Ref) : Define Ref := do
   c.build "gmp-with-cxx" "6.3.0" (← Archive.gmp.fetch c.fetchEnv) [
     ("configureFlags", strings ["--with-pic", "CFLAGS=-std=c99", "--enable-cxx", "--disable-fat",
       "--build=arm64-apple-darwin", "CPPFLAGS=-fexceptions", "ABI=64"]),

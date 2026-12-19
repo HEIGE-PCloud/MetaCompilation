@@ -24,7 +24,7 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     hook := ← unzip "setup-hook.sh"
     tclPatch := ← add "development/interpreters/tcl/8.6-windows-disable-tzdata.patch" }
 
-def unzip (c : Context) (files : Files) (bash bz : Output) : Plan Output := do
+def unzip (c : Context) (files : Files) (bash bz : Ref) : Define Ref := do
   let version := "6.0"
   let name := "unzip" ++ version.replace "." "" ++ ".tar.gz"
   let src ← c.fetchEnv.fetch name ["mirror://sourceforge/infozip/" ++ name]
@@ -41,7 +41,7 @@ def unzip (c : Context) (files : Files) (bash bz : Output) : Plan Output := do
     ⟨.sha256, "YmjpyVZfcx/b1jGtvYLucrqC3mX86yjAlJn/7SXjwkc=", by decide⟩
   let p3 ← patch 3 "6d351831be705cc26d897db44f878a978f4138fc"
     ⟨.sha256, "7p4mAYGQpRVXK2aiYRiRaEOqEAITGoa1xSdp3GY7ess=", by decide⟩
-  let localPatch (p : StorePath) := Attr.str p
+  let localPatch (p : StorePath) := TemplateAttr.str p
   let patches := files.before.map localPatch ++ [.str debian, .str p1, .str p2, .str p3] ++ files.after.map localPatch
   -- strictflexarrays3 is absent from the Darwin defaults. Only format changes the enabled flags.
   let flags := (hardening "format").filter (·.1 != "hardeningDisable")
@@ -54,7 +54,7 @@ def unzip (c : Context) (files : Files) (bash bz : Output) : Plan Output := do
     ("installFlags", strings ["prefix=" ++ outPlaceholder]), ("setupHook", .str files.hook)])
     (env := mainProgram "unzip" ++ [("NIX_LDFLAGS", .str "-lbz2")]) (parallel := false)
 
-def tcl (c : Context) (files : Files) (ac bash tzdata patchutils : Output) : Plan Output := do
+def tcl (c : Context) (files : Files) (ac bash tzdata patchutils : Ref) : Define Ref := do
   let release := "8.6"
   let version := release ++ ".16"
   let name := s!"tcl{version}-src.tar.gz"
@@ -96,7 +96,7 @@ private def compileFlags : String :=
     "-DSQLITE_SOUNDEX", "-DSQLITE_SECURE_DELETE", "-DSQLITE_MAX_VARIABLE_NUMBER=250000",
     "-DSQLITE_MAX_EXPR_DEPTH=10000"])
 
-def sqlite (c : Context) (unzip tcl zlib : Output) : Plan Output := do
+def sqlite (c : Context) (unzip tcl zlib : Ref) : Define Ref := do
   let version := "3.54.0"
   let digits := version.splitOn "."
   let archiveVersion := digits.headD "" ++ String.join (digits.tail.map fun v => ("0" ++ v).takeEnd 2 |>.toString) ++ "00"
@@ -111,23 +111,23 @@ def sqlite (c : Context) (unzip tcl zlib : Output) : Plan Output := do
     ⟨.sha256, "cfwBOomIjm8szInOqKZfg2lmRM9K663ujKR3wVmAtrE=", by decide⟩
   let bin := "/04f3da1kmbr67m3gzxikmsl4vjz5zf777sv6m14ahv22r65aac9m"
   let dev := "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"
-  let flags : List BuildString := [nix!"--bindir={bin}/bin", nix!"--includedir={dev}/include",
-    nix!"--libdir={outPlaceholder}/lib", nix!"--with-tcl={tcl}/lib", "--enable-update-limit",
-    nix!"--with-tclsh={tcl}/bin/tclsh", "--disable-readline"]
+  let flags : List TemplateString := [pkg!"--bindir={bin}/bin", pkg!"--includedir={dev}/include",
+    pkg!"--libdir={outPlaceholder}/lib", pkg!"--with-tcl={tcl}/lib", "--enable-update-limit",
+    pkg!"--with-tclsh={tcl}/bin/tclsh", "--disable-readline"]
   let install := s!"mkdir -p $doc/share/doc\nunzip $docsrc\nmv sqlite-doc-{archiveVersion} $doc/share/doc/sqlite\n"
   c.build "sqlite" version src [
     ("docsrc", .str doc), ("separateDebugInfo", flag false), ("depsBuildBuild", inputs [c.host.cc]),
     ("nativeBuildInputs", inputs [unzip, tcl]), ("patches", paths [patch]),
     ("postPatch", .str (include_str "../phases/sqlite-post-patch.sh")),
     ("buildInputs", inputs [zlib]), ("preConfigure", .str "patchShebangs configure\n"),
-    ("setOutputFlags", flag false), ("configureFlags", .array (flags.map Attr.str)),
+    ("setOutputFlags", flag false), ("configureFlags", .array (flags.map TemplateAttr.str)),
     ("preBuild", .str (include_str "../phases/sqlite-pre-build.sh")), ("postInstall", .str install),
     ("checkTarget", .str ""), ("checkFlags", strings [])] ["bin", "dev", "man", "doc", "out"]
     (mainProgram "sqlite3" ++ [("TCLLIBDIR", .str (outPlaceholder ++ "/lib")),
       ("NIX_CFLAGS_COMPILE", .str compileFlags)]) (parallel := false)
 
-def plan (c : Context) (files : Files) (ac bash tzdata patchutils bzip2 zlib : Output) :
-    Plan (Output × Output) := do
+def define (c : Context) (files : Files) (ac bash tzdata patchutils bzip2 zlib : Ref) :
+    Define (Ref × Ref) := do
   let zip ← unzip c files bash bzip2
   let tclsh ← tcl c files ac bash tzdata patchutils
   return (zip, ← sqlite c zip tclsh zlib)

@@ -6,7 +6,7 @@ public import Nix.Store
 public import Nixpkgs.Interop
 public import Nixpkgs.Hello
 public import Nixpkgs.Compression
-public import Nixpkgs.Graph
+public import Nixpkgs.Definitions
 
 open Nix
 namespace Nixpkgs
@@ -55,7 +55,7 @@ public structure PackageSet where
   private mk ::
   dir : StoreDir
   tools : StdEnv
-  private graph : Graph
+  private graph : Except String Graph
 
 private abbrev Cache := Std.HashMap String Output
 
@@ -93,21 +93,25 @@ public def register (p : PackageSet) (body : Request p α) : IO α := do
   IO.ofExcept (← (p.plan body).run (Nix.register p.dir))
 
 public def ofGraph (dir : StoreDir) (tools : StdEnv) (graph : Graph) : PackageSet :=
-  ⟨dir, tools, graph⟩
+  ⟨dir, tools, .ok graph⟩
+
+/-- Report invalid definitions through the same selection API as graph errors. -/
+public def ofDefinitions (dir : StoreDir) (tools : StdEnv) (defs : Definitions) : PackageSet :=
+  ⟨dir, tools, defs.graph⟩
 
 public def ofStdEnv (dir : StoreDir) (tools : StdEnv) : PackageSet :=
-  ⟨dir, tools, packages tools⟩
+  ofGraph dir tools (packages tools)
 
 /-- Install a pre-existing output in place of a package, including for
 transitive consumers. An imported output needs no registration. -/
 public def withOutput (p : PackageSet) (target : Target) (out : Output) : PackageSet :=
-  { p with graph := p.graph.insert target.name (.imported out) }
+  { p with graph := p.graph.map (·.insert target.name (.imported out)) }
 
 /-- Add or replace a package. Pass dependencies in recipe argument order.
 They are resolved in the final package set, including any later overrides. -/
 public def withPackage (p : PackageSet) (target : Target)
     (deps : List Target) (make : StdEnv → Builder deps.length) : PackageSet :=
-  { p with graph := p.graph.insert target.name (recipe p.tools deps make) }
+  { p with graph := p.graph.map (·.insert target.name (recipe p.tools deps make)) }
 
 /-- A previously computed output cuts off traversal at that node. Keep all
 slots from the new schedule, including indirect dependencies. -/
@@ -116,15 +120,16 @@ private def selection (p : PackageSet) (names : List String)
     PackageSelection p α :=
   let compile (graph : Graph) := (graph.schedule names).mapError toString
   let standalone : Selection α := ⟨p.dir, fun _ => do
-    let program ← compile p.graph
+    let program ← compile (← p.graph)
     let project ← pick program
     return program.schedule.emit fun vs => pure (project vs)⟩
   let request : Request p α := ⟨do
+    let base ← ofExcept p.graph
     let cache ← getThe Cache
     let graph : Graph := fun name =>
       match cache[name]? with
       | some out => some (.imported out)
-      | none => p.graph name
+      | none => base name
     let program ← ofExcept (compile graph)
     let project ← ofExcept (pick program)
     let values ← liftM (program.schedule.emit pure)

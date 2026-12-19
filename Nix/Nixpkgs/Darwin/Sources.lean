@@ -1,6 +1,6 @@
 module
 
-public import Nix.Recipe
+public import Nixpkgs.Template
 public import Nixpkgs.Darwin.Mirrors
 
 open Nix
@@ -19,7 +19,7 @@ public def sourceRoot : IO System.FilePath := do
 
 public structure WrapperFiles where
   setup : StorePath
-  substitutions : List (String × BuildString)
+  substitutions : List (String × TemplateString)
 
 /-- All non-derivation inputs to the first two Darwin environments. -/
 public structure Sources where
@@ -64,10 +64,10 @@ public def Sources.collect {m : Type → Type} [Monad m] (add : String → m Sto
   let hook file := support ("setup-hooks/" ++ file)
   let sdk file := add ("by-name/ap/apple-sdk/" ++ file)
   let common ← ["utils.bash", "darwin-sdk-setup.bash"].mapM fun file => do
-    return (file, (← support ("wrapper-common/" ++ file) : BuildString))
+    return (file, (← support ("wrapper-common/" ++ file) : TemplateString))
   let wrapper (dir : String) (extra : List String) : m WrapperFiles := do
     let scripts ← (["add-flags.sh", "add-hardening.sh"] ++ extra).mapM fun file => do
-      return (file, (← support (dir ++ file) : BuildString))
+      return (file, (← support (dir ++ file) : TemplateString))
     return ⟨← support (dir ++ "setup-hook.sh"), common ++ scripts⟩
   return {
     builder := ← generic "builder.sh"

@@ -11,13 +11,13 @@ runtime build already uses the same bintools wrapper that stage 2 needs. -/
 structure Intermediate where
   transition : Transition
   llvm : LLVM.Results
-  rt : Output
-  libcxx : Output
-  cc : Output
-  bin : Output
+  rt : Ref
+  libcxx : Ref
+  cc : Ref
+  bin : Ref
 
-def xclang (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Bootstrap)
-    (p : Native.Packages) : Plan Intermediate := do
+def xclang (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
+    (p : Native.Packages) : Define Intermediate := do
   let first := p.transition
   let bash := first.shell
   let x ← first.make src boot.tools "stage-xclang" (some (p.cc, p.sdk)) true
@@ -35,7 +35,7 @@ def xclang (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Boo
     darwinTools := ← Native.darwinTools c files.native, update, zlib := p.tools.zlib
     ncurses := p.tools.ncurses, ffi := p.ffi, xml := p.apple.xml, ssl := p.openssl
     pkgConfig := p.pkg, xar := p.apple.xar, makeWrapper := wrapper }
-  let llvm ← LLVM.plan dir c e files.llvm inputs
+  let llvm ← LLVM.define c e files.llvm inputs
   let expand ← c.env.expandParams
   let libcxx ← SDK.libcxx e p.sdkSources
   let patch ← Native.patchutils c files.native wrapper p.tools.perl bash
@@ -47,21 +47,21 @@ def xclang (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Boo
 structure Packages where
   transition : Transition
   apple : Apple.Results
-  sdk : Output
-  minimal : Output
-  cc : Output
-  libSystem : Output
-  zlib : Output
-  gettext : Output
-  ncurses : Output
+  sdk : Ref
+  minimal : Ref
+  cc : Ref
+  libSystem : Ref
+  zlib : Ref
+  gettext : Ref
+  ncurses : Ref
 
 /-- Rebuild the SDK's dependencies with the new Clang. Some tools use the
 full previous SDK, others require the minimal one to avoid a cycle. -/
-def plan (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Bootstrap)
-    (p : Native.Packages) (x : Intermediate) : Plan Packages := do
+def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
+    (p : Native.Packages) (x : Intermediate) : Define Packages := do
   let stage := x.transition
   let regular ← stage.make src boot.tools "stage2" (some (x.cc, p.sdk)) true
-  let minimal ← stage.make src boot.tools "stage2" (some (x.cc, p.minimal)) true
+  let minimal ← Define.named "minimalStdenv" (stage.make src boot.tools "stage2" (some (x.cc, p.minimal)) true)
   let noCC ← stage.make src boot.tools "stage2" none true
   let c : Stage1.Context := {
     src, files := files.shared, boot
@@ -70,24 +70,24 @@ def plan (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Boots
   let small := {c with host := {c.host with stdenv := minimal, sdk := p.minimal}}
   let libSystem ← e.libSystem
   let update ← e.updateConfig (← c.env.gnuConfig boot.guess boot.sub)
-  let bash ← small.bash update p.tools.bison x.bin
-  let zlib ← small.zlib
-  let ncEnv ← stage.make src boot.tools "stage2" (some (x.cc, p.minimal)) true bash
+  let bash ← Define.named "bash" (small.bash update p.tools.bison x.bin)
+  let zlib ← Define.named "zlib" small.zlib
+  let ncEnv ← Define.named "ncursesStdenv" (stage.make src boot.tools "stage2" (some (x.cc, p.minimal)) true bash)
   let ncurses ← Native.ncurses {small with host := {small.host with bash, stdenv := ncEnv}} update p.pkg
   let file ← c.file update (← Stage1.versionCheck e files.shared dir p.core) zlib
-  let config ← c.env.gnuConfig boot.guess boot.sub bash
+  let config ← Define.named "runtimeConfig" (c.env.gnuConfig boot.guess boot.sub bash)
   let base ← Apple.foundation small e files.apple p.python.meson p.python.ninja p.openssl p.atf p.pkg
   let gettext ← c.gettext update bash base.iconv
   let ac ← e.setupHook "autoreconf-hook" files.shared.autoreconfHook []
     [p.autoconf, p.automake, gettext, p.tools.libtool]
   let die ← e.setupHook "die-hook" src.die
   let wrapper ← Native.makeWrapper e bash die
-  let binary ← e.setupHook "make-binary-wrapper-hook" files.shared.binaryWrapper [("cc", nix!"{x.cc}/bin/cc ")] [die]
+  let binary ← e.setupHook "make-binary-wrapper-hook" files.shared.binaryWrapper [("cc", pkg!"{x.cc}/bin/cc ")] [die]
   let inputs := { p.tools with
     bash, ncurses, zlib, autoreconfHook := ac, makeBinaryWrapper := binary
-    libpng := ← small.libpng zlib, unifdef := ← c.unifdef, gnused := ← c.gnused update p.tools.perl
+    libpng := ← Define.named "libpng" (small.libpng zlib), unifdef := ← c.unifdef, gnused := ← c.gnused update p.tools.perl
     patchutils := ← Native.patchutils c files.native wrapper p.tools.perl bash (some p.python.python) }
-  let apple ← Apple.plan dir c small e files.apple base inputs (some p.apple)
+  let apple ← Apple.define c small e files.apple base inputs (some p.apple)
   let loc ← Stage3.locale c.fetchEnv e apple.adv p.bmake
   let sdkContext ← SDK.prepare e p.sdkSources p.jq x.llvm.llvm
   let sdk ← SDK.full sdkContext files.sdk apple apple.cups ncurses x.llvm.binutils x.llvm.cctools
@@ -96,7 +96,7 @@ def plan (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : Boots
   let cc ← e.clangWrapper sdk expand bin x.llvm.clang (x.llvm.clang.ref "lib")
     (some ⟨libSystem, x.libcxx, x.rt, false⟩) ⟨p.core, p.grep, llvmVersion, bash⟩
   return {
-    transition := ⟨bash, file, loc, update, config⟩, apple, sdk, minimal := ← SDK.minimal sdkContext,
+    transition := ⟨bash, file, loc, update, config⟩, apple, sdk, minimal := ← Define.named "minimalSDK" (SDK.minimal sdkContext),
     cc, libSystem, zlib, gettext, ncurses}
 
 end

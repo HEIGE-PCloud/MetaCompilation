@@ -45,29 +45,25 @@ structure Packages where
   apple : Apple.Results
   python : Python.Results
   sdkSources : SDK.Sources
-  sdk : Output
-  minimal : Output
-  cc : Output
-  libc : Output
-  core : Output
-  grep : Output
-  jq : Output
-  ffi : Output
-  openssl : Output
-  pkg : Output
-  atf : Output
-  bmake : Output
-  which : Output
-  autoconf : Output
-  automake : Output
-  m4 : Output
-  texinfo : Output
+  sdk : Ref
+  minimal : Ref
+  cc : Ref
+  libc : Ref
+  core : Ref
+  grep : Ref
+  jq : Ref
+  ffi : Ref
+  openssl : Ref
+  pkg : Ref
+  atf : Ref
+  bmake : Ref
+  which : Ref
+  autoconf : Ref
+  automake : Ref
+  m4 : Ref
+  texinfo : Ref
 
-def Packages.inherited (p : Packages) : List (String × Output) :=
-  [("autoconf", p.autoconf), ("automake", p.automake), ("libtool", p.tools.libtool),
-   ("gnum4", p.m4), ("perl", p.tools.perl), ("texinfo", p.texinfo)]
-
-def ncurses (c : Stage1.Context) (update pkg : Output) : Plan Output := do
+def ncurses (c : Stage1.Context) (update pkg : Ref) : Define Ref := do
   let version := "6.6"
   let name := s!"ncurses-{version}.tar.gz"
   let urls := ["invisible-island.net", "invisible-mirror.net"].map
@@ -83,61 +79,53 @@ def ncurses (c : Stage1.Context) (update pkg : Output) : Plan Output := do
     ("preConfigure", .str (include_str "phases/ncurses-pre-configure.sh")),
     ("postInstall", .str install)]) ["out", "dev", "man"]
 
-def plan (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (wrapperFiles : PkgConfig.Files)
-    (boot : Bootstrap) : Except String (Plan (Except String Packages)) := do
-  let some bootLib := boot.clang.select? "lib" | throw "bootstrap Clang is missing its lib output"
-  let early := Stage1.packages dir src files.shared boot
-  let names := ["stdenvNoCC", "bashNonInteractive", "file", "updateAutotoolsGnuConfigScriptsHook",
-    "pcre2", "coreutils", "zlib", "bison", "pkgconf-lite", "autoconf", "automake", "libtool",
-    "gnum4", "perl", "texinfo", "autoreconfHook", "dieHook", "makeBinaryWrapper", "bzip2", "xz",
-    "libffi", "openssl", "tzdata", "findutils", "ed", "lzip", "gettext", "libpng", "unifdef", "gnused"]
-  let tools ← (early.select (names.map Target.mk)).plan
-  return do
-    let [env, bash, file, update, pcre, core, zlib, bison, pkgconf, autoconf, automake, libtool,
-         m4, perl, texinfo, ac, die, binary, bzip2, xz, ffi, openssl, tz, find, ed, lzip, intl, png,
-         unifdef, gnused] ← tools | return .error "unexpected stage-1 selection"
-    let c : Stage1.Context := {src, files := files.shared, boot}
-    let e : BuildEnv := ⟨src, boot.tools, env⟩
-    let f := files.native
-    let expand ← c.env.expandParams
-    let pkg ← PkgConfig.wrap e wrapperFiles pkgconf expand true
-    let wrapper ← makeWrapper e bash die
-    let nc ← ncurses c update pkg
-    let line ← readline c f update nc
-    let flex ← flex c ac (← help2man c f perl intl) bison m4
-    let bmake ← bmake c f ac ed flex lzip texinfo line nc tz
-    let patch ← patchutils c f wrapper perl bash
-    let (unzip, sqlite) ← SQLite.plan c files.sqlite ac bash tz patch bzip2 zlib
-    let atf ← Kyua.plan c e files.kyua ac pkg binary line sqlite
-    let (nuke, jq) ← Signing.plan dir c e f ac bison pkg openssl perl tz
-    let install ← e.setupHook "install-shell-files" f.install
-    let python ← Python.plan dir c e files.python {
-      bash, bzip2, ffi, ncurses := nc, xz, openssl, sqlite, zlib, tzdata := tz, readline := line
-      nukeRefs := nuke, pkgConfig := pkg, findutils := find, makeWrapper := wrapper
-      makeBinaryWrapper := binary, perl, coreutils := core, installShellFiles := install }
-    let base ← Apple.foundation c e files.apple python.meson python.ninja openssl atf pkg
-    let inputs : Apple.Inputs := {
-      bash, libtool, perl, autoreconfHook := ac, unzip, unifdef, gnused, python := python.python
-      bison, flex, ncurses := nc, patchutils := ← patchutils c f wrapper perl bash (some python.python)
-      darwinTools := ← darwinTools c f, binutils := boot.binutils, makeBinaryWrapper := binary
-      libpng := png, zlib, bzip2, xz }
-    let apple ← Apple.plan dir c c e files.apple base inputs none
-    let sdkSources ← SDK.fetch c.fetchEnv (← cpio c patch ac texinfo) apple.pbzx
-    let ctx ← SDK.prepare e sdkSources jq boot.llvm
-    let binutils ← e.binutils boot.clang boot.llvm wrapper
-    let sdk ← SDK.full ctx files.sdk apple apple.cups nc binutils boot.tools
-    let minimal ← SDK.minimal ctx
-    let grep ← Stage3.grep c files.apple.stage3 update pcre apple.iconv bash none
-    let config ← c.env.gnuConfig boot.guess boot.sub bash
-    let loc ← Stage3.locale c.fetchEnv e apple.adv bmake
-    let libc ← e.libSystem
-    let wrappers : BuildEnv.WrapperTools := ⟨core, grep, "boot", bash⟩
-    let bin ← e.wrapBinutils sdk expand libc binutils wrappers
-    let cc ← e.wrapClang sdk expand libc bin boot.clang bootLib boot.libcxx boot.rt wrappers
-    return .ok {
-      transition := ⟨bash, file, loc, update, config⟩, tools := inputs, apple, python, sdkSources,
-      sdk, minimal, cc, libc, core, grep, jq, ffi, openssl, pkg, atf, bmake,
-      which := ← which c f, autoconf, automake, m4, texinfo }
+def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (wrapperFiles : PkgConfig.Files)
+    (boot : BootRefs) : Define Packages := do
+  let c : Stage1.Context := {src, files := files.shared, boot}
+  let t ← Stage1.define c dir
+  let e : BuildEnv := ⟨src, boot.tools, t.env⟩
+  let f := files.native
+  let expand ← c.env.expandParams
+  let pkg ← PkgConfig.wrap e wrapperFiles t.pkgconf expand true
+  let wrapper ← makeWrapper e t.bash t.die
+  let nc ← ncurses c t.update pkg
+  let line ← readline c f t.update nc
+  let flex ← flex c t.ac (← help2man c f t.perl t.intl) t.bison t.m4
+  let bmake ← bmake c f t.ac t.ed flex t.lzip t.texinfo line nc t.tz
+  let patch ← patchutils c f wrapper t.perl t.bash
+  let (unzip, sqlite) ← SQLite.define c files.sqlite t.ac t.bash t.tz patch t.bzip2 t.zlib
+  let atf ← Kyua.define c e files.kyua t.ac pkg t.binary line sqlite
+  let (nuke, jq) ← Signing.define dir c e f t.ac t.bison pkg t.openssl t.perl t.tz
+  let install ← e.setupHook "install-shell-files" f.install
+  let python ← Python.define dir c e files.python {
+    bash := t.bash, bzip2 := t.bzip2, ffi := t.ffi, ncurses := nc, xz := t.xz, openssl := t.openssl
+    sqlite, zlib := t.zlib, tzdata := t.tz, readline := line, nukeRefs := nuke, pkgConfig := pkg
+    findutils := t.find, makeWrapper := wrapper, makeBinaryWrapper := t.binary
+    perl := t.perl, coreutils := t.core, installShellFiles := install }
+  let base ← Apple.foundation c e files.apple python.meson python.ninja t.openssl atf pkg
+  let inputs : Apple.Inputs := {
+    bash := t.bash, libtool := t.libtool, perl := t.perl, autoreconfHook := t.ac, unzip
+    unifdef := t.unifdef, gnused := t.gnused, python := python.python, bison := t.bison, flex
+    ncurses := nc, patchutils := ← patchutils c f wrapper t.perl t.bash (some python.python)
+    darwinTools := ← darwinTools c f, binutils := boot.binutils, makeBinaryWrapper := t.binary
+    libpng := t.png, zlib := t.zlib, bzip2 := t.bzip2, xz := t.xz }
+  let apple ← Apple.define c c e files.apple base inputs none
+  let sdkSources ← SDK.fetch c.fetchEnv (← cpio c patch t.ac t.texinfo) apple.pbzx
+  let ctx ← SDK.prepare e sdkSources jq boot.llvm
+  let binutils ← e.binutils boot.clang boot.llvm wrapper
+  let sdk ← SDK.full ctx files.sdk apple apple.cups nc binutils boot.tools
+  let minimal ← Define.named "minimalSDK" (SDK.minimal ctx)
+  let grep ← Stage3.grep c files.apple.stage3 t.update t.pcre apple.iconv t.bash none
+  let config ← Define.named "runtimeConfig" (c.env.gnuConfig boot.guess boot.sub t.bash)
+  let loc ← Stage3.locale c.fetchEnv e apple.adv bmake
+  let libc ← e.libSystem
+  let wrappers : BuildEnv.WrapperTools := ⟨t.core, grep, "boot", t.bash⟩
+  let bin ← e.wrapBinutils sdk expand libc binutils wrappers
+  let cc ← e.wrapClang sdk expand libc bin boot.clang (boot.clang.ref "lib") boot.libcxx boot.rt wrappers
+  return {
+    transition := ⟨t.bash, t.file, loc, t.update, config⟩, tools := inputs, apple, python, sdkSources,
+    sdk, minimal, cc, libc, core := t.core, grep, jq, ffi := t.ffi, openssl := t.openssl, pkg, atf, bmake,
+    which := ← which c f, autoconf := t.autoconf, automake := t.automake, m4 := t.m4, texinfo := t.texinfo }
 
 end Native
 end

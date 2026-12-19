@@ -36,7 +36,7 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     grep := ← add "by-name/gn/gnugrep/gnulib-float-h-tests-port-to-C23-PowerPC-GCC.patch"
     xar := ← patches.mapM fun file => add ("by-name/xa/xar/patches/" ++ file) }
 
-def grep (c : Context) (files : Files) (update pcre iconv bash : Output) (perl : Option Output) : Plan Output := do
+def grep (c : Context) (files : Files) (update pcre iconv bash : Ref) (perl : Option Ref) : Define Ref := do
   let version := "3.12"
   let archive := Archive.gnu "grep" version "xz"
     ⟨.sha256, "JkmyfA6Q5jLq3NdXvgbG6aT0jZQd5R58D4P/dkCKB7k=", by decide⟩
@@ -51,12 +51,12 @@ chmod +x $out/bin/egrep $out/bin/fgrep
     ("patches", sourcePaths [files.grep]),
     ("postPatch", .str "substituteInPlace Makefile.in --replace-fail \"gnulib-tests\" \"\"\n"),
     -- glibcLocales is null on Darwin. Structured lists preserve that entry.
-    ("nativeBuildInputs", .array (.str update :: (perl.toList.flatMap fun (o : Output) => [.str o, .literal .null]))),
+    ("nativeBuildInputs", .array (.str update :: (perl.toList.flatMap fun (o : Ref) => [.str o, .literal .null]))),
     ("buildInputs", inputs [pcre, iconv, bash]),
     ("doCheck", flag perl.isSome), ("preConfigure", .str "export MKDIR_P=\"mkdir -p\"\n"),
     ("postInstall", .str install)] ["out", "info"] (mainProgram "grep")
 
-def cupsHeaders (c : Context) (resolv : Output) : Plan Output := do
+def cupsHeaders (c : Context) (resolv : Ref) : Define Ref := do
   let version := "2.4.20"
   let name := s!"cups-{version}-source.tar.gz"
   let url := s!"https://github.com/OpenPrinting/cups/releases/download/v{version}/{name}"
@@ -66,7 +66,7 @@ def cupsHeaders (c : Context) (resolv : Output) : Plan Output := do
     ("configureFlags", strings ["ac_cv_path_AR=ar"]), ("installTargets", strings ["install-headers"])]
     (parallel := false)
 
-def xar (c : Context) (files : Files) (hook ssl z xml bz xz : Output) : Plan Output := do
+def xar (c : Context) (files : Files) (hook ssl z xml bz xz : Ref) : Define Ref := do
   let version := "503"
   let src ← c.fetchEnv.github "apple-oss-distributions" "xar" s!"xar-{version}"
     ⟨.sha256, "QdK7NTN3A/EWr+vdfT5ZLTdX+wOmfnqvL5yJeiiPwtM=", by decide⟩
@@ -74,10 +74,10 @@ def xar (c : Context) (files : Files) (hook ssl z xml bz xz : Output) : Plan Out
   -- xarMinimal overrides e2fsprogs with null, an empty word in a legacy list.
   c.env.legacy s!"xar-minimal-{version}" [
     ("pname", "xar-minimal"), ("version", version), ("src", src),
-    ("patches", join " " (files.xar.map fun (f : StorePath) => (f : BuildString))),
+    ("patches", join " " (files.xar.map fun (f : StorePath) => (f : TemplateString))),
     ("patchFlags", "-p2"), ("sourceRoot", "source/xar"), ("NIX_MAIN_PROGRAM", "xar"),
-    ("nativeBuildInputs", hook), ("buildInputs", join " " (headers ++ [("" : BuildString)])),
-    ("NIX_CFLAGS_COMPILE", nix!"-isystem {xml.ref "dev"}/include/libxml2")]
+    ("nativeBuildInputs", hook), ("buildInputs", join " " (headers ++ [("" : TemplateString)])),
+    ("NIX_CFLAGS_COMPILE", pkg!"-isystem {xml.ref "dev"}/include/libxml2")]
     ["lib", "dev"] (strict := true)
 
 end

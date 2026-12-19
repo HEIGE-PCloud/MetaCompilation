@@ -76,24 +76,24 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
 
 /-- The build tools advance between stages. Fetches keep the seed environment. -/
 structure Host where
-  bash : Output
-  stdenv : Output
-  cc : Output
-  clang : Output
-  libSystem : Output
-  sdk : Output
+  bash : Ref
+  stdenv : Ref
+  cc : Ref
+  clang : Ref
+  libSystem : Ref
+  sdk : Ref
   clangMajor : Option Nat
 
 structure Context where
   src : Sources
   files : Files
-  boot : Bootstrap
+  boot : BootRefs
   host : Host := ⟨boot.tools, boot.stage1, boot.cc, boot.clang, boot.libSystem, boot.toolchain.sdk, none⟩
 
 def Context.fetchEnv (c : Context) : BuildEnv := ⟨c.src, c.boot.tools, c.boot.stage0⟩
 def Context.env (c : Context) : BuildEnv := ⟨c.src, c.host.bash, c.host.stdenv⟩
 
-def Context.build (c : Context) (pname version : String) (src : Output) (fields : Attrs)
+def Context.build (c : Context) (pname version : String) (src : Ref) (fields : Attrs)
     (outputs := ["out"]) (env : Attrs := []) (parallel := true) (outChecks : Attrs := []) :=
   c.env.structured (pname ++ "-" ++ version)
     (package pname version ++ [("src", .str src)] ++ fields) env parallel
@@ -101,8 +101,8 @@ def Context.build (c : Context) (pname version : String) (src : Output) (fields 
 
 /-- mkDerivation uses getDev for dependency lists. Direct interpolation
 (e.g. a tool's executable path) still selects the ordinary output. -/
-def inputs (deps : List Output) : Attr :=
-  paths (deps.map fun o => (o.select? "dev").getD o)
+def inputs (deps : List Ref) : TemplateAttr :=
+  paths (deps.map fun o => o.prefer "dev")
 
 def configureBuildHost (flags : List String := []) : Attrs :=
   let triple := "arm64-apple-darwin"
@@ -111,11 +111,11 @@ def configureBuildHost (flags : List String := []) : Attrs :=
 
 def mainProgram (name : String) : Attrs := [("NIX_MAIN_PROGRAM", .str name)]
 
-def sourcePaths (files : List StorePath) : Attr := .array (files.map fun (f : StorePath) => .str f)
+def sourcePaths (files : List StorePath) : TemplateAttr := .array (files.map fun (f : StorePath) => .str f)
 
 def outPlaceholder := "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9"
 
-def patchUname (dir := "build-aux") : Attr :=
+def patchUname (dir := "build-aux") : TemplateAttr :=
   .str s!"substituteInPlace ./{dir}/config.guess --replace-fail /usr/bin/uname uname\n"
 
 def hardening (disable : String) : Attrs :=

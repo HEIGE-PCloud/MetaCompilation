@@ -17,7 +17,7 @@ namespace Context
 public section
 
 /-- The first Perl builds libxcrypt, which then enables crypt support in the second. -/
-def perl (c : Context) (src z : Output) (crypt : Option Output) : Plan Output :=
+def perl (c : Context) (src z : Ref) (crypt : Option Ref) : Define Ref :=
   let b := c.host
   let cflags := if b.clangMajor.any (· >= 21) then "-fno-strict-aliasing" else ""
   let flags := ["-de", s!"-Dprefix={outPlaceholder}", s!"-Dman1dir={outPlaceholder}/share/man/man1",
@@ -30,10 +30,10 @@ def perl (c : Context) (src z : Output) (crypt : Option Output) : Plan Output :=
   let install := phase (include_str "../phases/perl-post-install.sh")
     [("libSystem", b.libSystem), ("cc", b.cc), ("clang", b.clang), ("sdk", b.sdk)]
   c.build "perl" "5.42.3" src [
-    ("configureFlags", .array (flags.map (fun (s : String) => Attr.str s) ++
-      [.str (nix!"-Dlocincpth={b.libSystem}/include"), .str (nix!"-Dloclibpth={b.libSystem}/lib")] ++
-      tail.map (fun (s : String) => Attr.str s))),
-    ("configurePlatforms", strings []), ("configureScript", .str (nix!"{shell b.bash} ./Configure")),
+    ("configureFlags", .array (flags.map (fun (s : String) => TemplateAttr.str s) ++
+      [.str (pkg!"-Dlocincpth={b.libSystem}/include"), .str (pkg!"-Dloclibpth={b.libSystem}/lib")] ++
+      tail.map (fun (s : String) => TemplateAttr.str s))),
+    ("configurePlatforms", strings []), ("configureScript", .str (pkg!"{shell b.bash} ./Configure")),
     ("dontAddPrefix", flag true), ("dontAddStaticConfigureFlags", flag true),
     ("patches", sourcePaths c.files.perlPatches), ("postConfigure", .str ""),
     ("postInstall", .str install), ("postPatch", .str (include_str "../phases/perl-post-patch.sh")),
@@ -42,7 +42,7 @@ def perl (c : Context) (src z : Output) (crypt : Option Output) : Plan Output :=
     ["out", "man", "devdoc"] (mainProgram "perl" ++ [("NIX_CFLAGS_COMPILE", .str cflags)])
     (outChecks := [("disallowedReferences", paths [b.cc])])
 
-def libxcrypt (c : Context) (minimalPerl : Output) : Plan Output := do
+def libxcrypt (c : Context) (minimalPerl : Ref) : Define Ref := do
   c.build "libxcrypt" "4.5.2" (← Archive.xcrypt.fetch c.fetchEnv) [
     ("configureFlags", strings ["--enable-hashes=strong", "--enable-obsolete-api=glibc",
       "--disable-failure-tokens", "--disable-werror"]), ("doCheck", flag true),

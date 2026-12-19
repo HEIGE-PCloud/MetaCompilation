@@ -7,27 +7,27 @@ open Nix Nixpkgs.Darwin.Stage1
 namespace Nixpkgs.Darwin.Python
 
 public structure Results where
-  python : Output
-  ninja : Output
-  meson : Output
-  psutilEnv : Output
+  python : Ref
+  ninja : Ref
+  meson : Ref
+  psutilEnv : Ref
 
 /-- Tools available to a particular generation of buildPythonPackage. -/
 private structure Tooling where
   c : Context
-  python : Output
+  python : Ref
   common : Hooks
-  build : Output
-  check : Output
-  install : Output
-  metadata : Option Output := none
+  build : Ref
+  check : Ref
+  install : Ref
+  metadata : Option Ref := none
 
 /-- Native pyproject branch of mk-python-derivation.nix. A Python application
 keeps its unprefixed name and skips the metadata check. -/
-private def Tooling.pyproject (t : Tooling) (m : Module) (native : List Output)
-    (fields : Attrs := []) (env : Attrs := []) (deps : List Output := [])
-    (imports : List String := []) (conflicts := false) (relax : Option Output := none)
-    (application := false) (fixup : BuildString := "") : Plan Output :=
+private def Tooling.pyproject (t : Tooling) (m : Module) (native : List Ref)
+    (fields : Attrs := []) (env : Attrs := []) (deps : List Ref := [])
+    (imports : List String := []) (conflicts := false) (relax : Option Ref := none)
+    (application := false) (fixup : TemplateString := "") : Define Ref :=
   let h := t.common
   let tools := [t.python, h.wrap, h.newer, h.removeTests] ++
     (if conflicts then [h.conflicts] else []) ++ relax.toList ++
@@ -36,15 +36,15 @@ private def Tooling.pyproject (t : Tooling) (m : Module) (native : List Output)
   let name := (if application then "" else executable ++ "-") ++ m.name ++ "-" ++ m.version
   let checks := if imports.isEmpty then [] else [("pythonImportsCheck", strings imports)]
   let outputs := ["out", "dist"]
-  let checksByOutput := Attr.obj (outputs.map fun o => (o, .obj [("disallowedReferences", .array [])]))
+  let checksByOutput := TemplateAttr.obj (outputs.map fun o => (o, .obj [("disallowedReferences", .array [])]))
   t.c.env.structured name (package m.name m.version ++ [
     ("src", .str m.src), ("outputChecks", checksByOutput), ("nativeBuildInputs", inputs tools),
     ("propagatedBuildInputs", inputs (deps ++ [t.python])),
     ("catchConflicts", flag true), ("dontWrapPythonPrograms", flag false),
-    ("postFixup", .str (nix!"wrapPythonPrograms\n{fixup}"))] ++ fields ++ checks)
+    ("postFixup", .str (pkg!"wrapPythonPrograms\n{fixup}"))] ++ fields ++ checks)
     (("LANG", .str "en_US.UTF-8") :: env) (outputs := outputs)
 
-private def ninja (c : Context) (files : Files) (python shellFiles : Output) : Plan Output := do
+private def ninja (c : Context) (files : Files) (python shellFiles : Ref) : Define Ref := do
   let release := "1.13.2"
   let src ← c.fetchEnv.github "ninja-build" "ninja" ("v" ++ release)
     ⟨.sha256, "D9HsIjv8EJ1qAdXFAKy260K77cCvopgQ2Fx6uXpt6VI=", by decide⟩ (tag := true)
@@ -57,16 +57,16 @@ private def ninja (c : Context) (files : Files) (python shellFiles : Output) : P
     ("installPhase", .str (include_str "Python/ninja-install.sh"))]
     (env := mainProgram "ninja") (parallel := false)
 
-private def setuptools (t : Tooling) (files : Files) : Plan Output := do
+private def setuptools (t : Tooling) (files : Files) : Define Ref := do
   let release := "83.0.0"
   let src ← t.c.fetchEnv.github "pypa" "setuptools" ("v" ++ release)
     ⟨.sha256, "Gn2gH2LnsgeX1MvDRBbnFnI6WjkjBFItU4SelowkjBc=", by decide⟩ (tag := true)
-  let postPatch := nix!"sed -i \"/coherent.licensed/d\" pyproject.toml\n\n# Substitute version for reproducible builds\nsubstituteInPlace setuptools/version.py \\\n  --replace-fail '@version@' '{release}'\n"
+  let postPatch := pkg!"sed -i \"/coherent.licensed/d\" pyproject.toml\n\n# Substitute version for reproducible builds\nsubstituteInPlace setuptools/version.py \\\n  --replace-fail '@version@' '{release}'\n"
   t.pyproject ⟨"setuptools", release, src⟩ [] [
     ("patches", sourcePaths [files.setuptoolsPatch]), ("postPatch", .str postPatch),
     ("preBuild", .str "export SETUPTOOLS_INSTALL_WINDOWS_SPECIFIC_FILES=0\n")]
 
-private def psutil (t : Tooling) (setup : Output) : Plan Output := do
+private def psutil (t : Tooling) (setup : Ref) : Define Ref := do
   let release := "7.2.2"
   let src ← t.c.fetchEnv.github "giampaolo" "psutil" ("release-" ++ release)
     ⟨.sha256, "plBv24QgNzmVMV2lFxCbNwHKtd620thJayWdjs4estw=", by decide⟩ (tag := true)
@@ -78,18 +78,18 @@ private def psutil (t : Tooling) (setup : Output) : Plan Output := do
     ("preCheck", .str "rm -rf psutil\n")] (imports := ["psutil"]) (conflicts := true)
 
 private def meson (dir : StoreDir) (t : Tooling) (e : BuildEnv) (files : Files) (p : Inputs)
-    (setup : Output) : Plan Output := do
+    (setup : Ref) : Define Ref := do
   let release := "1.12.1"
   let src ← t.c.fetchEnv.github "mesonbuild" "meson" release
     ⟨.sha256, "cQphgkEWNpjjs7DuV5+6KGDhsmQ4x09cH+FU0lfoB0Y=", by decide⟩ (tag := true)
   let rpath ← PkgConfig.replace e "001-fix-rpath.patch" files.rpathPatch [("storeDir", dir.path)]
-  let patches := [.str files.cmakePatch, .str rpath] ++ files.mesonPatches.map (fun (f : StorePath) => Attr.str f)
+  let patches := [.str files.cmakePatch, .str rpath] ++ files.mesonPatches.map (fun (f : StorePath) => TemplateAttr.str f)
   let skipped := ["common/66 vcstag", "linuxlike/6 subdir include order",
     "linuxlike/9 compiler checks with dependencies", "linuxlike/14 static dynamic linkage",
     "osx/7 bitcode", "common/282 -D_FORTIFY_SOURCE=2 and -O0", "common/184 openmp"]
   let check := phase (include_str "Python/meson-check.sh") [("core", p.coreutils)]
   let remove := String.intercalate "\n" (skipped.map fun f => s!"rm -vr \"test cases/{f}\";")
-  let test := nix!"runHook preCheck\n{check}\n{remove}\npython ./run_project_tests.py\nrunHook postCheck"
+  let test := pkg!"runHook preCheck\n{check}\n{remove}\npython ./run_project_tests.py\nrunHook postCheck"
   let fixup := phase (include_str "Python/meson-fixup.sh") [("python", interpreter t.python)]
   t.pyproject ⟨"meson", release, src⟩ [p.installShellFiles, setup] [
     ("patches", .array patches), ("setupHook", .str files.mesonHook),
@@ -99,17 +99,17 @@ private def meson (dir : StoreDir) (t : Tooling) (e : BuildEnv) (files : Files) 
 
 /-- Rebuild the frontends in dependency order. Switch to the final installer
 as soon as it is available. Metadata checks require packaging in a wrapper. -/
-public def plan (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files)
-    (p : Inputs) : Plan Results := do
-  let python ← cpython dir c noCC files p
+public def define (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files)
+    (p : Inputs) : Define Results := do
+  let python ← Define.named "python" (cpython dir c noCC files p)
   let ninja ← ninja c files python p.installShellFiles
   let s ← sources c.fetchEnv
   let first ← bootstrap c files s python p.makeWrapper
   let common ← hooks noCC files p python
   let initial : Tooling := {
-    c, python, common, build := ← buildHook noCC files first.build none
-    check := ← runtimeHook noCC files python first.packaging
-    install := ← installHook noCC files python first.installer }
+    c, python, common, build := ← Define.inScope "bootstrap" (buildHook noCC files first.build none)
+    check := ← Define.inScope "bootstrap" (runtimeHook noCC files python first.packaging)
+    install := ← Define.inScope "bootstrap" (installHook noCC files python first.installer) }
   let flit ← initial.pyproject s.flit [] [("postPatch", .str "cd flit_core")]
   let installer ← initial.pyproject s.installer [flit] [("patches", sourcePaths [files.cross])]
   let mid := {initial with install := ← installHook noCC files python installer}
@@ -119,7 +119,7 @@ public def plan (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files)
   let release := "0.47.0"
   let wheelSrc ← c.fetchEnv.github "pypa" "wheel" release
     ⟨.sha256, "/5OxFySesdsFsuUbhdhcgFPsry8RSy5ZshG0TWGncVY=", by decide⟩ (tag := true)
-  let wheel : Output ← mid.pyproject ⟨"wheel", release, wheelSrc⟩ [flit]
+  let wheel : Ref ← mid.pyproject ⟨"wheel", release, wheelSrc⟩ [flit]
     (env := mainProgram "wheel") (imports := ["wheel"])
   let relax ← noCC.setupHook "python-relax-deps-hook" files.relax [
     ("pythonInterpreter", interpreter python), ("pythonSitePackages", site), ("wheel", wheel)]
@@ -134,7 +134,7 @@ public def plan (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files)
     check := ← runtimeHook noCC files python packaging
     metadata := some metadata }
   let setup ← setuptools final files
-  let psutilEnv ← env [← psutil final setup]
+  let psutilEnv ← Define.named "psutilEnv" (env [← psutil final setup])
   let meson ← meson dir final noCC files p setup
   return {python, ninja, meson, psutilEnv}
 

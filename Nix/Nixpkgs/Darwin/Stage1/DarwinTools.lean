@@ -6,7 +6,7 @@ open Nix
 namespace Nixpkgs.Darwin.Stage1.Context
 public section
 
-def unifdef (c : Context) : Plan Output := do
+def unifdef (c : Context) : Define Ref := do
   let version := "2.12"
   let archive := Archive.tarball "https://dotat.at/prog/unifdef" "unifdef" version "xz"
     ⟨.sha256, "Q84PAuzc3HI7JHVXVWPdsZLpiMiG02gmC8CmOu46xAA=", by decide⟩
@@ -14,7 +14,7 @@ def unifdef (c : Context) : Plan Output := do
     ("pname", "unifdef"), ("version", version), ("src", ← archive.fetch c.fetchEnv),
     ("patches", c.files.unifdefPatch), ("makeFlags", "prefix=$(out) DESTDIR=")]
 
-def ed (c : Context) (lzip bash : Output) : Plan Output := do
+def ed (c : Context) (lzip bash : Ref) : Define Ref := do
   let version := "1.22.6"
   let archive := Archive.gnu "ed" version "lz"
     ⟨.sha256, "PzOyITUhnDnDxpX3txccJWfT4qF8eYwKkGBzIMuyaPI=", by decide⟩
@@ -23,7 +23,7 @@ def ed (c : Context) (lzip bash : Output) : Plan Output := do
     ("configureFlags", strings ["CC=cc"]), ("doCheck", flag true)]
     (env := mainProgram "ed") (parallel := false)
 
-def pcre2 (c : Context) (update : Output) : Plan Output := do
+def pcre2 (c : Context) (update : Ref) : Define Ref := do
   let version := "10.49"
   let base := s!"https://github.com/PCRE2Project/pcre2/releases/download/pcre2-{version}"
   let archive := Archive.tarball base "pcre2" version "bz2"
@@ -34,7 +34,7 @@ def pcre2 (c : Context) (update : Output) : Plan Output := do
     ("postFixup", .str "moveToOutput bin/pcre2-config \"$dev\"\n")]
     ["bin", "dev", "out", "doc", "man", "devdoc"]
 
-def tzdata (c : Context) (bash : Output) : Plan Output := do
+def tzdata (c : Context) (bash : Ref) : Define Ref := do
   let version := "2026f"
   let release (kind : String) (hash : Hash) :=
     let file := s!"tz{kind}{version}.tar.gz"
@@ -59,7 +59,7 @@ def tzdata (c : Context) (bash : Output) : Plan Output := do
     ("setupHook", .str c.files.tzdataHook)]) (parallel := true) (outputs := ["out", "bin", "man", "dev"])
 
 /-- Darwin uses Apple's source release. Stage 1 disables checks to avoid pulling in DejaGNU. -/
-def libffi (c : Context) (autoreconf texinfo : Output) : Plan Output := do
+def libffi (c : Context) (autoreconf texinfo : Ref) : Define Ref := do
   let version := "40"
   let src ← c.fetchEnv.github "apple-oss-distributions" "libffi" s!"libffi-{version}"
     ⟨.sha256, "xHefZVsZg9kUXV0t/HLdjPkkD/hn/4bvdRVJ4PsQLeM=", by decide⟩

@@ -7,24 +7,24 @@ namespace Nixpkgs.Darwin.Python
 public section
 
 structure Inputs where
-  bash : Output
-  bzip2 : Output
-  ffi : Output
-  ncurses : Output
-  xz : Output
-  openssl : Output
-  sqlite : Output
-  zlib : Output
-  tzdata : Output
-  readline : Output
-  nukeRefs : Output
-  pkgConfig : Output
-  findutils : Output
-  makeWrapper : Output
-  makeBinaryWrapper : Output
-  perl : Output
-  coreutils : Output
-  installShellFiles : Output
+  bash : Ref
+  bzip2 : Ref
+  ffi : Ref
+  ncurses : Ref
+  xz : Ref
+  openssl : Ref
+  sqlite : Ref
+  zlib : Ref
+  tzdata : Ref
+  readline : Ref
+  nukeRefs : Ref
+  pkgConfig : Ref
+  findutils : Ref
+  makeWrapper : Ref
+  makeBinaryWrapper : Ref
+  perl : Ref
+  coreutils : Ref
+  installShellFiles : Ref
 
 structure Files where
   setup : StorePath
@@ -95,38 +95,38 @@ def minor := "3.14"
 def version := minor ++ ".10"
 def executable := "python" ++ minor
 def site := "lib/" ++ executable ++ "/site-packages"
-def interpreter (python : Output) := nix!"{python}/bin/{executable}"
+def interpreter (python : Ref) := pkg!"{python}/bin/{executable}"
 
-def runCommand (e : BuildEnv) (name : String) (command : BuildString) : Plan Output :=
+def runCommand (e : BuildEnv) (name : String) (command : TemplateString) : Define Ref :=
   e.structured name [("buildCommand", .str command), ("passAsFile", strings ["buildCommand"])]
     (parallel := true)
 
 /-- The stage-1 CPython override omits Expat, GDBM, zstd, mpdecimal, mime
 types and sitecustomize to keep the interpreter below Meson in the graph. -/
-def cpython (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) : Plan Output := do
+def cpython (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) : Define Ref := do
   let name := s!"Python-{version}.tar.xz"
   let src ← c.fetchEnv.fetch name [s!"https://www.python.org/ftp/python/{version}/{name}"]
     ⟨.sha256, "3kFKVxGavvUnhNiZPjQdU67WNfwrBcJgfZ+YosW3IDI=", by decide⟩
   let hook ← PkgConfig.replace noCC "setup-hook.sh" files.setup [("sitePackages", site)]
-  let setup ← runCommand noCC "python-setup-hook.sh" (nix!"cp {hook} $out\n")
+  let setup ← runCommand noCC "python-setup-hook.sh" (pkg!"cp {hook} $out\n")
   let libs := [p.bzip2, p.ffi, p.ncurses, p.xz, p.openssl, p.sqlite, p.zlib, p.tzdata, p.readline]
   let env : Attrs := [
-    ("CPPFLAGS", .str (join " " (libs.map fun (o : Output) => nix!"-I{o.ref "dev"}/include"))),
-    ("LDFLAGS", .str (join " " (libs.map fun (o : Output) => nix!"-L{o}/lib"))),
+    ("CPPFLAGS", .str (join " " (libs.map fun (o : Ref) => pkg!"-I{o.ref "dev"}/include"))),
+    ("LDFLAGS", .str (join " " (libs.map fun (o : Ref) => pkg!"-L{o}/lib"))),
     ("LIBS", .str ""), ("NIX_LDFLAGS", .str ""), ("PYTHONHASHSEED", .literal (.num 0))]
-  let flags : List BuildString := ["--without-ensurepip", nix!"--with-openssl={p.openssl.ref "dev"}",
-    nix!"--with-tzpath={p.tzdata}/share/zoneinfo", "--enable-shared", "--enable-gil",
+  let flags : List TemplateString := ["--without-ensurepip", pkg!"--with-openssl={p.openssl.ref "dev"}",
+    pkg!"--with-tzpath={p.tzdata}/share/zoneinfo", "--enable-shared", "--enable-gil",
     "--enable-loadable-sqlite-extensions"]
   let install := phase (include_str "post-install.sh") [
     ("libPrefix", executable), ("sitePackages", site), ("storeDir", dir.path),
-    ("keep-references", nix!"-e {outPlaceholder} -e {p.tzdata}")]
+    ("keep-references", pkg!"-e {outPlaceholder} -e {p.tzdata}")]
   c.build "python3" version src [
     ("nativeBuildInputs", inputs [p.nukeRefs, p.pkgConfig]), ("buildInputs", inputs (p.bash :: libs)),
     ("patches", sourcePaths files.cpythonPatches), ("separateDebugInfo", flag true),
     ("prePatch", .str "substituteInPlace configure --replace-fail '`/usr/bin/arch`' '\"i386\"'\n"),
-    ("postPatch", .str (nix!"substituteInPlace Lib/subprocess.py \\\n  --replace-fail \"'/bin/sh'\" \"'{p.bash}/bin/sh'\"\n")),
+    ("postPatch", .str (pkg!"substituteInPlace Lib/subprocess.py \\\n  --replace-fail \"'/bin/sh'\" \"'{p.bash}/bin/sh'\"\n")),
     ("preConfigure", .str (include_str "pre-configure.sh")),
-    ("configureFlags", .array (flags.map Attr.str)), ("setupHook", .str setup),
+    ("configureFlags", .array (flags.map TemplateAttr.str)), ("setupHook", .str setup),
     ("postInstall", .str install), ("preFixup", .str ""), ("postFixup", .str "")]
     (env := env ++ mainProgram executable)
     (outChecks := [("disallowedReferences", .array [.str (p.openssl.ref "dev")])])

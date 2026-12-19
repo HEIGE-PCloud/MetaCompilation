@@ -16,7 +16,7 @@ private def Archive.findutils : Archive := ⟨"findutils-4.11.0.tar.xz",
 namespace Context
 public section
 
-def coreutils (c : Context) (gmp perl xz : Output) : Plan Output := do
+def coreutils (c : Context) (gmp perl xz : Ref) : Define Ref := do
   c.build "coreutils" "9.12" (← Archive.coreutils.fetch c.fetchEnv) (hardening "trivialautovarinit" ++ [
     ("buildInputs", .array [.str (gmp.ref "dev")]),
     ("configureFlags", strings ["--with-packager=https://nixos.org", "--with-selinux",
@@ -29,11 +29,11 @@ def coreutils (c : Context) (gmp perl xz : Output) : Plan Output := do
     [("FORCE_UNSAFE_CONFIGURE", .str ""), ("NIX_CFLAGS_COMPILE", .str "-Wno-error=format-security"),
      ("NIX_LDFLAGS", .str "")]
 
-def findutils (c : Context) (update coreutils : Output) : Plan Output := do
-  let patch := nix!"substituteInPlace xargs/xargs.c --replace-fail 'char default_cmd[] = \"echo\";' 'char default_cmd[] = \"{coreutils}/bin/echo\";'\n"
+def findutils (c : Context) (update coreutils : Ref) : Define Ref := do
+  let patch := pkg!"substituteInPlace xargs/xargs.c --replace-fail 'char default_cmd[] = \"echo\";' 'char default_cmd[] = \"{coreutils}/bin/echo\";'\n"
   c.build "findutils" "4.11.0" (← Archive.findutils.fetch c.fetchEnv) [
     ("buildInputs", paths [coreutils]),
-    ("configureFlags", .array [.str (nix!"SORT={coreutils}/bin/sort"), .str "--localstatedir=/var/cache"]),
+    ("configureFlags", .array [.str (pkg!"SORT={coreutils}/bin/sort"), .str "--localstatedir=/var/cache"]),
     ("hardeningDisable", strings []), ("nativeBuildInputs", paths [update]),
     ("patches", sourcePaths [c.files.findutilsPatch]),
     ("postFixup", .str "moveToOutput share/man/man5 $locate\nmoveToOutput share/man/man1/locate.1.gz $locate\nmoveToOutput share/man/man1/updatedb.1.gz $locate\n"),

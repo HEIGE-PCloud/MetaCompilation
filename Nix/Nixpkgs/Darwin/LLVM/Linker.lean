@@ -10,8 +10,8 @@ private def apple := "apple-oss-distributions"
 
 /-- The Darwin ld64 recipe brings back tools removed from newer releases
 and builds a private copy of libtapi against upstream LLVM. -/
-def linker (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (llvm : Output) :
-    Plan Output := do
+def linker (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (llvm : Ref) :
+    Define Ref := do
   let version := "957.1"
   let ld (ver : String) (hash : Hash) := c.fetchEnv.github apple "ld64" ("ld64-" ++ ver) hash (tag := true)
   let src ← ld version ⟨.sha256, "KUkEKz2jQq815ls25u0JMYmad4cN9PS/nC3E5eV19co=", by decide⟩
@@ -20,7 +20,7 @@ def linker (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (llvm : 
   let tapi ← c.fetchEnv.github apple "tapi" "tapi-1600.0.11.8"
     ⟨.sha256, "87AQZrCmZHv3lbfUnw0j17H4cP+GN5g0D6zhdT4P56Y=", by decide⟩
     (tag := true) (name := "tapi-src")
-  let xcode ← noCC.setupHook "xcode-project-check-hook" files.xcodeHook [] [(p.ssl.select? "dev").getD p.ssl]
+  let xcode ← noCC.setupHook "xcode-project-check-hook" files.xcodeHook [] [p.ssl.prefer "dev"]
   let pre := phase (include_str "ld-pre-patch.sh") [("dyldinfo", dyld), ("machochecker", checker), ("tapi", tapi)]
   let check := phase (include_str "ld-check.sh") [("llvm", llvm.ref "lib")]
   c.build "ld64" version src (hardening "libcxxhardeningfast" ++ [
@@ -31,14 +31,14 @@ def linker (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (llvm : 
     ("buildInputs", inputs [llvm, p.xml, p.ssl, p.xar]),
     ("dontUseCmakeConfigure", flag true), ("mesonBuildType", .str "release"),
     ("mesonFlags", .array [.str "-Db_ndebug=if-release", .str "-Ddefault_library=shared",
-      .str (nix!"-Dlibllvm_path={llvm.ref "lib"}")]),
+      .str (pkg!"-Dlibllvm_path={llvm.ref "lib"}")]),
     ("doInstallCheck", flag p.checks.isSome), ("installCheckPhase", .str check),
     ("postInstall", .str (include_str "ld-post-install.sh"))])
     ["out", "dev", "lib"] (mainProgram "ld") false
 
 def cctoolsVersion := "1010.6"
 
-def cctools (c : Context) (files : Files) (p : Inputs) (llvm clang ld : Output) : Plan Output := do
+def cctools (c : Context) (files : Files) (p : Inputs) (llvm clang ld : Ref) : Define Ref := do
   let src ← c.fetchEnv.github apple "cctools" ("cctools-" ++ cctoolsVersion)
     ⟨.sha256, "JiKCP6U+xxR4mk4TXWv/mEo9Idg+QQqUYmB/EeRksCE=", by decide⟩
   let xnu ← c.fetchEnv.github apple "xnu" "xnu-7195.50.7.100.1"
@@ -56,7 +56,7 @@ def cctools (c : Context) (files : Files) (p : Inputs) (llvm clang ld : Output) 
     ("postInstall", .str (include_str "cctools-post-install.sh"))]
     ["out", "dev", "man", "gas", "libtool"] (parallel := false)
 
-def binutils (e : BuildEnv) (llvm clang ld tools hook : Output) : Plan Output :=
+def binutils (e : BuildEnv) (llvm clang ld tools hook : Ref) : Define Ref :=
   let template := (include_str "../phases/binutils.sh").replace "@tools@/bin/ld" "@ld@/bin/ld"
   let command := phase (template ++ "\n\n\n")
     [("space", " "), ("ld", ld), ("tools", tools), ("clang", clang), ("llvm", llvm)]

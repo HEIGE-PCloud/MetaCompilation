@@ -37,59 +37,59 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     lld := ← files "development/compilers/llvm" ["18/lld/gnu-install-dirs.patch",
       "20/lld/initialize-symbol-fields.patch"] }
 
-def environment (src : Sources) (seed : Output) (p : Previous) (noCC := false) :=
+def environment (src : Sources) (seed : Ref) (p : Previous) (noCC := false) :=
   let previous : Transition := ⟨p.bash, p.file, p.locale, p.update, p.config⟩
   previous.make src seed "stage4" (if noCC then none else some (p.cc, p.sdk)) false
 
 /-- Rebuilt outputs used by the final generic stdenv. -/
 structure Tools where
-  cc : Output
-  bintools : Output
-  expand : Output
-  llvmBinutils : Output
-  lld : Output
-  locale : Output
-  update : Output
-  config : Output
-  find : Output
-  diff : Output
-  sed : Output
-  awk : Output
-  tar : Output
-  gzip : Output
-  make : Output
-  patch : Output
-  file : Output
-  ed : Output
+  cc : Ref
+  bintools : Ref
+  expand : Ref
+  llvmBinutils : Ref
+  lld : Ref
+  locale : Ref
+  update : Ref
+  config : Ref
+  find : Ref
+  diff : Ref
+  sed : Ref
+  awk : Ref
+  tar : Ref
+  gzip : Ref
+  make : Ref
+  patch : Ref
+  file : Ref
+  ed : Ref
 
 /-- stdenv/generic/common-path.nix. Order determines command lookup. -/
-def initialPath (p : Previous) (t : Tools) : List BuildString :=
+def initialPath (p : Previous) (t : Tools) : List TemplateString :=
   [p.coreutils, t.find, t.diff, t.sed, p.grep, t.awk, t.tar, t.gzip, p.bzip2.ref "bin",
     t.make, p.bash, t.patch, p.xz.ref "bin", t.file]
 
 /-- The Darwin allowlist is ordered. Repeated outputs, including SDK propagation
 and default inputs, are significant in the serialized derivation. -/
-def allowed (p : Previous) (t : Tools) : List BuildString :=
-  let tools : List BuildString := [
+def allowed (p : Previous) (t : Tools) : List TemplateString :=
+  let tools : List TemplateString := [
     p.sdk, p.cups, p.bash, p.bzip2.ref "bin", p.bzip2, t.expand, p.cctools, p.cctools.ref "libtool",
     p.coreutils, t.diff, t.ed, t.file, t.find, t.awk, p.gettext, p.gmp, p.grep, p.pcre2, t.make]
-  let libs : List BuildString := [
+  let libs : List TemplateString := [
     t.sed, t.tar, t.gzip, p.ld64.ref "lib", p.ld64, p.ffi, p.xml, p.ncurses.ref "dev",
     p.ncurses.ref "man", p.ncurses, p.openpam, p.openssl, t.patch]
-  let extra : List BuildString := [
+  let extra : List TemplateString := [
     p.xar.ref "lib", p.xcbuild,
     p.xcbuild.ref "xcrun", p.xz.ref "bin", p.xz, p.zlib.ref "dev", p.zlib]
-  let sdk : List BuildString := [
+  let sdk : List TemplateString := [
     p.iconv.ref "dev", p.resolv.ref "dev", p.sbuf.ref "dev", p.util]
-  let compiler : List BuildString := [
+  let compiler : List TemplateString := [
     t.update, t.config, t.bintools, p.binutils, p.libcxx, p.iconv, p.resolv, p.sbuf, p.libSystem]
-  let llvm : List BuildString := [
+  let llvm : List TemplateString := [
     t.locale, t.llvmBinutils, p.rt, p.rt.ref "dev", p.clang, p.clang.ref "lib", p.llvm,
     p.llvm.ref "lib", t.lld]
   tools ++ libs ++ extra ++ sdk ++ compiler ++ llvm
 
-def stdenv (src : Sources) (seed : Output) (p : Previous) (t : Tools) : Plan Output :=
-  let native := (t.update : BuildString) :: nativeHooks src ++ [(t.cc : BuildString)]
+def stdenv (src : Sources) (seed : Ref) (p : Previous) (t : Tools) : Define Ref :=
+  let native := (t.update : TemplateString) :: nativeHooks src ++ [(t.cc : TemplateString)]
   mkEnvironment src "stdenv-darwin" p.bash (initialPath p t) native [p.sdk] (some t.locale)
     false (some (allowed p t)) [seed] (stageHook := false)
 

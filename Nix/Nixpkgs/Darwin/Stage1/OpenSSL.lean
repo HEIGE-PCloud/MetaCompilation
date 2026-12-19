@@ -12,8 +12,8 @@ private def Archive.openssl : Archive := ⟨"openssl-3.5.9.tar.gz",
 namespace Context
 public section
 
-def openssl (c : Context) (wrapper perl coreutils : Output) : Plan Output := do
-  let patch := nix!"patchShebangs Configure\nsubstituteInPlace config --replace '/usr/bin/env' '{coreutils}/bin/env'\n"
+def openssl (c : Context) (wrapper perl coreutils : Ref) : Define Ref := do
+  let patch := pkg!"patchShebangs Configure\nsubstituteInPlace config --replace '/usr/bin/env' '{coreutils}/bin/env'\n"
   let fixup := phase (include_str "../phases/openssl-post-fixup.sh") [("perl", perl)]
   c.build "openssl" "3.5.9" (← Archive.openssl.fetch c.fetchEnv) [
     ("__darwinAllowLocalNetworking", flag true), ("checkFlags", strings ["VERBOSE_FAILURE_PROGRESS=1"]),

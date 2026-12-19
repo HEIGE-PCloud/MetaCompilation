@@ -69,10 +69,11 @@ def pngAndPerl (dir : StoreDir) (src : Sources) (files : Stage1.Files) (boot : B
 [Bzip2](Nixpkgs/Darwin/Stage1/Compression.lean) exposes the upstream static and shared linking options. This adds a second variant to the same package set. Its source and [Autotools](Nixpkgs/Darwin/Stage1/Autotools.lean) dependencies are shared with the default variant.
 
 ```lean
-def bzip2Variants (dir : StoreDir) (c : Stage1.Context) : Except String (Plan (List Output)) :=
-  let pkgs := Stage1.packages dir c.src c.files c.boot
-  let variants := pkgs.withPackage ⟨"staticBzip2"⟩ [⟨"bzip2Source"⟩, ⟨"autoreconfHook"⟩]
-    fun _ archive hook => c.bzip2 archive hook (enableStatic := true) (enableShared := false)
+def bzip2Variants (dir : StoreDir) (src : Sources) (files : Stage1.Files) (boot : Bootstrap) :
+    Except String (Plan (List Output)) :=
+  let variants := Stage1.packages dir src files boot fun c t => do
+    let _ ← Define.named "staticBzip2"
+      (c.bzip2 t.bzip2Source t.ac (enableStatic := true) (enableShared := false))
   (variants.select [⟨"bzip2"⟩, ⟨"staticBzip2"⟩]).plan
 ```
 
@@ -91,14 +92,38 @@ python3 -B Nix/bench/stdenv.py --source "$source" --coverage
 
 The optional `--source` lookup on the executable uses Nix to prefetch the pinned source archive. Once the tree is available, Lean needs no Nix executable or existing store derivations. [The checker](bench/stdenv.py) runs Lean with an empty `PATH` and closed standard input. Only after generation finishes does it evaluate upstream `stdenv.drvPath` with a dummy store. It walks local reference files from that root and rejects missing, extra, duplicate or byte-different derivations. The comparison requires existing reference files. Neither generation nor comparison registers or realizes packages.
 
-The plan composes package functions across the Darwin bootstrap stages.
+#### One graph for the entire bootstrap
+
+Darwin package functions take symbolic references (`Nixpkgs.Ref`) and declare recipes with `Define`. Each declaration contributes one node. A package function can contribute several nodes, including source fetches. Identical fixed-output recipes share one node across all stages. Fetches using different tools can have the same content hash and still need separate nodes.
+
+[Templates](Nixpkgs/Template.lean) keep references inside `pkg!` strings and nested attributes. [Definitions](Nixpkgs/Definitions.lean) link each referenced producer to one argument slot. When the scheduler supplies concrete outputs, the node builds a regular `Nix.Recipe`. The Nix library only sees concrete inputs. In particular, `zlib.dev` and `zlib.out` take one graph slot and retain their distinct output names in the resulting recipe.
+
+`Darwin.finalGraph` declares and links the templates up front. Only reachable nodes emit recipes. `Darwin.compileFinal` schedules one root, `stage4.stdenv`, and retrieves the rebuilt Bash from the same schedule. The names `stage1.zlib` and `stage2.zlib` distinguish two uses of the same function. The scheduler treats them as ordinary keys and follows the dependencies between them and their consumers. There are no stage barriers.
+
+For example, inspect a selection or replace one producer before compiling the final environment.
+
+```lean
+open Nix Nixpkgs Nixpkgs.Darwin
+
+def inspectPng (dir : StoreDir) (src : Sources) (files : FinalFiles) : Except String (List String) := do
+  let graph ← finalGraph dir src files
+  let program ← (graph.schedule ["stage1.libpng"]).mapError toString
+  return program.schedule.order  -- 32 producers, including the seeds
+
+def withBash (dir : StoreDir) (src : Sources) (files : FinalFiles) (bash : Output) :
+    Except String (Plan (Except String StdEnv)) := do
+  let graph ← finalGraph dir src files
+  compileFinal (graph.insert "stage2.bash" (.imported bash))
+```
+
+The declarations follow the Darwin bootstrap stages.
 
 1. [Native tools](Nixpkgs/Darwin/Native.lean) extend stage 1 with signing tools, SQLite, [Python](Nixpkgs/Darwin/Python.lean), Meson and the first set of [Darwin libraries](Nixpkgs/Darwin/Apple.lean). Lean generates the [Xcode property lists](Nixpkgs/Darwin/SDK/Plist.lean) and assembles the SDK.
 2. [The intermediate Clang and stage 2](Nixpkgs/Darwin/Stage2.lean) rebuild [LLVM](Nixpkgs/Darwin/LLVM.lean), its runtimes, Bash and the SDK. A smaller SDK breaks the cycle between zlib and xcbuild.
 3. [Stage 3](Nixpkgs/Darwin/Stage3.lean) rebuilds the compiler and tools against the second SDK and retains the earlier runtimes.
 4. [Stage 4](Nixpkgs/Darwin/Stage4.lean) assembles the GNU tools, pkg-config, LLD and wrappers. [The final recipe](Nixpkgs/Darwin/Stage4/Environment.lean) specifies command search order, allowed outputs and exclusion of the original bootstrap tools.
 
-[`lake test`](Tests.lean) runs the plan at three logical store roots with synthetic source paths and fresh producer identities. It checks that every recipe is reachable from the final environment, every dependency has an earlier producer, and a downstream GNU Hello recipe refers to the resulting Bash and `stdenv`. The byte comparison is a separate test for the pinned configuration.
+[`lake test`](Tests.lean) runs the plan at three logical store roots with synthetic source paths and fresh producer identities. It compares the edges of every scheduled node with the emitted recipe, checks reachability and ordering, rejects a cross-stage cycle, and verifies that a Bash override reaches later consumers. A downstream GNU Hello recipe uses the resulting Bash and `stdenv`. The byte comparison is a separate test for the pinned configuration.
 
 ### Measuring the port
 

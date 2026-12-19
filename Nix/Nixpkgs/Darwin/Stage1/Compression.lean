@@ -25,7 +25,7 @@ private def Archive.xz : Archive := ⟨"xz-5.8.4.tar.xz",
 namespace Context
 public section
 
-def zlib (c : Context) : Plan Output := do
+def zlib (c : Context) : Define Ref := do
   let dev := "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"
   let staticLib := "/1rk3cgkqcvdsapdc35lyidbrifq4gkcl71652d7v3hm4gps1sqsv"
   c.build "zlib" "1.4" (← Archive.zlib.fetch c.fetchEnv) [
@@ -39,21 +39,21 @@ def zlib (c : Context) : Plan Output := do
     ("postPatch", .str (include_str "../phases/zlib-post-patch.sh")),
     ("preConfigure", .str ""), ("setOutputFlags", flag false)] ["out", "dev", "static"]
 
-def libpng (c : Context) (z : Output) : Plan Output := do
+def libpng (c : Context) (z : Ref) : Define Ref := do
   let png ← Archive.png.fetch c.fetchEnv
   let apng ← Archive.apng.fetch c.fetchEnv
   c.build "libpng-apng" "1.6.59" png [
     ("doCheck", flag true), ("outputBin", .str "dev"),
-    ("postPatch", .str (nix!"gunzip < {apng} | patch -Np1")),
+    ("postPatch", .str (pkg!"gunzip < {apng} | patch -Np1")),
     ("propagatedBuildInputs", .array [.str (z.ref "dev")])] ["out", "dev", "man"] (parallel := false)
 
-def xz (c : Context) : Plan Output := do
+def xz (c : Context) : Define Ref := do
   c.build "xz" "5.8.4" (← Archive.xz.fetch c.fetchEnv) [
     ("doCheck", flag true), ("postInstall", .str "rm -rf $out/share/doc"), ("postPatch", patchUname),
     ("preCheck", .str "# Tests have a /bin/sh dependency...\npatchShebangs tests\n"),
     ("preConfigure", .str "CONFIG_SHELL=/bin/sh")] ["bin", "dev", "out", "man", "doc"]
 
-def lzip (c : Context) : Plan Output := do
+def lzip (c : Context) : Define Ref := do
   let version := "1.26"
   let archive := Archive.tarball "mirror://savannah/lzip" "lzip" version "gz"
     ⟨.sha256, "ZBzzCWFSXL47NAzIg0NsiFTp9QMvRZ9ETeR4K2IeZXI=", by decide⟩
@@ -64,13 +64,13 @@ def lzip (c : Context) : Plan Output := do
 
 def bzip2Version := "1.0.8"
 
-def bzip2Source (c : Context) : Plan Output :=
+def bzip2Source (c : Context) : Define Ref :=
   let archive := Archive.tarball "https://sourceware.org/pub/bzip2" "bzip2" bzip2Version "gz"
     ⟨.sha256, "q1oDF27hBtPw+pDjgdpHjdrkBZGBU8yiSOaCzQxKImk=", by decide⟩
   archive.fetch c.fetchEnv
 
-def bzip2 (c : Context) (src autoreconf : Output) (enableStatic := false) (enableShared := true) :
-    Plan Output :=
+def bzip2 (c : Context) (src autoreconf : Ref) (enableStatic := false) (enableShared := true) :
+    Define Ref :=
   let version := bzip2Version
   let revision := (version.splitOn ".").getLast!
   let patch := s!"patch <<-EOF

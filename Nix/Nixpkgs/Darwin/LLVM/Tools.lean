@@ -6,7 +6,7 @@ open Nix Nixpkgs.Darwin.Stage1
 namespace Nixpkgs.Darwin.LLVM
 public section
 
-private def pluginHeader (fetch noCC : BuildEnv) : Plan Output := do
+private def pluginHeader (fetch noCC : BuildEnv) : Define Ref := do
   let name := "binutils-with-gold-2.46.tar.bz2"
   let src ← fetch.fetch name ["mirror://gnu/binutils/" ++ name]
     ⟨.sha256, "uMmj15bcCw6OqTXcJMXI1vNF6xd62lrGpbESLHfWIVg=", by decide⟩
@@ -18,11 +18,11 @@ tar --directory=$out \
   --wildcards '*'/include/plugin-api.h
 "# [("src", src)])
 
-def tablegen (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo : Output) :
-    Plan Output := do
+def tablegen (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo : Ref) :
+    Define Ref := do
   let src ← subset noCC repo "llvm-tblgen" ["cmake", "third-party", "llvm", "clang", "clang-tools-extra", "mlir"]
   let targets := strings ["clang-tblgen", "llvm-tblgen", "clang-tidy-confusable-chars-gen", "mlir-tblgen"]
-  let patch := nix!"(\n  cd ../clang\n  chmod u+rwX -R .\n  for p in {files.clangDirs}\n  do\n    patch -p1 < $p\n  done\n)\n"
+  let patch := pkg!"(\n  cd ../clang\n  chmod u+rwX -R .\n  for p in {files.clangDirs}\n  do\n    patch -p1 < $p\n  done\n)\n"
   c.build "llvm-tblgen" llvmVersion src [
     ("sourceRoot", sourceRoot "llvm-tblgen" "llvm"), ("patches", sourcePaths (files.common ++ files.fixes)),
     ("postPatch", .str patch), ("nativeBuildInputs", inputs [p.cmake, p.ninja, p.python, p.update]),
@@ -35,26 +35,26 @@ private def dev := "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"
 private def libOut := "/0sra2y18lr3h6j58qjm0w46yv36h1wjmilb09n8aimdpivdymscx"
 private def outputs := ["out", "lib", "dev", "python"]
 
-def libllvm (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo tblgen : Output) :
-    Plan Output := do
+def libllvm (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo tblgen : Ref) :
+    Define Ref := do
   let src ← subset noCC repo "llvm" ["llvm", "cmake", "third-party"] (polly := true)
   let header ← pluginHeader c.fetchEnv noCC
-  let flags := Attr.array [
+  let flags := TemplateAttr.array [
     feature "LLVM_INSTALL_PACKAGE_DIR" (dev ++ "/lib/cmake/llvm"), cmakeBool "LLVM_ENABLE_RTTI" true,
-    cmakeBool "LLVM_LINK_LLVM_DYLIB" true, feature "LLVM_TABLEGEN" (nix!"{tblgen}/bin/llvm-tblgen"),
+    cmakeBool "LLVM_LINK_LLVM_DYLIB" true, feature "LLVM_TABLEGEN" (pkg!"{tblgen}/bin/llvm-tblgen"),
     cmakeBool "LLVM_INSTALL_UTILS" true, cmakeBool "LLVM_BUILD_TESTS" p.checks.isSome,
     cmakeBool "LLVM_ENABLE_FFI" true, feature "LLVM_HOST_TRIPLE" "arm64-apple-darwin",
     feature "LLVM_DEFAULT_TARGET_TRIPLE" "arm64-apple-darwin", cmakeBool "LLVM_ENABLE_DUMP" true,
     cmakeBool "LLVM_ENABLE_TERMINFO" true, cmakeBool "LLVM_INCLUDE_TESTS" p.checks.isSome,
-    feature "LLVM_BINUTILS_INCDIR" (nix!"{header}/include"), cmakeBool "LLVM_ENABLE_LIBCXX" true,
+    feature "LLVM_BINUTILS_INCDIR" (pkg!"{header}/include"), cmakeBool "LLVM_ENABLE_LIBCXX" true,
     cmakeBool "CAN_TARGET_i386" false]
   let (python, check) := match p.checks with
     | some (python, sysctl, which) => (python, [which, sysctl])
     | none => (p.python, [])
   let postPatch := phase (include_str "llvm-post-patch.sh") [("darwinTools", p.darwinTools)]
   let version := phase (include_str "llvm-post-configure.sh")
-    (("release_version", (llvmVersion : BuildString)) ::
-      ["major", "minor", "patch"].zip ((llvmVersion.splitOn ".").map fun (s : String) => (s : BuildString)))
+    (("release_version", (llvmVersion : TemplateString)) ::
+      ["major", "minor", "patch"].zip ((llvmVersion.splitOn ".").map fun (s : String) => (s : TemplateString)))
   let post := phase (include_str "llvm-post-install.sh") [("version", llvmVersion)]
   let harden := (hardening "shadowstack").filter (·.1 != "hardeningDisable")
   c.build "llvm" llvmVersion src (harden ++ [
@@ -69,19 +69,19 @@ def libllvm (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo t
     ("checkTarget", .str "check-all")]) outputs
     [("GTEST_FILTER", .str "-ProgramEnvTest.TestExecuteEmptyEnvironment")] false
 
-def libclang (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo tblgen llvm : Output) :
-    Plan Output := do
+def libclang (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) (repo tblgen llvm : Ref) :
+    Define Ref := do
   let src ← subset noCC repo "clang" ["cmake", "clang", "clang-tools-extra"]
   let fix ← noCC.setupHook "fix-darwin-dylib-names-hook" files.dylibHook [("targetPrefix", "")]
   let gold ← PkgConfig.replace noCC "clang-at-least-16-LLVMgold-path.patch" files.gold
-    [("libllvmLibdir", nix!"{llvm.ref "lib"}/lib")]
-  let flags := Attr.array [
+    [("libllvmLibdir", pkg!"{llvm.ref "lib"}/lib")]
+  let flags := TemplateAttr.array [
     feature "CLANG_INSTALL_PACKAGE_DIR" (dev ++ "/lib/cmake/clang"), cmakeBool "CLANGD_BUILD_XPC" false,
     cmakeBool "LLVM_ENABLE_RTTI" true, cmakeBool "LLVM_INCLUDE_TESTS" false,
-    feature "LLVM_TABLEGEN_EXE" (nix!"{tblgen}/bin/llvm-tblgen"),
-    feature "CLANG_TABLEGEN" (nix!"{tblgen}/bin/clang-tblgen"),
-    feature "CLANG_TIDY_CONFUSABLE_CHARS_GEN" (nix!"{tblgen}/bin/clang-tidy-confusable-chars-gen"),
-    feature "LLVM_DIR" (nix!"{llvm.ref "dev"}/lib/cmake/llvm"),
+    feature "LLVM_TABLEGEN_EXE" (pkg!"{tblgen}/bin/llvm-tblgen"),
+    feature "CLANG_TABLEGEN" (pkg!"{tblgen}/bin/clang-tblgen"),
+    feature "CLANG_TIDY_CONFUSABLE_CHARS_GEN" (pkg!"{tblgen}/bin/clang-tidy-confusable-chars-gen"),
+    feature "LLVM_DIR" (pkg!"{llvm.ref "dev"}/lib/cmake/llvm"),
     feature "CLANG_RESOURCE_DIR" (libOut ++ "/lib/clang/21")]
   c.build "clang" llvmVersion src [
     ("sourceRoot", sourceRoot "clang" "clang"), ("requiredSystemFeatures", strings ["big-parallel"]),

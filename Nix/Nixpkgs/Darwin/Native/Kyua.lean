@@ -22,8 +22,8 @@ public def Files.collect {m : Type → Type} [Monad m] (add : String → m Store
     kyuaHook := ← add "by-name/ky/kyua/kyua-check-hook.sh" }
 
 /-- Lua 5.2 compatibility build used by Lutok. -/
-private def lua (c : Context) (noCC : BuildEnv) (files : Files) (wrapper readline : Output) :
-    Plan Output := do
+private def lua (c : Context) (noCC : BuildEnv) (files : Files) (wrapper readline : Ref) :
+    Define Ref := do
   let series := "5.2"
   let version := series ++ ".4"
   let name := s!"lua-{version}.tar.gz"
@@ -57,10 +57,10 @@ runHook postConfigure
     ("makeFlags", strings flags), ("configurePhase", .str configure), ("postInstall", .str post)]
     ["out", "doc"] (mainProgram "lua" ++ [("luaversion", .str series), ("pkgversion", .str version)]) false
 
-private def installCheck : Attr :=
+private def installCheck : TemplateAttr :=
   .str "runHook preInstallCheck\nHOME=$TMPDIR PATH=$out/bin:$PATH kyua test\nrunHook postInstallCheck\n"
 
-private def atf (c : Context) (src ac : Output) (runner : Option Output) : Plan Output :=
+private def atf (c : Context) (src ac : Ref) (runner : Option Ref) : Define Ref :=
   let skip := r##"# Can’t find `c_helpers` in the work folder.
 substituteInPlace test-programs/Kyuafile \
   --replace-fail 'atf_test_program{name="srcdir_test"}' ""
@@ -69,18 +69,18 @@ substituteInPlace atf-c/detail/process_test.c \
 "##
   c.build "atf" "0.23" src [
     ("nativeBuildInputs", inputs (ac :: runner.toList)),
-    ("configureFlags", .array [.str (nix!"ATF_SHELL={shell c.host.bash}")]),
+    ("configureFlags", .array [.str (pkg!"ATF_SHELL={shell c.host.bash}")]),
     ("makeFlags", strings ["CXXFLAGS=-std=c++14"]), ("doInstallCheck", flag runner.isSome),
     ("postPatch", .str (if runner.isSome then skip else "")), ("postInstall", .str "rm -r $out/tests\n"),
     ("installCheckPhase", installCheck)] (env := mainProgram "atf-sh")
 
-private def lutok (c : Context) (src atf ac pkg lua : Output) (runner : Option Output) : Plan Output :=
+private def lutok (c : Context) (src atf ac pkg lua : Ref) (runner : Option Ref) : Define Ref :=
   c.build "lutok" "0.4" src [
     ("nativeBuildInputs", inputs ([atf, ac, pkg] ++ runner.toList)), ("propagatedBuildInputs", inputs [lua]),
     ("buildInputs", inputs (if runner.isSome then [atf] else [])),
     ("makeFlags", strings ["CXXFLAGS=-std=c++11"]), ("doCheck", flag runner.isSome)] ["out", "dev"]
 
-private def kyua (c : Context) (files : Files) (src atf ac pkg lutok sqlite : Output) (check : Bool) :=
+private def kyua (c : Context) (files : Files) (src atf ac pkg lutok sqlite : Ref) (check : Bool) :=
   let patch := (include_str "kyua-patch.sh") ++ if check then include_str "kyua-skip-tests.sh" else ""
   c.build "kyua" "0.13-unstable-2024-01-22" src [
     ("setupHooks", .str files.kyuaHook), ("postPatch", .str patch),
@@ -91,8 +91,8 @@ private def kyua (c : Context) (files : Files) (src atf ac pkg lutok sqlite : Ou
 
 /-- ATF is tested by Kyua, Kyua needs Lutok, and Lutok is tested by both.
 Bootstrap each without tests, then rebuild in reverse order with tests. -/
-public def plan (c : Context) (noCC : BuildEnv) (files : Files)
-    (ac pkg makeBinaryWrapper readline sqlite : Output) : Plan Output := do
+public def define (c : Context) (noCC : BuildEnv) (files : Files)
+    (ac pkg makeBinaryWrapper readline sqlite : Ref) : Define Ref := do
   let lua ← lua c noCC files makeBinaryWrapper readline
   let atfSrc ← c.fetchEnv.github "freebsd" "atf" "atf-0.23"
     ⟨.sha256, "g9cXeiCaiyGQXtg6eyrbRQpqk4VLGSFuhfPB+ynbDIo=", by decide⟩ (tag := true)
@@ -100,10 +100,10 @@ public def plan (c : Context) (noCC : BuildEnv) (files : Files)
     ⟨.sha256, "awAFxx9q8dZ6JO1/mShjhJnOPTLn1wCT4VrB4rlgWyg=", by decide⟩
   let kyuaSrc ← c.fetchEnv.github "freebsd" "kyua" "c85354e09ad93a902c9e8a701c042c045ec2a5b7"
     ⟨.sha256, "fZ0WFgOTj8Gw8IT5O8DnuaNyZscKpg6B94m+l5UoZGc=", by decide⟩ (unpadded := true)
-  let basic ← atf c atfSrc ac none
+  let basic ← Define.inScope "unchecked" (atf c atfSrc ac none)
   let binding := lutok c lutokSrc basic ac pkg lua
   let testRunner := kyua c files kyuaSrc basic ac pkg
-  let first ← testRunner (← binding none) sqlite false
+  let first ← Define.inScope "unchecked" do testRunner (← binding none) sqlite false
   let final ← testRunner (← binding (some first)) sqlite true
   atf c atfSrc ac (some final)
 

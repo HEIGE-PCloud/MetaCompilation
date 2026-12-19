@@ -25,23 +25,23 @@ private def Archive.file : Archive := ⟨"file-5.48.tar.gz",
 namespace Context
 public section
 
-def gnum4 (c : Context) : Plan Output := do
+def gnum4 (c : Context) : Define Ref := do
   c.build "gnum4" "1.4.21" (← Archive.m4.fetch c.fetchEnv) (hardening "format" ++ [
-    ("configureFlags", .array [.str (nix!"--with-syscmd-shell={shell c.host.bash}")]),
+    ("configureFlags", .array [.str (pkg!"--with-syscmd-shell={shell c.host.bash}")]),
     ("postPatch", patchUname)]) (env := mainProgram "m4")
 
-def pkgconf (c : Context) : Plan Output := do
+def pkgconf (c : Context) : Define Ref := do
   c.build "pkgconf-lite" "3.0.10" (← Archive.pkgconf.fetch c.fetchEnv) [
     ("makeFlags", strings ["SYSTEM_LIBDIR=/no-system-libdir", "SYSTEM_INCLUDEDIR=/no-system-includedir",
       "PKG_DEFAULT_PATH=/no-pkg-default-path"]), ("makefile", .str "Makefile.lite"),
     ("installPhase", .str (include_str "../phases/pkgconf-install-phase.sh"))] (env := mainProgram "pkgconf")
 
-def gnused (c : Context) (update perl : Output) : Plan Output := do
+def gnused (c : Context) (update perl : Ref) : Define Ref := do
   c.build "gnused" "4.10" (← Archive.sed.fetch c.fetchEnv) [
     ("nativeBuildInputs", paths [update, perl]), ("preConfigure", .str "patchShebangs ./build-aux/help2man")]
     ["out", "info"] (mainProgram "sed") (parallel := false)
 
-def file (c : Context) (update versionCheck z : Output) : Plan Output := do
+def file (c : Context) (update versionCheck z : Ref) : Define Ref := do
   c.build "file" "5.48" (← Archive.file.fetch c.fetchEnv) [
     ("buildInputs", .array [.str (z.ref "dev")]), ("doCheck", flag true), ("doInstallCheck", flag true),
     ("makeFlags", strings []), ("nativeBuildInputs", paths [update, versionCheck]),

@@ -8,20 +8,20 @@ namespace Nixpkgs.Darwin.SDK
 public section
 
 structure Sources where
-  sdk : Output
-  latest : Output
-  symbolication : Output
+  sdk : Ref
+  latest : Ref
+  symbolication : Ref
 
 /-- Re-extract the SDK with the rebuilt cpio and pbzx. The newer source
 release is used only for the libc++ headers and text-based stubs. -/
-def fetch (e : BuildEnv) (cpio pbzx : Output) : Plan Sources := do
+def fetch (e : BuildEnv) (cpio pbzx : Ref) : Define Sources := do
   let sdk ← e.sdk14 cpio pbzx
   let url := "https://swcdn.apple.com/content/downloads/58/48/082-83364-A_KCEBOO2NJS/0d2rj4y5ucjlkgcvqt6f6a4pergug5tu2b/CLTools_macOSNMOS_SDK.pkg"
   let latest ← e.sdkArchive cpio pbzx "27.0" url "20260910221111"
     ⟨.sha256, "qTDE8wu3pfk21WtgboKHYH/MiJnC8gKpDeMyrRJZaP8=", by decide⟩
   return {sdk, latest, symbolication := ← e.headerSource}
 
-def libcxx (noCC : BuildEnv) (sources : Sources) : Plan Output :=
+def libcxx (noCC : BuildEnv) (sources : Sources) : Define Ref :=
   let version := "22.1.6+apple-sdk-27.0"
   let install := r#"runHook preInstall
 mkdir -p "$out/include" "$out/lib"
@@ -36,28 +36,28 @@ runHook postInstall
 
 structure Context where
   env : BuildEnv
-  sdk : Output
-  hook : Output
-  headers : Output
-  jq : Output
-  llvm : Output
+  sdk : Ref
+  hook : Ref
+  headers : Ref
+  jq : Ref
+  llvm : Ref
 
 /-- Share the hook and private headers between the minimal and full SDK. -/
-def prepare (noCC : BuildEnv) (sources : Sources) (jq llvm : Output) : Plan Context := do
+def prepare (noCC : BuildEnv) (sources : Sources) (jq llvm : Ref) : Define Context := do
   let hook ← noCC.sdkHook
   let headers ← noCC.headers sources.symbolication
   return {
     env := noCC, sdk := sources.sdk, hook, headers
-    jq := (jq.select? "dev").getD jq, llvm := (llvm.select? "dev").getD llvm }
+    jq := jq.prefer "dev", llvm := llvm.prefer "dev" }
 
-def minimal (ctx : Context) : Plan Output :=
+def minimal (ctx : Context) : Define Ref :=
   ctx.env.buildSDK ctx.sdk ctx.hook ctx.headers ctx.jq ctx.llvm
 
 /-- The full SDK supplies headers, libraries and the xcrun toolchain. CUPS
 headers follow the compiler stage, while several Darwin libraries are inherited. -/
 def full (ctx : Context) (files : Files) (apple : Apple.Results)
-    (cups ncurses binutils cctools : Output) : Plan Output :=
-  let libtool := (cctools.select? "libtool").getD cctools
+    (cups ncurses binutils cctools : Ref) : Define Ref :=
+  let libtool := cctools.prefer "libtool"
   let xcrun := apple.xcbuild.ref "xcrun"
   let install := phase (include_str "SDK/propagate-xcrun.sh") [
     ("Info.plist", files.info), ("ToolchainInfo.plist", files.toolchain),

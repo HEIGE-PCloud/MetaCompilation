@@ -8,8 +8,8 @@ namespace Nixpkgs.Darwin.Apple
 
 /-- SDK dependencies use the minimal bootstrap environment to avoid introducing
 a cycle via xcbuild. The second pass inherits the first pass's native tools. -/
-public def plan (_dir : StoreDir) (c apple : Stage1.Context) (noCC : BuildEnv)
-    (files : Files) (base : Foundation) (p : Inputs) (early : Option Results) : Plan Results := do
+public def define (c apple : Stage1.Context) (noCC : BuildEnv)
+    (files : Files) (base : Foundation) (p : Inputs) (early : Option Results) : Define Results := do
   let tools := base.toTools
   let h ← HeaderSources.fetch c.fetchEnv
   let util ← libutil apple noCC files tools h.xnu

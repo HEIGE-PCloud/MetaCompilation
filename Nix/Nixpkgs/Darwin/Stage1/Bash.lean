@@ -35,7 +35,7 @@ private def bashPatchHashes : List Hash := [
   ⟨.sha256, "olxYHk0AV96jgzkYQ4qTDi6G7kxtwX/hUme38Ey8Tj0=", by decide⟩,
   ⟨.sha256, "3yF+06kSKqIobZtnu+NIZhtqnbJitYDCkVDa5V1TKJY=", by decide⟩]
 
-private def bashPatches (env : BuildEnv) : Plan (List Output) :=
+private def bashPatches (env : BuildEnv) : Define (List Ref) :=
   bashPatchHashes.zipIdx.mapM fun (hash, i) =>
     let digits := toString (i + 1)
     let name := "bash53-" ++ String.ofList (List.replicate (3 - digits.length) '0') ++ digits
@@ -44,7 +44,7 @@ private def bashPatches (env : BuildEnv) : Plan (List Output) :=
 namespace Context
 public section
 
-def bash (c : Context) (update bison : Output) (bintools := c.boot.bintools) : Plan Output := do
+def bash (c : Context) (update bison : Ref) (bintools := c.boot.bintools) : Define Ref := do
   let src ← Archive.bash.fetch c.fetchEnv
   let patches ← bashPatches c.fetchEnv
   let flags := r#"-DSYS_BASHRC="/etc/bashrc"
@@ -60,13 +60,13 @@ def bash (c : Context) (update bison : Output) (bintools := c.boot.bintools) : P
     ("configureFlags", strings ["--without-bash-malloc", "--disable-readline"]),
     ("depsBuildBuild", inputs [c.host.cc]), ("nativeBuildInputs", inputs [update, bison, bintools]),
     ("patchFlags", strings ["-p0"]), ("patch_suffix", .str "p20"),
-    ("patches", .array (patches.map (fun (p : Output) => Attr.str p) ++ [.str c.files.bashPatch])),
+    ("patches", .array (patches.map (fun (p : Ref) => TemplateAttr.str p) ++ [.str c.files.bashPatch])),
     ("postFixup", .str "rm -rf \"$out/share\" \"$out/bin/bashbug\"\n"),
     ("postInstall", .str "ln -s bash \"$out/bin/sh\"\nrm -f $out/lib/bash/Makefile.inc\n"),
     ("separateDebugInfo", flag true)]) ["out", "dev", "man", "doc", "info"]
     (mainProgram "bash" ++ [("NIX_CFLAGS_COMPILE", .str flags)])
 
-def bison (c : Context) (m4 perl : Output) : Plan Output := do
+def bison (c : Context) (m4 perl : Ref) : Define Ref := do
   c.build "bison" "3.8.2" (← Archive.bison.fetch c.fetchEnv) (configureBuildHost ++ [
     ("nativeBuildInputs", inputs [m4, perl]),
     ("postFixup", .str "patchShebangs --build $out/bin/yacc\n"), ("propagatedBuildInputs", inputs [m4])])

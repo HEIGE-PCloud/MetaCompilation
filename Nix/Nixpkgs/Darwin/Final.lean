@@ -7,17 +7,6 @@ public import Nixpkgs.Darwin.Stage4
 open Nix
 namespace Nixpkgs.Darwin
 
-/-- Distinct stage graphs can request the same source. Share only identical
-fixed-output recipes, as two fetchers of the same content may have different drvs. -/
-private def shareFetches (jobs : Plan α) : Plan α :=
-  let handle (job : Recipe) : StateT (List (Recipe × Output)) Plan Output := do
-    if job.fixed.isNone then return ← liftM (derivation job)
-    if let some (_, o) := (← get).find? (·.1 == job) then return o
-    let o ← liftM (derivation job)
-    modify ((job, o) :: ·)
-    return o
-  (jobs.run handle).run' []
-
 /-- All local inputs after the first compiler bootstrap. -/
 public structure FinalFiles where
   bootstrap : BootstrapFiles
@@ -27,18 +16,27 @@ public def FinalFiles.collect {m : Type → Type} [Monad m] (add : String → m 
     (text : String → String → m StorePath) : m FinalFiles := do
   return ⟨← BootstrapFiles.collect add text, ← Stage4.Files.collect add⟩
 
-/-- From the bootstrap seeds to the final Darwin environment. Only source
-files and the logical store directory are inputs to the compiler. -/
+/-- A single declaration pass from the seeds to the final environment.
+Stage boundaries supply namespaces and typed references, never schedules. -/
+public def finalGraph (dir : StoreDir) (src : Sources) (files : FinalFiles) : Except String Graph :=
+  let ⟨f, fourth⟩ := files
+  let definitions : Define Ref := do
+    let b ← initial src
+    let native ← Define.inScope "stage1" (Native.define dir src f fourth.pkgWrapper b)
+    let x ← Define.inScope "xclang" (Stage2.xclang dir src f b native)
+    let second ← Define.inScope "stage2" (Stage2.define dir src f b native x)
+    let third ← Define.inScope "stage3" (Stage3.define dir src f b native x second)
+    Define.inScope "stage4" (Stage4.define dir src f.shared fourth b third)
+  (definitions.run {}).2.graph
+
+/-- The final environment is the only root. Retrieve its shell from the
+same schedule, so replacing Bash also changes the returned environment. -/
+public def compileFinal (graph : Graph) : Except String (Plan (Except String StdEnv)) :=
+  graph.project "stage4.stdenv" fun get => do
+    return { system, shell := nix!"{← get "stage2.bash"}/bin/bash", stdenv := ← get "stage4.stdenv" }
+
 public def finalPlan (dir : StoreDir) (src : Sources) (files : FinalFiles) :
     Except String (Plan (Except String StdEnv)) := do
-  let ⟨f, fourth⟩ := files
-  let bootstrap ← plan src
-  return shareFetches <| ExceptT.run do
-    let b ← ExceptT.mk bootstrap
-    let native ← ExceptT.mk (← ofExcept (Native.plan dir src f fourth.pkgWrapper b))
-    let x ← liftM (Stage2.xclang dir src f b native)
-    let second ← liftM (Stage2.plan dir src f b native x)
-    let third ← ExceptT.mk (Stage3.plan dir src f b native x second)
-    ExceptT.mk (← ofExcept (Stage4.plan dir src f.shared fourth b third))
+  compileFinal (← finalGraph dir src files)
 
 end Nixpkgs.Darwin

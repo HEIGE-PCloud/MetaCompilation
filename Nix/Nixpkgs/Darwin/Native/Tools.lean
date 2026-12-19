@@ -41,7 +41,7 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
     nuke := ← add "build-support/nuke-references/nuke-refs"
     remove := ← add "build-support/remove-references-to/remove-references-to" }
 
-def darwinTools (c : Context) (files : Files) : Plan Output := do
+def darwinTools (c : Context) (files : Files) : Define Ref := do
   let url := "https://web.archive.org/web/20180408044816/https://opensource.apple.com/tarballs/DarwinTools/DarwinTools-1.tar.gz"
   let src ← c.fetchEnv.fetch "DarwinTools-1.tar.gz" [url] ⟨.sha256, "Fzo5QhLd3kZHVFKhJe7xzV6bmRz5nAsG2mNLkAqVBEI=", by decide⟩
   c.env.legacy "DarwinTools-1" [
@@ -49,11 +49,11 @@ def darwinTools (c : Context) (files : Files) : Plan Output := do
     ("configurePhase", "export SRCROOT=.\nexport SYMROOT=.\nexport DSTROOT=$out\n"),
     ("makeFlags", "CC=cc STRIP=strip"), ("postInstall", "mv $out/usr/* $out\nrmdir $out/usr\n")]
 
-def which (c : Context) (files : Files) : Plan Output := do
+def which (c : Context) (files : Files) : Define Ref := do
   let src ← (Archive.gnu "which" "2.25" "gz" ⟨.sha256, "HLg+T3AuYLghGrXsTCr7qxsd7IAglFan0vr3WE7SJeo=", by decide⟩).fetch c.fetchEnv
   c.build "which" "2.25" src [("patches", sourcePaths [files.which])] ["out", "info", "man"] (mainProgram "which")
 
-def readline (c : Context) (files : Files) (update nc : Output) : Plan Output := do
+def readline (c : Context) (files : Files) (update nc : Ref) : Define Ref := do
   let src ← (Archive.gnu "readline" "8.3" "gz" ⟨.sha256, "/lODIERngozUle6NHTwDen66E4nCK8agQfYnl2+QYcw=", by decide⟩).fetch c.fetchEnv
   let pins : List (String × Hash) := [
     ("001", ⟨.sha256, "IfCgMQbb5pczfNJccOsO26or221ZW0X4MoXN01ushN4=", by decide⟩),
@@ -62,19 +62,19 @@ def readline (c : Context) (files : Files) (update nc : Output) : Plan Output :=
   let upstream ← pins.mapM fun (nr, hash) =>
     let name := "readline83-" ++ nr
     c.fetchEnv.fetch name ["mirror://gnu/readline/readline-8.3-patches/" ++ name] hash (legacyHash := true)
-  let patches := files.readline.map (fun (p : StorePath) => Attr.str p) ++ upstream.map (fun (p : Output) => Attr.str p)
+  let patches := files.readline.map (fun (p : StorePath) => TemplateAttr.str p) ++ upstream.map (fun (p : Ref) => TemplateAttr.str p)
   c.build "readline" s!"8.3p{pins.length}" src [
     ("nativeBuildInputs", inputs [update]), ("propagatedBuildInputs", inputs [nc]),
     ("patchFlags", strings ["-p0"]), ("patches", .array patches),
     ("upstreamPatches", paths upstream), ("postInstall", .str "")]
     ["out", "dev", "man", "doc", "info"] (parallel := false)
 
-def makeWrapper (e : BuildEnv) (bash die : Output) :=
+def makeWrapper (e : BuildEnv) (bash die : Ref) :=
   e.setupHook "make-shell-wrapper-hook" e.src.makeWrapper [("shell", shell bash)] [die]
 
 /-- The bootstrap patch normalizer must work before Python is available. -/
-def patchutils (c : Context) (files : Files) (wrapper perl bash : Output)
-    (python : Option Output := none) : Plan Output := do
+def patchutils (c : Context) (files : Files) (wrapper perl bash : Ref)
+    (python : Option Ref := none) : Define Ref := do
   let (version, hash, patch) : String × Hash × StorePath := match python with
     | none => ("0.3.3", ⟨.sha256, "kfToRRsu/KxdQMlm5CwXWANFDw3pTJJr/swSyQBwrTw=", by decide⟩, files.patchOld)
     | some _ => ("0.4.2", ⟨.sha256, "iHWwll/jPeYriQ9s15O+f6/kGk5VLtv2QfH+1eu/Re0=", by decide⟩, files.patchNew)
@@ -87,11 +87,11 @@ def patchutils (c : Context) (files : Files) (wrapper perl bash : Output)
   c.build "patchutils" version src (hardening "format" ++ [
     ("patches", sourcePaths [patch, files.patchCommon]), ("nativeBuildInputs", inputs [wrapper]),
     ("buildInputs", inputs ([perl, bash] ++ python.toList)), ("doCheck", flag python.isSome),
-    ("preConfigure", .str (nix!"export PERL={perl}/bin/perl\n")),
+    ("preConfigure", .str (pkg!"export PERL={perl}/bin/perl\n")),
     ("postInstall", .str (include_str "../phases/patchutils-install.sh")),
     ("preCheck", .str ("patchShebangs tests\nchmod +x scripts/*\n" ++ compat))]) (parallel := false)
 
-def cpio (c : Context) (tool ac texinfo : Output) : Plan Output := do
+def cpio (c : Context) (tool ac texinfo : Ref) : Define Ref := do
   let src ← (Archive.gnu "cpio" "2.15" "bz2" ⟨.sha256, "k3YQuXwymh7JJoVT+3gAN7z/8Nz/6XJevE/ZwaqQdds=", by decide⟩).fetch c.fetchEnv
   let patch (nr rev : String) (hash : Hash) (exclude : List String) :=
     c.fetchEnv.fetchPatch tool ("https://git.savannah.gnu.org/cgit/cpio.git/patch/?id=" ++ rev)
@@ -108,12 +108,12 @@ def cpio (c : Context) (tool ac texinfo : Output) : Plan Output := do
     ("configureFlags", strings ["CFLAGS=-std=gnu17"]), ("preConfigure", .str "")]
     (env := mainProgram "cpio")
 
-def help2man (c : Context) (files : Files) (perl intl : Output) : Plan Output := do
+def help2man (c : Context) (files : Files) (perl intl : Ref) : Define Ref := do
   let gettext ← c.fetchEnv.fetch "gettext-1.07.tar.gz" ["mirror://cpan/authors/id/P/PV/PVANDRY/gettext-1.07.tar.gz"]
     ⟨.sha256, "kJ1HlUaX58BCGPlykVt4e9EkTXXjvQFiC8Fn1bvEnBU=", by decide⟩
   let locale ← c.env.legacy "perl5.42.3-gettext-1.07" [
     ("pname", "gettext"), ("version", "1.07"), ("src", gettext), ("LANG", "C"),
-    ("nativeBuildInputs", perl), ("buildInputs", nix!"{intl} {perl}"), ("fullperl", perl),
+    ("nativeBuildInputs", perl), ("buildInputs", pkg!"{intl} {perl}"), ("fullperl", perl),
     ("AUTOMATED_TESTING", "1"), ("PERL_AUTOINSTALL", "--skipdeps"), ("PERL_USE_UNSAFE_INC", "1"),
     ("postPatch", "patchShebangs ."), ("doCheck", "1"), ("checkTarget", "test"),
     ("enableParallelBuilding", "")] ["devdoc"] files.perlBuilder true
@@ -131,7 +131,7 @@ chmod +x $out/bin/help2man
     ("nativeBuildInputs", inputs [intl, perl, locale]), ("buildInputs", inputs [locale, intl]),
     ("configureFlags", strings ["--enable-nls"]), ("postInstall", .str install)] (env := mainProgram "help2man")
 
-def flex (c : Context) (ac help bison m4 : Output) : Plan Output := do
+def flex (c : Context) (ac help bison m4 : Ref) : Define Ref := do
   let src ← c.fetchEnv.fetch "flex-2.6.4.tar.gz" ["https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz"]
     ⟨.sha256, "6HquAyvwfCb4WsDtMlCZjDdiHZX4vXSLMfFbM8Re6ZU=", by decide⟩
   let glibc ← c.fetchEnv.fetch "glibc-2.26.patch" ["https://raw.githubusercontent.com/lede-project/source/0fb14a2b1ab2f82ce63f4437b062229d73d90516/tools/flex/patches/200-build-AC_USE_SYSTEM_EXTENSIONS-in-configure.ac.patch"]
@@ -145,7 +145,7 @@ def flex (c : Context) (ac help bison m4 : Output) : Plan Output := do
     ("preConfigure", .str ""), ("postConfigure", .str "sed -i Makefile -e 's/-no-undefined//;'\n"),
     ("dontDisableStatic", flag false), ("postInstall", .str "ln -s $out/bin/flex $out/bin/lex\n")] (parallel := false)
 
-def bmake (c : Context) (files : Files) (ac ed flex lzip texinfo readline nc tz : Output) : Plan Output := do
+def bmake (c : Context) (files : Files) (ac ed flex lzip texinfo readline nc tz : Ref) : Define Ref := do
   let getSrc ← c.fetchEnv.fetch "getopt-1.1.6.tar.gz" ["https://frodo.looijaard.name/system/files/software/getopt/getopt-1.1.6.tar.gz"]
     ⟨.sha256, "0L8dxkKpk+c4ihzd+5QJvtN1wh1SeAVszKOgrNCdxf4=", by decide⟩ (legacyHash := true)
   let getopt ← c.build "getopt" "1.1.6" getSrc [
@@ -155,8 +155,8 @@ def bmake (c : Context) (files : Files) (ac ed flex lzip texinfo readline nc tz 
   let bc ← c.env.legacy "bc-1.08.2" [
     ("pname", "bc"), ("version", "1.08.2"), ("src", bcSrc), ("NIX_MAIN_PROGRAM", "bc"),
     ("doCheck", "1"), ("depsBuildBuild", c.host.cc), ("configureFlags", "--with-readline"),
-    ("nativeBuildInputs", nix!"{ac} {ed} {flex} {lzip} {texinfo} {readline.ref "dev"} {nc.ref "dev"}"),
-    ("buildInputs", nix!"{readline.ref "dev"} {flex}")] (strict := true)
+    ("nativeBuildInputs", pkg!"{ac} {ed} {flex} {lzip} {texinfo} {readline.ref "dev"} {nc.ref "dev"}"),
+    ("buildInputs", pkg!"{readline.ref "dev"} {flex}")] (strict := true)
   let src ← c.fetchEnv.fetch "bmake-20260313.tar.gz" ["https://www.crufty.net/ftp/pub/sjg/bmake-20260313.tar.gz"]
     ⟨.sha256, "dsjzzULuBc/7R7zIElbj1edCb00I5zN4i0WYXe30+XU=", by decide⟩
   c.build "bmake" "20260313" src [

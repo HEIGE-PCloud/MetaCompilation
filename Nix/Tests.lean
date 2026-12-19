@@ -291,6 +291,29 @@ private def testGraph (dir : StoreDir) : IO Unit := do
   reject (broken.insert "start" (.one "loop" pure)) ["start"] (.cycle ["loop", "back", "loop"])
   reject (packages.insert "zlib" (.one "zlib" pure)) ["pigz"] (.cycle ["zlib", "zlib"])
 
+  -- Link without Darwin stages. Resolution of preferred outputs happens
+  -- after the caller supplies the producer, including in nested attributes.
+  let templates : Nixpkgs.Define Nixpkgs.Ref := do
+    let lib ← Nixpkgs.Define.named "lib" <| Nixpkgs.Define.recipe {
+      name := "library", system := tools.system, builder := "builder" }
+    Nixpkgs.Define.recipe {
+      name := "app", system := tools.system, builder := pkg!"{lib}/bin/tool"
+      structuredAttrs := some [("nested", .obj [("paths", .array [.str (lib.prefer "dev")])])] }
+  let (_, defs) := templates.run {}
+  let g ← IO.ofExcept defs.graph
+  let some app := g "app" | throw (IO.userError "missing linked template")
+  check (app.deps == ["lib"]) "multiple outputs should use one slot"
+  let lib : Output := {dev with name := "out", out := ← path "library"}
+  for supplied in [lib, {lib with siblings := [("dev", dev.out)]}] do
+    compare (g.insert "lib" (.imported supplied)) ["app"] do
+      let headers := (supplied.select? "dev").getD supplied
+      return [← derivation {
+        name := "app", system := tools.system, builder := nix!"{supplied}/bin/tool"
+        structuredAttrs := some [("nested", .obj [("paths", .array [.str headers])])] }]
+  let (_, duplicate) := (Nixpkgs.Define.named "lib" templates).run {}
+  let invalid := Nixpkgs.PackageSet.ofDefinitions dir tools duplicate
+  check (!(invalid.get ⟨"lib"⟩).plan.isOk) "duplicate graph names accepted"
+
 private def testPaths (dir : StoreDir) : IO Unit := do
   let p ← path ".hidden-1"
   let s := p.path dir
@@ -462,9 +485,9 @@ private def testBootstrap (dir : StoreDir) : IO Unit := do
   check (usesBash "gettext-1.0" "dev" && usesBash "libtool-2.6.2" "out")
     "dependency lists and runtime shell interpolation select different Bash outputs"
   -- The two variants share their source and the full Autotools dependency chain.
-  let c : Nixpkgs.Darwin.Stage1.Context := {src, files, boot := b}
-  let variants := stage1.withPackage ⟨"staticBzip2"⟩ [⟨"bzip2Source"⟩, ⟨"autoreconfHook"⟩]
-    fun _ archive hook => c.bzip2 archive hook (enableStatic := true) (enableShared := false)
+  let variants := Nixpkgs.Darwin.Stage1.packages dir src files b fun c t => do
+    let _ ← Nixpkgs.Define.named "staticBzip2"
+      (c.bzip2 t.bzip2Source t.ac (enableStatic := true) (enableShared := false))
   let pair ← IO.ofExcept (variants.select [⟨"bzip2"⟩, ⟨"staticBzip2"⟩]).plan
   let (_, pairJobs) ← (pair.run recordJob).run []
   for name in ["bzip2-1.0.8.tar.gz", "autoreconf-hook", "gettext-1.0"] do
@@ -517,11 +540,37 @@ private def testFinal (dir : StoreDir) : IO Unit := do
     let index := (← get).length
     modify (job :: ·)
     output s!"{index}-{job.name}" job.extraOutputs
-  let plan ← IO.ofExcept (Nixpkgs.Darwin.finalPlan dir src files)
+  let graph ← IO.ofExcept (Nixpkgs.Darwin.finalGraph dir src files)
+  let root := "stage4.stdenv"
+  let all ← IO.ofExcept ((graph.schedule [root]).mapError toString)
+  let order := all.schedule.order
+  check (all.size == 503 && order.eraseDups.length == 503 && order.getLast? == some root)
+    "one stdenv root must schedule 503 distinct producers"
+  let early ← IO.ofExcept ((graph.schedule ["stage1.libpng"]).mapError toString)
+  check (early.size == 32 && early.schedule.order.contains "stage1.zlib" &&
+    !early.schedule.order.contains "stage2.zlib") "stage-1 selection pulled in later stages"
+  let cyclic := graph.insert "stage1.zlib" (.one root pure)
+  let .error (.cycle _) := cyclic.schedule [root]
+    | throw (IO.userError "cross-stage cycle escaped graph validation")
+  let plan ← IO.ofExcept (Nixpkgs.Darwin.compileFinal graph)
   let (result, jobs) ← (plan.run record).run []
   let env ← IO.ofExcept result
   let final :: _ := jobs | throw (IO.userError "empty final plan")
   check (jobs.length == 503 && final.name == "stdenv-darwin") "unexpected final stdenv plan"
+  -- The graph must expose every edge before any concrete store path exists.
+  -- A nested plan or a dependency captured outside the graph would fail here.
+  let mut producers : Std.HashMap String DrvPath := {}
+  for key in order, job in jobs.reverse, index in [:jobs.length] do
+    let some node := graph key | throw (IO.userError s!"unknown node {key}")
+    let expected ← node.deps.mapM fun k => do
+      let some drv := producers[k]? | throw (IO.userError s!"unscheduled dependency {k} of {key}")
+      pure drv
+    let actual := (job.inputs.filterMap fun
+      | .built drv _ => some drv
+      | _ => none).eraseDups
+    check (expected == actual) s!"package edges disagree with recipe inputs for {key}"
+    let producer ← output s!"{index}-{job.name}" job.extraOutputs
+    producers := producers.insert key producer.drv
   let count (name : String) := (jobs.filter (·.name == name)).length
   check (count "bash-5.3p20" == 2 && count "bash-5.3.tar.gz" == 1 &&
     count "perl-5.42.3.tar.gz" == 1) "bootstrap variants must share their source"
@@ -551,6 +600,19 @@ private def testFinal (dir : StoreDir) : IO Unit := do
   let (_, [pkg, _]) ← (hello.run record).run [] | throw (IO.userError "unexpected Hello plan")
   check (pkg.inputs.contains (.built drv "out") && pkg.inputs.contains (.built bash "out"))
     "consumer lost the final environment or shell"
+  -- Replace a producer across stage boundaries and check both the recipe
+  -- fields and the projected StdEnv. The original stage-1 Bash stays live.
+  let replacement ← output "replacement-bash" ["dev"]
+  let changed := graph.insert "stage2.bash" (.imported replacement)
+  let overridePlan ← IO.ofExcept (Nixpkgs.Darwin.compileFinal changed)
+  let (changedEnv, changedJobs) ← (overridePlan.run record).run []
+  let changedEnv ← IO.ofExcept changedEnv
+  check (changedEnv.shell.inputs == [.built replacement.drv "out"] &&
+    (changedJobs.filter (·.name == "bash-5.3p20")).length == 1 &&
+    changedJobs.head?.any (·.inputs.contains (.built replacement.drv "out")) &&
+    changedJobs.any fun j => j.name == "bootstrap-stage3-stdenv-darwin" &&
+      j.inputs.contains (.built replacement.drv "out"))
+    "stage-2 Bash override did not reach both later stages"
   let (failure, _) ← (plan.run fun job => do
     let result ← record job
     if job.name == "bootstrap-stage0-clang" then return {result with siblings := []}

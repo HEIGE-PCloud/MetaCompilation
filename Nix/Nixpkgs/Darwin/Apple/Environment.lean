@@ -70,63 +70,63 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
       fun file => add ("by-name/xc/xcbuild/patches/" ++ file) }
 
 structure Inputs where
-  bash : Output
-  libtool : Output
-  perl : Output
-  autoreconfHook : Output
-  unzip : Output
-  unifdef : Output
-  gnused : Output
-  python : Output
-  bison : Output
-  flex : Output
-  ncurses : Output
-  patchutils : Output
-  darwinTools : Output
-  binutils : Output
-  makeBinaryWrapper : Output
-  libpng : Output
-  zlib : Output
-  bzip2 : Output
-  xz : Output
+  bash : Ref
+  libtool : Ref
+  perl : Ref
+  autoreconfHook : Ref
+  unzip : Ref
+  unifdef : Ref
+  gnused : Ref
+  python : Ref
+  bison : Ref
+  flex : Ref
+  ncurses : Ref
+  patchutils : Ref
+  darwinTools : Ref
+  binutils : Ref
+  makeBinaryWrapper : Ref
+  libpng : Ref
+  zlib : Ref
+  bzip2 : Ref
+  xz : Ref
 
 structure Results where
-  adv : Output
-  iconv : Output
-  cmake : Output
-  xcbuild : Output
-  xml : Output
-  openpam : Output
-  resolv : Output
-  sbuf : Output
-  util : Output
-  cups : Output
-  xar : Output
-  pbzx : Output
-  systemCmds : Output
-  xcodeHook : Output
+  adv : Ref
+  iconv : Ref
+  cmake : Ref
+  xcbuild : Ref
+  xml : Ref
+  openpam : Ref
+  resolv : Ref
+  sbuf : Ref
+  util : Ref
+  cups : Ref
+  xar : Ref
+  pbzx : Ref
+  systemCmds : Ref
+  xcodeHook : Ref
 
 structure Tools where
-  meson : Output
-  ninja : Output
-  xcodeHook : Output
-  openssl : Output
-  pkgConfig : Output
+  meson : Ref
+  ninja : Ref
+  xcodeHook : Ref
+  openssl : Ref
+  pkgConfig : Ref
 
 structure Foundation extends Tools where
-  iconv : Output
+  iconv : Ref
 
 /-- mkAppleDerivation compiles a source release with the bootstrap SDK. Its Meson
 files are templates shipped with the package, checked against the Xcode project. -/
 def mkAppleDerivation (c : Context) (tools : Tools) (r : Release)
     (meson : StorePath) (xcodeHash : String) (fields : Attrs := [])
-    (native : List Output := []) (build : List Output := []) (env : Attrs := [])
+    (native : List Ref := []) (build : List Ref := []) (env : Attrs := [])
     (outputs := ["out", "dev", "man"]) (options : Option StorePath := none)
-    (nativeInstallCheckInputs : List Output := []) : Plan Output := do
-  let template := nix!"substitute {meson} \"$sourceRoot/meson.build\" --subst-var version\n"
+    (nativeInstallCheckInputs : List Ref := []) : Define Ref := do
+  let template := pkg!"substitute {meson} \"$sourceRoot/meson.build\" --subst-var version\n"
   let postUnpack := match options with
     | none => template
-    | some file => template ++ nix!"cp {file} \"$sourceRoot/\"meson.options\n"
+    | some file => template ++ pkg!"cp {file} \"$sourceRoot/\"meson.options\n"
   let deps := native ++ [tools.meson, tools.ninja, tools.xcodeHook] ++ nativeInstallCheckInputs
   c.build r.name r.version (← r.fetch c.fetchEnv) ([
     ("releaseName", .str r.name), ("xcodeProject", .str (r.name ++ ".xcodeproj")),
@@ -134,14 +134,14 @@ def mkAppleDerivation (c : Context) (tools : Tools) (r : Release)
     ("postUnpack", .str postUnpack), ("nativeBuildInputs", inputs deps),
     ("buildInputs", inputs build)] ++ fields) outputs env (parallel := false)
 
-def privateHeaders (e : BuildEnv) (r : Release) (command : String) (vars : Env) : Plan Output :=
+def privateHeaders (e : BuildEnv) (r : Release) (command : String) (vars : Env) : Define Ref :=
   e.legacy (r.name ++ "-deps-private-headers") [("buildCommand", phase command vars)]
 
 /-- libiconv is needed before gettext, which is used in the autoreconf hook. -/
 def foundation (apple : Context) (noCC : BuildEnv) (files : Files)
-    (meson ninja openssl atf pkgConfig : Output) : Plan Foundation := do
+    (meson ninja openssl atf pkgConfig : Ref) : Define Foundation := do
   let xcodeHook ← noCC.setupHook "xcode-project-check-hook" files.xcodeHook []
-    [(openssl.select? "dev").getD openssl]
+    [openssl.prefer "dev"]
   let tools : Tools := {meson, ninja, xcodeHook, openssl, pkgConfig}
   let patch := phase (include_str "phases/libiconv-post-patch.sh") [("test", files.iconvTest)]
   let install := r#"install_name_tool "$out/lib/libiconv.2.dylib" \

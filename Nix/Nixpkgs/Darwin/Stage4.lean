@@ -6,61 +6,46 @@ public import Nixpkgs.Darwin.Stage4.LLVM
 open Nix
 namespace Nixpkgs.Darwin.Stage4
 
-/-- The stage-4 overrides in stdenv/darwin/default.nix. Shared recipes are
-instantiated with the current shell, compiler and SDK. -/
-private def graph (dir : StoreDir) (c : Stage1.Context) (files : Files) (p : Previous)
-    (clangLib : Output) : Graph :=
-  let noCC (deps : List String) (make : BuildEnv → Builder deps.length) :=
-    Node.recipe ("stdenvNoCC" :: deps) fun env => make ⟨c.src, p.bash, env⟩
-  fun key => match key with
-  | "stdenvNoCC" => some <| .leaf fun _ => environment c.src c.boot.tools p true
-  | "coreutils" => some (.imported p.coreutils)
-  | "bashNonInteractive" => some (.imported p.bash)
-  | "xz" => some (.imported p.xz)
-  | "zlib" => some (.imported p.zlib)
-  | "gettext" => some (.imported p.gettext)
-  | "locale" => some <| noCC [] fun e => Stage3.locale c.fetchEnv e p.adv p.bmake
-  | "diffutils" => some <| .recipe ["updateAutotoolsGnuConfigScriptsHook", "xz", "coreutils"]
-      (diffutils c files)
-  | "gzip" => some <| .two "updateAutotoolsGnuConfigScriptsHook" "bashNonInteractive" (gzip c files)
-  | "patch" => some <| .two "autoreconfHook" "ed" (patch c)
-  | "gnutar" => some <| .recipe ["autoreconfHook", "versionCheckHook", "gettext"] (tar c files)
-  | "gawk" => some <| .recipe ["autoreconfHook", "texinfo", "locale"] (awk c files)
-  | "gnumake" => some <| .recipe ["autoreconfHook", "pkg-config", "texinfo", "versionCheckHook"]
-      (make c files)
-  | "expand-response-params" => some <| .leaf fun _ => c.env.expandParams
-  | "pkg-config-unwrapped" => some <| .leaf fun _ => PkgConfig.unwrapped c files.pkgConfig p.iconv
-  | "pkg-config" => some <| noCC ["pkg-config-unwrapped", "expand-response-params"]
-      fun e => PkgConfig.wrap e files.pkgWrapper
-  | "lld" => some <| .leaf fun _ => lld c files p
-  | "llvm-binutils" => some <| noCC ["lld"] fun e => llvmBinutils e p.llvm
-  | "bintools" => some <| noCC ["expand-response-params", "coreutils"] fun e expand core =>
-      e.wrapBinutils p.sdk expand p.libSystem p.binutils ⟨core, p.grep, "1010.6", p.bash⟩
-  | "cc" => some <| noCC ["expand-response-params", "bintools", "coreutils"] fun e expand bin core =>
-      e.wrapClang p.sdk expand p.libSystem bin p.clang clangLib p.libcxx p.rt
-        ⟨core, p.grep, llvmVersion, p.bash⟩ "clang"
-  | _ => Stage1.graph c dir key
-
-/-- Build the final stdenv given the preceding package set. Only the output
-identities of stage 3 are required, never its derivation arguments. -/
-public def plan (dir : StoreDir) (src : Sources) (shared : Stage1.Files) (files : Files)
-    (boot : Bootstrap) (p : Previous) : Except String (Plan (Except String StdEnv)) := do
-  let some lib := p.clang.select? "lib" | throw "stage-3 Clang is missing its lib output"
-  return do
-    let env ← environment src boot.tools p
-    let c : Stage1.Context := {
-      src, files := shared, boot, host := ⟨p.bash, env, p.cc, p.clang, p.libSystem, p.sdk, some 21⟩ }
-    let program ← match (graph dir c files p lib).schedule [
-      "cc", "bintools", "expand-response-params", "llvm-binutils", "lld", "locale",
-      "updateAutotoolsGnuConfigScriptsHook", "gnu-config", "findutils", "diffutils",
-      "gnused", "gawk", "gnutar", "gzip", "gnumake", "patch", "file", "ed"] with
-      | .error err => return .error (toString err)
-      | .ok program => pure program
-    let [cc, bin, expand, llvmBin, ld, loc, update, config, find, diff, sed, awk, tar,
-         gzip, make, patch, file, ed] ← program.toPlan | return .error "unexpected stage-4 selection"
-    let result ← stdenv src boot.tools p
-      ⟨cc, bin, expand, llvmBin, ld, loc, update, config, find, diff, sed, awk, tar,
-       gzip, make, patch, file, ed⟩
-    return .ok {system, shell := shell p.bash, stdenv := result}
+/-- Inherit the stage-3 compiler, SDK and core tools. Rebuild the remaining
+GNU tools and wrappers against them, then declare the final environment. -/
+public def define (dir : StoreDir) (src : Sources) (shared : Stage1.Files) (files : Files)
+    (boot : BootRefs) (p : Previous) : Define Ref := do
+  let env ← environment src boot.tools p
+  let noCC ← environment src boot.tools p true
+  let e : BuildEnv := ⟨src, p.bash, noCC⟩
+  let c : Stage1.Context := {
+    src, files := shared, boot, host := ⟨p.bash, env, p.cc, p.clang, p.libSystem, p.sdk, some 21⟩ }
+  let config ← c.env.gnuConfig boot.guess boot.sub
+  let update ← e.updateConfig config
+  let loc ← Stage3.locale c.fetchEnv e p.adv p.bmake
+  let check ← Stage1.versionCheck e shared dir p.coreutils
+  let file ← c.file update check p.zlib
+  let m4 ← c.gnum4
+  let perl ← Stage1.perlPackages c p.zlib
+  let texinfo ← c.texinfo update p.bash p.gettext perl
+  let autoconf ← c.autoconf m4 perl texinfo
+  let automake ← c.automake update autoconf perl
+  let libtool ← c.libtool update m4 file p.bash
+  let ac ← Stage1.autoreconf e shared autoconf automake p.gettext libtool
+  let find ← c.findutils update p.coreutils
+  let diff ← diffutils c files update p.xz p.coreutils
+  let sed ← c.gnused update perl
+  let awk ← awk c files ac texinfo loc
+  let tar ← tar c files ac check p.gettext
+  let gzip ← gzip c files update p.bash
+  let ed ← c.ed (← c.lzip) p.bash
+  let patch ← patch c ac ed
+  let expand ← c.env.expandParams
+  let pkg ← PkgConfig.unwrapped c files.pkgConfig p.iconv
+  let wrapper ← PkgConfig.wrap e files.pkgWrapper pkg expand
+  let make ← make c files ac wrapper texinfo check
+  let ld ← lld c files p
+  let llvmBin ← llvmBinutils e p.llvm ld
+  let bin ← e.wrapBinutils p.sdk expand p.libSystem p.binutils ⟨p.coreutils, p.grep, "1010.6", p.bash⟩
+  let cc ← e.wrapClang p.sdk expand p.libSystem bin p.clang (p.clang.ref "lib") p.libcxx p.rt
+    ⟨p.coreutils, p.grep, llvmVersion, p.bash⟩ "clang"
+  Define.named "stdenv" <| stdenv src boot.tools p
+    ⟨cc, bin, expand, llvmBin, ld, loc, update, config, find, diff, sed, awk, tar,
+     gzip, make, patch, file, ed⟩
 
 end Nixpkgs.Darwin.Stage4

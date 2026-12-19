@@ -7,10 +7,10 @@ namespace Nixpkgs.Darwin.Stage4
 public section
 
 /-- LLD is compiled with stage 3. Its source subset is a no-CC runCommand. -/
-def lld (c : Context) (files : Files) (p : Previous) : Plan Output := do
+def lld (c : Context) (files : Files) (p : Previous) : Define Ref := do
   let src ← c.fetchEnv.github "llvm" "llvm-project" s!"llvmorg-{llvmVersion}"
     ⟨.sha256, "pgd8g9Yfvp7abjCCKSmIn1smAROjqtfZaJkaUkBSKW0=", by decide⟩
-  let command := nix!"mkdir -p \"$out\"\ncp -r {src}/cmake \"$out\"\ncp -r {src}/lld \"$out\"\nmkdir -p \"$out/libunwind\"\ncp -r {src}/libunwind/include \"$out/libunwind\"\nmkdir -p \"$out/llvm\"\n"
+  let command := pkg!"mkdir -p \"$out\"\ncp -r {src}/cmake \"$out\"\ncp -r {src}/lld \"$out\"\nmkdir -p \"$out/libunwind\"\ncp -r {src}/libunwind/include \"$out/libunwind\"\nmkdir -p \"$out/llvm\"\n"
   let noCC : BuildEnv := ⟨c.src, p.bash, p.noCC⟩
   let name := s!"lld-src-{llvmVersion}"
   let subset ← noCC.structured name [
@@ -21,11 +21,11 @@ def lld (c : Context) (files : Files) (p : Previous) : Plan Output := do
     ("src", .str subset), ("sourceRoot", .str (name ++ "/lld")),
     ("patches", sourcePaths files.lld), ("nativeBuildInputs", inputs [p.cmake, p.ninja]),
     ("buildInputs", inputs [p.llvm, p.xml]),
-    ("cmakeFlags", .array [.str (nix!"-DLLD_INSTALL_PACKAGE_DIR:STRING={dev}/lib/cmake/lld"),
-      .str (nix!"-DLLVM_TABLEGEN_EXE:STRING={p.tblgen}/bin/llvm-tblgen")])])
+    ("cmakeFlags", .array [.str (pkg!"-DLLD_INSTALL_PACKAGE_DIR:STRING={dev}/lib/cmake/lld"),
+      .str (pkg!"-DLLVM_TABLEGEN_EXE:STRING={p.tblgen}/bin/llvm-tblgen")])])
     (outputs := ["out", "lib", "dev"])
 
-def llvmBinutils (e : BuildEnv) (llvm lld : Output) : Plan Output :=
+def llvmBinutils (e : BuildEnv) (llvm lld : Ref) : Define Ref :=
   let command := phase (include_str "../phases/llvm-binutils.sh") [("lld", lld), ("llvm", llvm)]
   e.structured s!"llvm-binutils-{llvmVersion}" (package "llvm-binutils" llvmVersion ++ [
     ("preferLocalBuild", flag true), ("passAsFile", strings ["buildCommand"]),
