@@ -1,6 +1,7 @@
 module
 
 public import Nix.Derivation
+public import Nix.Unique
 
 @[expose] public section
 
@@ -27,7 +28,7 @@ def empty : InputTree := .node [] []
 def insert (via : List String) (names : List String) (tree : InputTree) : InputTree :=
   let .node outputs children := tree
   match via with
-  | [] => .node ((outputs ++ names).eraseDups) children
+  | [] => .node (firstUses (outputs ++ names)) children
   | name :: rest =>
     let child := (children.lookup name).getD empty
     .node outputs ((name, insert rest names child) :: children.filter (·.1 != name))
@@ -47,10 +48,12 @@ decreasing_by
 end InputTree
 
 def inputDrvsJson (deps : List DrvInput) : Json :=
-  let tree := deps.foldl (fun acc dep =>
-    acc.insert (dep.drv.val.base :: dep.via) dep.outputs) InputTree.empty
-  let .node _ roots := tree
-  Json.mkObj (roots.map fun (k, t) => (k, t.toJson))
+  -- Raw specs can still repeat a producer or select dynamic outputs.
+  -- Index the roots so each producer updates only its own subtree.
+  let roots := deps.foldl (fun (acc : Std.HashMap String InputTree) dep =>
+    let key := dep.drv.val.base
+    acc.insert key ((acc.getD key .empty).insert dep.via dep.outputs)) {}
+  Json.mkObj (roots.toList.map fun (k, t) => (k, t.toJson))
 
 /-- Encode a checked store derivation exactly as specified. -/
 def Derivation.toJson (d : Derivation) : Json :=
@@ -58,7 +61,7 @@ def Derivation.toJson (d : Derivation) : Json :=
   let result := json% {
     "version": 4, "name": $(d.name), "system": $(d.system),
     "builder": $(d.builder), "args": $(d.args), "env": $env,
-    "inputs": {"srcs": $(d.srcs.eraseDups.map StorePath.base), "drvs": $(inputDrvsJson d.drvs)},
+    "inputs": {"srcs": $((firstUses d.srcs).map StorePath.base), "drvs": $(inputDrvsJson d.drvs)},
     "outputs": $(d.outputs.toJson)
   }
   match d.structuredAttrs with

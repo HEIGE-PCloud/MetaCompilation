@@ -1,6 +1,8 @@
 module
 
 public import Nix.Derivation
+public import Nix.Unique
+public import Std.Data.TreeSet
 
 @[expose] public section
 
@@ -27,7 +29,7 @@ inductive Input where
   | built (drv : DrvPath) (name : String)
   | deep (drv : DrvPath)
   | missingOutput (drv : DrvPath) (name : String)
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Hashable
 
 inductive Fragment where
   | text (value : String)
@@ -143,12 +145,40 @@ def fields (d : Recipe) : List BuildString :=
     (d.structuredAttrs.getD []).flatMap fun x => x.2.strings)
 
 def inputs (d : Recipe) : List Input :=
-  (d.fields.flatMap BuildString.inputs).eraseDups
+  firstUses (d.fields.flatMap BuildString.inputs)
+
+theorem inputs_nodup (d : Recipe) : d.inputs.Nodup := firstUses_nodup _
 
 /-- The dependency set covers exactly the explicit references in every build field. -/
 theorem mem_inputs (d : Recipe) (i : Input) :
     i ∈ d.inputs ↔ ∃ s ∈ d.fields, ∃ part ∈ s.parts, part.input? = some i := by
   simp [inputs, List.mem_flatMap]
+
+/-- Accumulate output selections by actual producer, independently of which
+package supplied it. The arrays preserve first-use order for the JSON API. -/
+def resolveInputs (d : Recipe) : Except String (List StorePath × List DrvInput) := do
+  let mut sources : Array StorePath := #[]
+  let mut seen : Std.HashSet StorePath := {}
+  let mut order : Array DrvPath := #[]
+  let mut selected : Std.HashMap DrvPath (Std.TreeSet String) := {}
+  for field in d.fields do
+    for part in field.parts do
+      match part.input? with
+      | none => pure ()
+      | some (.source p) =>
+        unless p ∈ seen do
+          seen := seen.insert p
+          sources := sources.push p
+      | some (.built drv name) =>
+        let names := selected.getD drv {}
+        if names.isEmpty then order := order.push drv
+        selected := selected.insert drv (names.insert name)
+      | some (.missingOutput drv name) =>
+        throw s!"{drv.val.base} has no known output '{name}'"
+      | some (.deep drv) =>
+        throw s!"cannot lower deep derivation context for {drv.val.base} without its closure"
+  return (sources.toList, order.toList.map fun drv =>
+    { drv, outputs := (selected.getD drv {}).toList })
 
 def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
   if d.fixed.isSome && !d.extraOutputs.isEmpty then
@@ -158,12 +188,7 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
       throw s!"invalid or reserved recipe environment key '{key}'"
   if d.fields.any (fun s => (s.render dir).contains '\x00') then
     throw "a builder, argument or environment value contains a NUL byte"
-  let inputs := d.inputs
-  for input in inputs do
-    if let .missingOutput drv name := input then
-      throw s!"{drv.val.base} has no known output '{name}'"
-    if let .deep drv := input then
-      throw s!"cannot lower deep derivation context for {drv.val.base} without its closure"
+  let (srcs, drvs) ← d.resolveInputs
   let spec : DerivationSpec := {
     name := d.name
     system := d.system
@@ -171,12 +196,7 @@ def lower (d : Recipe) (dir : StoreDir) : Except String Derivation := do
     args := d.args.map (·.render dir)
     env := d.env.map fun (key, value) => (key, value.render dir)
     structuredAttrs := d.structuredAttrs.map fun xs => xs.map fun x => (x.1, x.2.render dir)
-    srcs := inputs.filterMap fun
-      | .source p => some p
-      | _ => none
-    drvs := inputs.filterMap fun
-      | .built drv name => some { drv, outputs := [name] }
-      | _ => none
+    srcs, drvs
     outputs := match d.fixed with
       | none => .deferred ("out" :: d.extraOutputs)
       | some (method, hash) => .fixed method hash

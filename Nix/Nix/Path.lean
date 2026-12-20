@@ -46,6 +46,8 @@ structure StorePath where
   valid : ValidBase base
   deriving DecidableEq, Repr
 
+instance : Hashable StorePath := ⟨fun p => hash p.base⟩
+
 theorem validStoreBase_iff (bytes : ByteArray) (name : String) :
     ValidBase (storeHash bytes ++ "-" ++ name) ↔ ValidName name := by
   obtain ⟨len, chars⟩ := storeHash_spec bytes

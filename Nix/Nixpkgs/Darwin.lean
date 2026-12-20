@@ -90,7 +90,7 @@ public def plan (src : Sources) : Except String (Plan (Except String Bootstrap))
   let (refs, defs) := (initial src).run {}
   let graph ← defs.graph
   let .node root .. := refs.stage1 | throw "expected a stage-1 producer"
-  graph.project (defs.name root) fun get => refs.mapM (Ref.resolve (get ∘ defs.name))
+  graph.project (← defs.name root) fun get => refs.mapM (Ref.resolve fun key => defs.name key >>= get)
 
 public def Bootstrap.packages (b : Bootstrap) (dir : StoreDir) : PackageSet :=
   .ofStdEnv dir { system, shell := nix!"{b.tools}/bin/bash", stdenv := b.stage1 }

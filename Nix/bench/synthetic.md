@@ -94,6 +94,11 @@ recompute all n reachable recipes.
 
 ## Apple M1 Pro results
 
+The [package ID rerun](#package-id-rerun) compares the original suite below
+with the new slot and input representations.
+
+### Baseline at `3f559a8`
+
 The [smoke test](results/apple-m1-pro-synthetic-smoke.json) passed all 30 cases
 with two seeds per process for the non-incremental cases. The
 [standard sweep](results/apple-m1-pro-synthetic-standard.json) contains 68
@@ -150,3 +155,47 @@ a full recomputation, which took longer with the cache than a fresh run
 Lean matched all 34 stress cases. Across the other tools, 19 configurations
 exited unsuccessfully across four deep workloads (chain, diamond, parallel
 with one chain, and override). The report preserves these failures.
+
+## Package ID rerun
+
+The [smoke](results/apple-m1-pro-ids-smoke.json),
+[standard](results/apple-m1-pro-ids-standard.json) and
+[stress](results/apple-m1-pro-ids-stress.json) sweeps used the same pins, seeds,
+sizes, batches and timeouts as the baseline. Every Lean case matched upstream
+Nix's ordered final paths. Nix supplied reference paths by forcing producers
+in order on deep cases. Five external configurations failed in the standard
+sweep and twenty in the stress sweep, all on deep graphs. This includes
+iets with four workers hitting its depth limit on the large diamond.
+
+For ten requested packages out of one million, Lean's median fell from 1,474 ms
+to 1,170 ms and peak RSS fell from 271 to 255 MiB. Declaring and indexing
+the full catalog still takes time. The 10,000-field environment and structured
+attribute tests still took over one second each. Those workloads have zero
+producer slots.
+
+### Interleaved runs
+
+For the [paired measurements](results/apple-m1-pro-ids-pairs.json), both
+executables were built locally, one from `3f559a8` and one with the package ID
+changes. Each pair ran the same workload in fresh processes in shuffled
+order. The transform case uses the standard size and the others use stress
+sizes. We checked the resulting path or ordered multi-root digest against
+the Nix reference, discarded one warmup pair and measured five pairs. The
+table compares median wall times in milliseconds.
+
+| Workload | Before | After | Before / after |
+| --- | ---: | ---: | ---: |
+| 10,000 dependencies on one root | 1,969.90 | 269.72 | 7.30× |
+| Dense graph with 256 nodes | 257.93 | 176.72 | 1.46× |
+| 10,000 nodes in 100 chains | 253.06 | 259.45 | 0.98× |
+| 10,000 nodes in 10,000 chains | 213.80 | 214.87 | 1.00× |
+| 100,000 uses of 1,000 producers | 1,381.52 | 219.17 | 6.30× |
+| 100,000 uses of one producer | 201.50 | 193.88 | 1.04× |
+| Filter and transform 10,000 numbers | 33.78 | 34.06 | 0.99× |
+
+The largest gains are in recipes with many distinct producers. The real
+[503-derivation Darwin stdenv](results/apple-m1-pro-ids-stdenv.json)
+remained close to its [previous median](results/apple-m1-pro-stdenv-verified-paths.json)
+at 158.40 ms versus 158.57 ms, with 15 runs after two warmups. In the same
+rerun, iets with four workers took 106.23 ms and Nix took 487.52 ms.
+All eight configurations returned the same final derivation path.

@@ -29,11 +29,13 @@ private def pathDigest (c : Context) (kind hash name : String) : ByteArray :=
 private def path (c : Context) (kind hash name : String) (hn : ValidName name) : StorePath :=
   .ofDigest (pathDigest c kind hash name) name hn
 
-private def textDigest (c : Context) (name text : String) (refs : List String) : ByteArray :=
-  pathDigest c (String.intercalate ":" ("text" :: refs.eraseDups.mergeSort)) (digest c text) name
+-- TreeMap.keys is already ordered and duplicate-free. In particular the
+-- derivation case can reuse the actual input map, even with no sources.
+private def textDigest (c : Context) (name text : String) (refs : Std.TreeMap String α) : ByteArray :=
+  pathDigest c (String.intercalate ":" ("text" :: refs.keys)) (digest c text) name
 
 public def textPath (c : Context) (name text : String) (refs : List String := []) :=
-  StorePath.ofDigestChecked (textDigest c name text refs) name
+  StorePath.ofDigestChecked (textDigest c name text (Std.TreeMap.unitOfList refs)) name
 
 private def narString (data : ByteArray) : ByteArray := Id.run do
   let mut size := ByteArray.empty
@@ -85,7 +87,7 @@ private def quote (s : String) : String :=
 private def list (items : List String) := "[" ++ String.intercalate "," items ++ "]"
 private def tuple (items : List String) := "(" ++ String.intercalate "," items ++ ")"
 
-private abbrev Inputs := Std.TreeMap String (List String)
+private abbrev Inputs := Std.TreeMap String (Std.TreeSet String)
 
 -- The ATerm uses actual producer paths on disk and producer hashes when
 -- calculating outputs. Merge multiple output selections under each key.
@@ -95,7 +97,8 @@ private def inputs (d : Derivation) (key : DrvPath → Except String String) :
   for dep in d.drvs do
     unless dep.via.isEmpty do throw "dynamic derivation inputs are unsupported"
     let k ← key dep.drv
-    result := result.insert k ((result.getD k []) ++ dep.outputs)
+    let names := dep.outputs.foldl (fun acc name => acc.insert name) (result.getD k {})
+    result := result.insert k names
   return result
 
 private def bindings (dir : StoreDir) (paths : List (String × StorePath)) :=
@@ -113,7 +116,7 @@ private def render (d : Derivation) (env : List (String × String)) (srcs : List
     (outputs : List (String × String)) (algo hash : String) : String :=
   let outs := outputs.map fun (key, value) => tuple ([key, value, algo, hash].map quote)
   let drvs := deps.toList.map fun (key, names) =>
-    tuple [quote key, list (names.eraseDups.mergeSort.map quote)]
+    tuple [quote key, list (names.toList.map quote)]
   let env := (env ++ outputs).mergeSort (fun a b => a.1 <= b.1)
   "Derive" ++ tuple [list outs, list drvs, list (srcs.map quote), quote d.system,
     quote d.builder, list (d.args.map quote), list (env.map fun (k, v) => tuple [quote k, quote v])]
@@ -133,7 +136,7 @@ public def compute (c : Context) (job : Recipe) :
   let env := match d.structuredAttrs with
     | none => d.env
     | some fields => ("__json", structuredJson fields) :: d.env
-  let srcs := (d.srcs.map (·.path c.dir)).eraseDups.mergeSort
+  let srcs := (d.srcs.map (·.path c.dir)).mergeSort
   let actual ← liftM (inputs d fun drv => pure (drv.val.path c.dir))
   let hashes := (← get).hashes
   let modulo ← liftM (inputs d fun drv => do
@@ -149,7 +152,8 @@ public def compute (c : Context) (job : Recipe) :
     let values := bindings c.dir (("out", out) :: siblings)
     let recursiveHash := recursive values
     let bytes := render d env srcs actual values method hash
-    let root := textDigest c (d.name ++ ".drv") bytes (srcs ++ actual.keys)
+    let refs := srcs.foldl (fun acc p => acc.insertIfNew p {}) actual
+    let root := textDigest c (d.name ++ ".drv") bytes refs
     let drv := DrvPath.ofDigest root d.name d.validDrvName hn.1
     modify fun s => {s with hashes := s.hashes.insert drv.val.base recursiveHash}
     return ({drv, out, siblings}, bytes)

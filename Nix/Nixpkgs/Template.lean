@@ -6,10 +6,16 @@ open Nix
 namespace Nixpkgs
 public section
 
+/-- Position in the declaration array. Extending the same set leaves
+existing identities unchanged. Public names are assigned separately. -/
+structure PackageId where
+  index : Nat
+  deriving DecidableEq, Hashable, Repr
+
 /-- A package argument is a reference to a producer, or an output supplied
 by a caller who already has that producer (e.g. a standalone stage). -/
 inductive Ref where
-  | node (key : String)
+  | node (key : PackageId)
   | known (value : Output)
   | prefer (producer : Ref) (name : String)
   deriving BEq
@@ -58,22 +64,45 @@ structure RecipeTemplate where
 /-- A field compiled against a particular list of input slots. -/
 private abbrev Bound (n : Nat) (α : Type) := (Fin n → Output) → α
 
-private def Ref.key? : Ref → Option String
+private def Ref.key? : Ref → Option PackageId
   | .known _ => none
   | .node key => some key
   | .prefer r _ => r.key?
 
-def Ref.resolve (get : String → Except String Output) : Ref → Except String Output
+def Ref.resolve (get : PackageId → Except String Output) : Ref → Except String Output
   | .known o => pure o
   | .node key => get key
   | .prefer r name => do
     let o ← r.resolve get
     return (o.select? name).getD o
 
-private def Ref.link (keys : List String) : Ref → Except String (Bound keys.length Output)
+/-- One slot per local producer. The bound is the arity of this recipe,
+independent of how many times an argument occurs in its fields. -/
+private structure Slots where
+  ids : List PackageId
+  unique : ids.Nodup
+  positions : Std.HashMap PackageId (Fin ids.length)
+  correct : ∀ i : Fin ids.length, positions[ids.get i]? = some i
+
+private def Slots.ofUses (uses : List PackageId) : Slots :=
+  let ids := firstUses uses
+  let entries : List (PackageId × Fin ids.length) :=
+    ids.mapFinIdx fun i key h => (key, ⟨i, h⟩)
+  have nd : ids.Nodup := firstUses_nodup uses
+  ⟨ids, nd, .ofList entries, by
+    intro i
+    apply Std.HashMap.getElem?_ofList_of_mem (k := ids.get i) (by simp)
+    · rw [List.pairwise_iff_getElem]
+      intro a b ha hb lt
+      simp only [entries, List.length_mapFinIdx] at ha hb
+      have ne := List.pairwise_iff_getElem.mp nd a b ha hb lt
+      simpa [entries] using ne
+    · exact List.mem_mapFinIdx.mpr ⟨i.val, i.isLt, rfl⟩⟩
+
+private def Ref.link (keys : Slots) : Ref → Except String (Bound keys.ids.length Output)
   | .known o => pure fun _ => o
   | .node key => do
-    let some i := keys.finIdxOf? key | throw s!"no slot for package {key}"
+    let some i := keys.positions[key]? | throw s!"no slot for package {key.index}"
     return fun args => args i
   | .prefer r name => do
     let value ← r.link keys
@@ -81,7 +110,7 @@ private def Ref.link (keys : List String) : Ref → Except String (Bound keys.le
       let o := value args
       (o.select? name).getD o
 
-private def Part.link (keys : List String) : Part → Except String (Bound keys.length BuildString)
+private def Part.link (keys : Slots) : Part → Except String (Bound keys.ids.length BuildString)
   | .text s => pure fun _ => s
   | .source p => pure fun _ => p
   | .argument r required => do
@@ -92,8 +121,8 @@ private def Part.link (keys : List String) : Part → Except String (Bound keys.
       | none => o
       | some name => o.ref name
 
-private def TemplateString.link (keys : List String) (s : TemplateString) :
-    Except String (Bound keys.length BuildString) := do
+private def TemplateString.link (keys : Slots) (s : TemplateString) :
+    Except String (Bound keys.ids.length BuildString) := do
   let parts ← s.parts.mapM (Part.link keys)
   return fun args => ⟨parts.flatMap fun part => (part args).parts⟩
 
@@ -109,8 +138,8 @@ decreasing_by
     simp_wf
     first | omega | (cases x; rename_i v h; cases v; simp_all; omega)
 
-private def TemplateAttr.link (keys : List String) :
-    TemplateAttr → Except String (Bound keys.length Attr)
+private def TemplateAttr.link (keys : Slots) :
+    TemplateAttr → Except String (Bound keys.ids.length Attr)
   | .literal x => pure fun _ => .literal x
   | .str s => do
     let value ← s.link keys
@@ -131,23 +160,25 @@ decreasing_by
 
 /-- Multiple named outputs and repeated interpolations use one slot per
 producer. Linking resolves names to indices before the first job runs. -/
-def RecipeTemplate.node (job : RecipeTemplate) (name : String → String) : Except String Node := do
+def RecipeTemplate.node (job : RecipeTemplate) (name : PackageId → Except String String) : Except String Node := do
   let strings := job.builder :: (job.args ++ job.env.map Prod.snd ++
     (job.structuredAttrs.getD []).flatMap fun x => x.2.strings)
-  let keys : List String := (strings.flatMap fun (s : TemplateString) => s.parts.filterMap fun
+  let keys := Slots.ofUses (strings.flatMap fun (s : TemplateString) => s.parts.filterMap fun
     | .argument r _ => r.key?
-    | _ => none).eraseDups
+    | _ => none)
   link keys
 where
-  link (keys : List String) : Except String Node := do
+  link (keys : Slots) : Except String Node := do
     let builder ← job.builder.link keys
     let args ← job.args.mapM (TemplateString.link keys)
-    let env : List (String × Bound keys.length BuildString) ←
+    let env : List (String × Bound keys.ids.length BuildString) ←
       job.env.mapM fun (k, v) => do return (k, ← v.link keys)
-    let attrs : Option (List (String × Bound keys.length Attr)) ←
+    let attrs : Option (List (String × Bound keys.ids.length Attr)) ←
       job.structuredAttrs.mapM fun xs => xs.mapM fun (k, v) => do return (k, ← v.link keys)
-    return ⟨keys.map name, fun values =>
-      let inputs : Fin keys.length → Output := fun i => values (i.cast (by simp))
+    let ids : Vector PackageId keys.ids.length := ⟨keys.ids.toArray, by simp⟩
+    let deps ← ids.mapM name
+    return ⟨deps.toList, fun values =>
+      let inputs : Fin keys.ids.length → Output := fun i => values (i.cast (by simp))
       derivation {
         name := job.name, system := job.system, fixed := job.fixed, extraOutputs := job.extraOutputs
         builder := builder inputs, args := args.map (· inputs)

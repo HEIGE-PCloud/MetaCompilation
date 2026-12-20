@@ -319,6 +319,46 @@ private def testGraph (dir : StoreDir) : IO Unit := do
   let invalid := Nixpkgs.PackageSet.ofDefinitions dir tools duplicate
   check (!(invalid.get ⟨"lib"⟩).plan.isOk) "duplicate graph names accepted"
 
+/-- Distinct names may denote the same derivation after overriding a package.
+Repeated uses affect string contents but must not multiply inputs. -/
+private def testIdentities (dir : StoreDir) : IO Unit := do
+  let defns : Nixpkgs.Define Unit := do
+    let leaf := fun _ => ({name := "lib", system := "example", builder := "builder"} :
+      Nixpkgs.RecipeTemplate)
+    let a ← Nixpkgs.Define.named "left" (Nixpkgs.Define.recipe "lib" leaf)
+    let b ← Nixpkgs.Define.named "right" (Nixpkgs.Define.recipe "lib" leaf)
+    let _ ← Nixpkgs.Define.recipe "app" fun _ => {
+      name := "app", system := "example", builder := pkg!"{b}:{a}:{b}"
+      args := [a.ref "dev", b.ref "dev"] }
+  let (_, defs) := defns.run {}
+  let graph ← IO.ofExcept defs.graph
+  let some app ← IO.ofExcept (graph "app") | throw (IO.userError "missing app")
+  check (app.deps == ["right", "left"]) "incorrect first-use slot order"
+  let drv ← IO.ofExcept (← path "lib.drv").asDrv
+  let lib : Output := { drv, out := ← path "lib", siblings := [("dev", ← path "headers")] }
+  let g := (graph.insert "right" (.imported lib)).insert "left" (.imported lib)
+  let plan ← IO.ofExcept ((g.compile ["app"]).mapError toString)
+  let (_, [job]) ← (plan.run fun job => do
+    modify (job :: ·)
+    pure lib : StateT (List Recipe) IO (List Output)).run []
+    | throw (IO.userError "expected one consumer")
+  let out := lib.out.path dir
+  check (job.builder.render dir == s!"{out}:{out}:{out}") "lost a repeated interpolation"
+  check (job.inputs == [.built drv "out", .built drv "dev"]) "wrong input order"
+  let lowered ← IO.ofExcept (job.lower dir)
+  let [producer] := lowered.drvs | throw (IO.userError "aliased producers weren't merged")
+  check (producer.drv == drv && producer.outputs == ["dev", "out"]) "wrong output set"
+  let src ← path "source"
+  let changed := {job with args := [nix!"{src}:{src}", nix!"{src}"]}
+  check ((← IO.ofExcept (changed.lower dir)).srcs == [src]) "repeated source input"
+  -- The default label generated for a repeated stem can be an explicit
+  -- declaration's literal name. Neither declaration may silently disappear.
+  let collision : Nixpkgs.Define Unit := do
+    for name in ["lib", "lib#2", "lib"] do
+      let _ ← Nixpkgs.Define.recipe name fun _ => {name, system := "example", builder := "b"}
+  let (_, bad) := collision.run {}
+  check (bad.jobs.size == 3 && !bad.graph.isOk) "declaration labels overwrote an identity"
+
 private def testPaths (dir : StoreDir) : IO Unit := do
   let p ← path ".hidden-1"
   let s := p.path dir
@@ -712,6 +752,7 @@ public def main (args : List String) : IO Unit := do
     testPackageSet dir
     testRequests dir
     testGraph dir
+    testIdentities dir
     testImport dir
     testBootstrap dir
     testFinal dir

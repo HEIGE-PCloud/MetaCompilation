@@ -95,7 +95,7 @@ private def Case.template (c : Case) (files : List StorePath) (i : Nat) (replace
   let name := s!"synth-{c.seed}-{i}"
   let system := "aarch64-darwin"
   let builder := "/bin/sh"
-  let refs := (c.deps i).map fun k => Part.argument (.node (key k)) none
+  let refs := (c.deps i).map fun k => Part.argument (.node ⟨k⟩) none
   let deps : TemplateString := ⟨refs.intersperse (.text ":")⟩
   let payload : TemplateString := if replace && c.edit != "noop" then "changed"
     else if c.kind == "sources" then ⟨(files.map Part.source).intersperse (.text ":")⟩
@@ -128,10 +128,11 @@ private def Case.graph (c : Case) (files : List StorePath) : Except String Graph
   let declarations : Define Unit := do
     for i in [:c.count] do
       let _ ← Define.recipe (key i) fun _ => c.template files i false
-  let g ← (declarations.run {}).2.graph
+  let defs := (declarations.run {}).2
+  let g ← defs.graph
   if let some i := c.changed then
     return fun requested => do
-      if requested == key i then return some (← (c.template files i true).node id)
+      if requested == key i then return some (← (c.template files i true).node defs.name)
       g requested
   return g
 
