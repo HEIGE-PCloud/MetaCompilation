@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lean package IDs · Benchmark comparison</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg:#f5f6f8; --surface:#fff; --text:#18233a; --muted:#556379;
+  --line:#dfe4ec; --before:#9ba8ba; --after:#3863dc;
+  --good:#066b51; --bad:#b04125; --hover:#f1f5fe;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg:#10141b; --surface:#181e28; --text:#edf1f8; --muted:#afbacb;
+    --line:#303a4b; --before:#8996ab; --after:#86a6ff;
+    --good:#66dabb; --bad:#ffac8e; --hover:#212d42;
+  }
+}
+* {box-sizing:border-box}
+body {margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,sans-serif}
+main {max-width:1080px; margin:auto; padding:clamp(14px,4vw,50px)}
+h1 {font-size:clamp(23px,4vw,34px); letter-spacing:-.04em; margin:4px 0 0; line-height:1.2}
+p {color:var(--muted); margin:8px 0; font-size:14px}
+.eyebrow {color:var(--after); text-transform:uppercase; letter-spacing:.11em; font-size:12px; font-weight:700}
+.controls {display:flex; gap:16px; margin:24px 0 16px; flex-wrap:wrap}
+label {font-size:13px; color:var(--muted); font-weight:600}
+select {display:block; width:100%; min-height:44px; margin-top:5px; padding:8px 30px 8px 12px;
+  border:1px solid var(--line); border-radius:8px; color:var(--text); background-color:var(--surface); font:500 15px system-ui}
+select:focus-visible {outline:2px solid var(--after); outline-offset:3px}
+.panel {background:var(--surface); border:1px solid var(--line); border-radius:14px}
+table {width:100%; font-size:14px; font-variant-numeric:tabular-nums; border-spacing:0}
+td,th {text-align:right; padding:14px clamp(8px,1.6vw,20px); border-bottom:1px solid var(--line); white-space:nowrap}
+thead th {font-size:13px; color:var(--muted); font-weight:600}
+th:first-child {text-align:left; white-space:normal; overflow-wrap:anywhere}
+tbody th {font-weight:550}
+tbody tr:last-child > * {border-bottom:0}
+tbody tr:hover {background:var(--hover)}
+.dot {display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px}
+.chart {width:23%; padding-inline:4px}
+.bar {display:block; height:6px; margin-block:4px; border-radius:0 3px 3px 0}
+.before {background-color:var(--before)}
+.after {background-color:var(--after)}
+.ratio {font-weight:650}
+.gain {color:var(--good)}
+.loss {color:var(--bad)}
+.detail {padding:12px 16px; margin:0; border-bottom:1px solid var(--line); font-size:13px}
+footer {margin-top:14px; color:var(--muted); font-size:13px}
+@media(max-width:850px) {
+  .chart {display:none}
+  th,td {padding:12px 8px}
+}
+@media(max-width:600px) {
+  main {padding:14px}
+  .controls {gap:10px; margin:18px 0 12px}
+  label {flex:1 1 185px}
+  select {font-size:16px}
+  table,thead,tbody {display:block}
+  tr {display:grid; grid-template-columns:repeat(var(--cols,3),minmax(0,1fr)); padding:8px 6px; border-bottom:1px solid var(--line)}
+  tbody tr:last-child {border:0}
+  td,th {border:0; padding:3px 4px; font-size:clamp(11px,3.2vw,14px)}
+  tbody th {grid-column:1/-1; font-size:14px; padding-bottom:5px}
+  thead th {font-size:12px}
+  thead th:first-child,.dot {display:none}
+  thead {position:sticky; top:0; background:var(--surface); border-radius:10px}
+}
+</style>
+<main>
+  <div class="eyebrow">MetaCompilation &nbsp; / &nbsp; Apple M1 Pro</div>
+  <h1>Lean package IDs</h1>
+  <p>Comparing the original evaluator with typed package IDs and indexed dependency slots.</p>
+  <div class="controls">
+    <label>Workload suite
+      <select id="suite">
+        <option value="pairs">Paired reruns · 7</option>
+        <option value="standard">Standard · 68</option>
+        <option value="stress">Stress · 34</option>
+        <option value="smoke">Smoke · 30</option>
+        <option value="reuse">In-process cache · 18</option>
+      </select>
+    </label>
+    <label id="metric-label">Metric
+      <select id="metric">
+        <option value="0">Wall time (ms)</option>
+        <option value="1">CPU time (ms)</option>
+        <option value="2">Peak RSS (MiB)</option>
+      </select>
+    </label>
+  </div>
+  <section class="panel">
+    <p class="detail" id="notes" aria-live="polite">Wall time in milliseconds · Median of five interleaved runs per version</p>
+    <table aria-describedby="notes">
+      <thead><tr id="head"><th>Workload</th><th>Before</th><th>After</th><th>Ratio</th></tr></thead>
+      <tbody id="cases"><tr><th scope="row">wide · 10,000</th><td>1,969.90</td><td>269.72</td><td>7.30×</td></tr><tr><th scope="row">dense · 256</th><td>257.93</td><td>176.72</td><td>1.46×</td></tr><tr><th scope="row">parallel · 10,000 · 100 chains</th><td>253.06</td><td>259.45</td><td>0.98×</td></tr><tr><th scope="row">parallel · 10,000 · 10,000 chains</th><td>213.80</td><td>214.87</td><td>1.00×</td></tr><tr><th scope="row">interpolate · 100,000 · 1,000 inputs</th><td>1,381.52</td><td>219.17</td><td>6.30×</td></tr><tr><th scope="row">repeat · 100,000</th><td>201.50</td><td>193.88</td><td>1.04×</td></tr><tr><th scope="row">transform · 10,000</th><td>33.78</td><td>34.06</td><td>0.99×</td></tr></tbody>
+    </table>
+  </section>
+  <footer>Ratio = before ÷ after. Above 1× favors the new version.<span class="chart"> Bars are scaled within each row.</span></footer>
+  <noscript>Enable JavaScript to change suites or metrics.</noscript>
+</main>
+<script type="application/json" id="results">{
+"reuse": [
+  ["none · 12 nodes", [0.0431], [0.0873], 0],
+  ["noop · 12 nodes", [0.0445], [0.0465], 0],
+  ["unreachable · 12 nodes", [0.0448], [0.0463], 0],
+  ["leaf · 12 nodes", [0.0643], [0.0669], 1],
+  ["library · 12 nodes", [0.1202], [0.1232], 4],
+  ["compiler · 12 nodes", [0.2968], [0.2647], 12],
+  ["none · 1,000 nodes", [3.1978], [3.3201], 0],
+  ["noop · 1,000 nodes", [3.1537], [3.279], 0],
+  ["unreachable · 1,000 nodes", [3.3008], [3.4442], 0],
+  ["leaf · 1,000 nodes", [3.2887], [3.3696], 1],
+  ["library · 1,000 nodes", [5.0015], [5.4473], 100],
+  ["compiler · 1,000 nodes", [22.0404], [22.5229], 1000],
+  ["none · 100,000 nodes", [453.9126], [456.8915], 0],
+  ["noop · 100,000 nodes", [462.2882], [447.0123], 0],
+  ["unreachable · 100,000 nodes", [487.2144], [439.5801], 0],
+  ["leaf · 100,000 nodes", [478.7689], [460.8113], 1],
+  ["library · 100,000 nodes", [516.1567], [481.386], 1000],
+  ["compiler · 100,000 nodes", [2615.7382], [2609.807], 100000]
+],
+"pairs": [
+  ["wide · 10,000", [1969.897625, 1956.281, 68.5], [269.723041, 266.69599999999997, 71.671875]],
+  ["dense · 256", [257.933459, 254.82499999999996, 46.265625], [176.715917, 172.69199999999998, 45.3125]],
+  ["parallel · 10,000 · 100 chains", [253.056792, 249.946, 53.6875], [259.45025, 256.265, 54.09375]],
+  ["parallel · 10,000 · 10,000 chains", [213.798083, 210.899, 52.9375], [214.867125, 212.038, 53.34375]],
+  ["interpolate · 100,000 · 1,000 inputs", [1381.52075, 1374.709, 136.578125], [219.170292, 216.45899999999997, 130.984375]],
+  ["repeat · 100,000", [201.500042, 197.70999999999998, 148.09375], [193.879792, 190.436, 120.140625]],
+  ["transform · 10,000", [33.775208, 31.611, 37.96875], [34.064292, 31.932000000000002, 38.078125]]
+],
+"smoke": [
+  ["chain · 8", [570.6259, 36.2685, 37.6094], [622.4197, 29.3645, 37.6562], [37.303, 34.537, 26.7812]],
+  ["wide · 8", [17.1461, 15.9045, 37.5938], [25.2248, 19.3685, 37.75], [35.7917, 33.818, 26.8281]],
+  ["diamond · 3 · 4 branches", [18.0952, 16.699, 37.5781], [17.0309, 15.868, 37.75], [36.2351, 34.2895, 26.8594]],
+  ["dense · 8", [18.1386, 17.0165, 37.7188], [17.7003, 16.4025, 37.7031], [36.3335, 34.572, 26.9688]],
+  ["catalog · 8 · 2 selected", [17.759, 16.232, 37.5], [17.5741, 16.166, 37.75], [36.2151, 34.1655, 26.6875]],
+  ["parallel · 8 · 2 chains", [17.4189, 16.07, 37.5156], [17.0356, 16.2675, 37.6719], [36.5616, 35.0625, 26.7344]],
+  ["shared · 8 · 3 shared", [17.4063, 16.148, 37.6094], [16.9226, 16.0855, 37.6562], [38.0054, 35.807, 26.75]],
+  ["variants · 8 · 3 tools", [17.7655, 16.282, 37.6406], [20.2699, 17.896, 37.7031], [37.7792, 35.986, 26.7656]],
+  ["override · 8 · 4 index", [17.8206, 16.829, 37.5781], [20.3764, 18.3425, 37.6875], [47.4013, 39.853, 26.6562]],
+  ["env · 8", [17.6369, 15.9285, 37.5312], [25.7953, 18.632, 37.8125], [48.0699, 38.3515, 26.7031]],
+  ["attrs · 8", [17.3064, 15.7855, 37.5156], [19.2802, 16.9115, 37.625], [46.8163, 39.243, 26.9219]],
+  ["script · 128", [17.3407, 15.9975, 37.5469], [20.1529, 15.4155, 37.7344], [42.3337, 39.3085, 26.6875]],
+  ["escapes · 128 · 8 B/block", [17.1285, 15.95, 37.5625], [23.0548, 19.317, 37.8438], [38.7393, 35.189, 26.7656]],
+  ["interpolate · 8 · 4 inputs", [17.5451, 16.5365, 37.7031], [18.5991, 15.819, 37.7812], [39.3012, 35.2395, 26.875]],
+  ["repeat · 8", [17.1446, 15.871, 37.5938], [21.22, 17.222, 37.7188], [43.0241, 38.4005, 26.7656]],
+  ["outputs · 4", [16.6534, 15.345, 37.5312], [31.3135, 21.7755, 37.7031], [61.1682, 45.024, 26.7188]],
+  ["nested · 8", [17.2289, 15.8675, 37.5938], [19.4999, 17.035, 37.625], [41.2812, 36.203, 26.8281]],
+  ["sources · 4", [18.154, 16.034, 37.7188], [19.3288, 17.2755, 37.7344], [43.2869, 38.763, 26.7812]],
+  ["config · 8", [17.021, 15.79, 37.6094], [18.7493, 16.8915, 37.5781], [36.7611, 35.1095, 26.6094]],
+  ["features · 8 · 3 bits", [17.1929, 15.821, 37.6719], [17.1347, 15.8725, 37.5625], [38.8095, 35.649, 26.6406]],
+  ["transform · 8", [17.2698, 15.9415, 37.6094], [17.1904, 15.849, 37.625], [37.4183, 35.144, 26.5781]],
+  ["merge · 8 · 2 groups", [17.5848, 16.2435, 37.5938], [16.9008, 15.7155, 37.7656], [36.2731, 34.368, 26.7969]],
+  ["matrix · 8 · 2 targets", [16.7076, 15.4915, 37.5156], [17.9403, 16.51, 37.7031], [39.1613, 35.2825, 26.6406]],
+  ["versions · 8 · 100 minimum", [17.3209, 15.739, 37.5156], [16.9572, 15.473, 37.625], [35.8244, 33.9365, 26.625]],
+  ["none · 12 nodes", [34.3225, 31.733, 37.6094], [34.1285, 31.819, 37.7344], [73.1453, 69.125, 26.8594]],
+  ["noop · 12 nodes", [34.6125, 31.681, 37.5625], [33.8815, 31.683, 37.6719], [73.8237, 69.499, 26.8281]],
+  ["unreachable · 12 nodes", [33.2848, 30.892, 37.5312], [33.9997, 31.549, 37.75], [72.1459, 68.196, 26.875]],
+  ["leaf · 12 nodes", [34.6765, 32.12, 37.5938], [35.2306, 31.918, 37.6875], [73.1858, 68.944, 26.75]],
+  ["library · 12 nodes", [40.1615, 32.725, 37.5938], [33.8368, 31.888, 37.6875], [75.4259, 70.673, 26.7969]],
+  ["compiler · 12 nodes", [33.9883, 31.442, 37.5625], [36.5948, 31.246, 37.6719], [73.0567, 69.127, 26.7969]]
+],
+"standard": [
+  ["chain · 100", [36.6796, 33.831, 37.6875], [35.9864, 34.059, 37.8594], [75.3183, 69.928, 27.8281]],
+  ["chain · 1,000", [57.1575, 53.641, 39.2656], [55.5208, 52.891, 39.4375], [87.8404, 84.07, 38.3594]],
+  ["chain · 10,000", [256.7599, 253.64, 54.6719], [254.0128, 251.265, 54.75], null],
+  ["wide · 100", [36.3743, 33.63, 38.0469], [34.7486, 32.507, 38.1094], [70.9129, 67.234, 27.1719]],
+  ["wide · 1,000", [82.4805, 79.539, 41.4688], [54.7422, 52.476, 41.6406], [93.0245, 82.634, 31.2812]],
+  ["diamond · 10 · 8 branches", [36.7962, 33.905, 37.7344], [34.6095, 32.335, 37.8281], [73.3145, 68.928, 27.1562]],
+  ["diamond · 100 · 8 branches", [56.8239, 54.753, 39.3281], [57.4094, 54.006, 39.4375], [87.9322, 84.276, 31.4375]],
+  ["dense · 32", [36.9486, 34.368, 37.9531], [35.0724, 32.54, 37.9688], [71.2315, 67.797, 27.2344]],
+  ["dense · 128", [81.7066, 78.565, 40.0781], [68.4188, 65.839, 39.8281], [104.708, 100.8, 30.6719]],
+  ["catalog · 100 · 10 selected", [34.5125, 32.074, 37.5469], [33.4085, 30.924, 37.6406], [71.8299, 67.985, 26.6719]],
+  ["catalog · 1,000 · 10 selected", [34.3811, 31.675, 37.8281], [32.8789, 30.324, 37.8594], [70.9437, 67.433, 26.9844]],
+  ["catalog · 10,000 · 10 selected", [37.6133, 35.068, 39.7969], [35.4108, 33.629, 39.875], [73.577, 70.072, 29.5312]],
+  ["catalog · 100,000 · 10 selected", [122.698, 119.495, 63.7812], [81.4051, 78.932, 61.4062], [116.0747, 112.26, 56.3281]],
+  ["catalog · 1,000,000 · 10 selected", [1473.5895, 1462.857, 270.5156], [1170.1312, 1160.939, 254.5625], [747.9683, 739.923, 359.3125]],
+  ["catalog · 10,000 · 1 selected", [38.1549, 35.584, 39.7812], [37.0027, 34.546, 39.9062], [77.2182, 74.289, 29.4531]],
+  ["catalog · 10,000 · 100 selected", [40.3955, 37.669, 39.9531], [39.0595, 35.086, 40.0], [77.0136, 73.106, 29.8594]],
+  ["catalog · 10,000 · 1,000 selected", [55.0411, 52.333, 40.5781], [55.188, 52.688, 41.0312], [94.4824, 90.077, 32.5312]],
+  ["catalog · 10,000 · 10,000 selected", [221.299, 217.939, 53.4688], [212.0042, 209.175, 53.7969], [240.6238, 236.423, 57.2344]],
+  ["parallel · 1,000 · 1 chains", [56.0115, 52.856, 39.2656], [53.2669, 50.348, 39.3438], [86.0533, 82.464, 38.3438]],
+  ["parallel · 1,000 · 10 chains", [56.7902, 53.495, 39.2031], [56.1975, 53.663, 39.2969], [85.0901, 81.335, 30.3906]],
+  ["parallel · 1,000 · 100 chains", [56.6635, 53.433, 39.2188], [52.9785, 51.034, 39.3438], [84.2676, 80.449, 29.5625]],
+  ["parallel · 1,000 · 1,000 chains", [50.7288, 49.165, 39.2656], [49.679, 47.778, 39.4062], [88.4663, 85.786, 29.8906]],
+  ["shared · 100 · 50 shared", [37.314, 34.657, 37.8438], [37.9454, 35.45, 37.9531], [76.0544, 71.279, 27.6562]],
+  ["shared · 1,000 · 50 shared", [57.5805, 54.42, 39.5469], [56.7148, 54.109, 39.6875], [94.0499, 90.55, 30.875]],
+  ["variants · 100 · 50 tools", [36.792, 34.437, 37.8906], [36.3286, 34.001, 37.9688], [74.2799, 70.283, 27.6562]],
+  ["variants · 1,000 · 50 tools", [56.2843, 53.582, 39.5312], [58.102, 55.58, 39.7344], [95.175, 91.339, 31.3438]],
+  ["override · 1,000 · 0 index", [55.273, 52.518, 39.2656], [54.0372, 51.108, 39.3906], [88.563, 82.326, 38.3281]],
+  ["override · 1,000 · 500 index", [55.7083, 52.872, 39.2969], [52.8445, 50.599, 39.3281], [86.41, 83.361, 38.4219]],
+  ["override · 1,000 · 999 index", [56.933, 54.691, 39.3125], [53.6434, 51.279, 39.3906], [87.0079, 83.089, 38.4688]],
+  ["env · 100", [34.8383, 32.164, 37.625], [33.3653, 31.125, 37.75], [70.8952, 67.081, 26.6562]],
+  ["env · 1,000", [47.1452, 43.764, 38.1719], [45.3833, 42.864, 38.3125], [73.534, 69.579, 27.25]],
+  ["attrs · 100", [33.4958, 31.013, 37.6406], [34.2031, 31.258, 37.7031], [72.0391, 68.148, 26.9375]],
+  ["attrs · 1,000", [45.9411, 43.221, 38.3281], [45.4356, 43.071, 38.4375], [76.0293, 70.376, 27.4844]],
+  ["script · 1,024", [34.2397, 31.701, 37.5625], [34.1086, 31.617, 37.6875], [73.1715, 68.592, 26.6562]],
+  ["script · 65,536", [36.7678, 33.691, 39.3438], [36.2039, 33.761, 39.375], [72.0248, 67.79, 27.1875]],
+  ["script · 1,048,576", [71.9571, 69.061, 63.9688], [72.7968, 69.296, 64.1406], [78.476, 74.29, 35.7656]],
+  ["escapes · 65,536 · 128 B/block", [44.5913, 41.963, 38.2031], [45.124, 42.656, 38.3594], [73.4796, 68.928, 27.5]],
+  ["escapes · 65,536 · 16 B/block", [46.4934, 44.095, 38.8438], [45.9645, 43.435, 38.9062], [73.0378, 68.979, 27.6719]],
+  ["escapes · 65,536 · 4 B/block", [51.8242, 49.135, 42.4219], [51.057, 48.719, 42.4688], [72.1567, 68.504, 28.125]],
+  ["interpolate · 1,000 · 10 inputs", [36.4271, 33.774, 38.5], [35.8787, 33.421, 38.5781], [72.8743, 70.0, 27.4375]],
+  ["interpolate · 1,000 · 1,000 inputs", [82.6975, 79.134, 41.1094], [55.9769, 51.524, 42.3281], [86.109, 82.235, 31.2969]],
+  ["interpolate · 10,000 · 100 inputs", [65.6809, 62.752, 46.4844], [51.9985, 49.453, 46.5], [88.4734, 84.339, 33.3906]],
+  ["repeat · 1,000", [36.768, 33.398, 38.4375], [35.5306, 32.866, 38.5469], [72.5243, 68.729, 27.3125]],
+  ["repeat · 10,000", [51.0637, 48.258, 46.6094], [49.4753, 46.618, 46.2031], [81.2769, 77.414, 33.0156]],
+  ["outputs · 10", [34.2939, 31.673, 37.6562], [33.7386, 31.305, 37.7812], [72.2674, 68.608, 26.7344]],
+  ["outputs · 100", [34.4547, 31.72, 37.8281], [33.1698, 30.752, 37.9375], [71.21, 67.517, 26.9062]],
+  ["nested · 32", [33.8294, 31.336, 37.5469], [33.3422, 30.239, 37.6875], [70.8153, 67.05, 26.7656]],
+  ["nested · 128", [33.9949, 31.384, 37.5312], [34.4411, 31.999, 37.75], [71.4468, 67.737, 26.7812]],
+  ["sources · 10", [34.8259, 32.142, 37.7031], [33.614, 30.637, 37.75], [69.9565, 66.286, 26.7031]],
+  ["sources · 100", [37.4521, 34.726, 37.8438], [36.4973, 34.029, 37.8906], [76.4797, 72.578, 27.0625]],
+  ["config · 100", [33.4774, 31.192, 37.5156], [34.6243, 30.075, 37.6719], [71.7095, 67.911, 26.6406]],
+  ["config · 10,000", [38.2054, 35.486, 39.0156], [35.8598, 33.699, 39.0938], [80.5485, 76.776, 30.0781]],
+  ["features · 256 · 8 bits", [34.4803, 31.754, 37.6875], [33.2354, 31.058, 37.7344], [71.1815, 67.313, 27.0]],
+  ["features · 4,096 · 12 bits", [43.0922, 40.384, 38.3438], [43.0115, 40.236, 38.4531], [107.1881, 102.767, 36.7188]],
+  ["transform · 1,000", [33.9064, 31.375, 37.7031], [35.2192, 32.13, 37.7344], [76.5829, 71.089, 27.0]],
+  ["transform · 10,000", [35.0056, 32.235, 38.0156], [41.486, 34.288, 38.0469], [85.1248, 78.3, 29.3906]],
+  ["merge · 100 · 10 groups", [35.3786, 32.247, 37.6875], [33.9171, 31.721, 37.7188], [73.7709, 68.876, 26.9375]],
+  ["merge · 1,000 · 10 groups", [35.6612, 33.05, 38.1875], [36.6674, 33.819, 38.2344], [76.7195, 73.039, 28.5781]],
+  ["matrix · 100 · 10 targets", [33.937, 31.274, 37.5938], [34.0752, 31.689, 37.7344], [72.8287, 69.092, 26.625]],
+  ["matrix · 10,000 · 100 targets", [38.0813, 35.39, 39.375], [37.8946, 35.163, 39.4219], [81.3439, 77.515, 30.1094]],
+  ["versions · 1,000 · 100 minimum", [35.3086, 33.15, 37.5781], [33.703, 31.287, 37.7344], [72.2315, 68.487, 26.75]],
+  ["versions · 10,000 · 100 minimum", [34.2407, 31.662, 37.7188], [34.0917, 31.665, 37.8906], [76.6482, 72.635, 28.5781]],
+  ["none · 1,000 nodes", [55.4965, 52.807, 39.4375], [55.8484, 53.253, 39.5938], [91.7606, 87.882, 30.4688]],
+  ["noop · 1,000 nodes", [55.7533, 52.999, 39.4219], [54.1712, 51.781, 39.5312], [91.7146, 87.694, 30.2812]],
+  ["unreachable · 1,000 nodes", [55.6274, 52.379, 39.5312], [54.2406, 51.965, 39.5469], [92.9274, 88.848, 30.3281]],
+  ["leaf · 1,000 nodes", [55.666, 53.084, 39.5], [53.4667, 51.224, 39.5938], [91.8616, 88.155, 30.25]],
+  ["library · 1,000 nodes", [55.4279, 52.896, 39.5312], [58.4291, 54.312, 39.5938], [96.2371, 91.206, 30.3906]],
+  ["compiler · 1,000 nodes", [57.565, 53.835, 39.4688], [55.5577, 52.873, 39.625], [92.9871, 89.088, 30.3906]]
+],
+"stress": [
+  ["chain · 100,000", [2487.5783, 2479.178, 200.1562], [2518.7864, 2507.559, 200.7656], null],
+  ["wide · 10,000", [1951.9983, 1944.267, 68.5781], [275.7627, 270.474, 71.6406], [242.9823, 239.352, 73.3594]],
+  ["diamond · 1,000 · 8 branches", [261.5215, 258.515, 53.8594], [268.7601, 265.569, 53.6562], null],
+  ["dense · 256", [257.1023, 253.919, 46.3594], [177.4725, 174.383, 45.3594], [215.2035, 209.368, 39.9531]],
+  ["catalog · 1,000,000 · 10 selected", [1438.7573, 1431.18, 270.5625], [1209.0612, 1200.948, 254.5], [754.1794, 748.781, 359.8125]],
+  ["parallel · 10,000 · 1 chains", [259.9958, 254.289, 54.7188], [264.9028, 259.731, 54.8281], null],
+  ["parallel · 10,000 · 10 chains", [264.7364, 261.307, 54.125], [271.5394, 258.779, 54.0469], [222.5668, 217.644, 61.5156]],
+  ["parallel · 10,000 · 100 chains", [259.1705, 256.038, 54.0469], [344.1875, 270.639, 54.125], [228.0306, 222.772, 53.9219]],
+  ["parallel · 10,000 · 1,000 chains", [262.4984, 253.89, 53.9531], [252.6053, 248.66, 53.9844], [222.9683, 217.626, 53.5781]],
+  ["parallel · 10,000 · 10,000 chains", [211.1611, 208.206, 53.4531], [213.9178, 210.763, 53.7969], [253.3648, 247.499, 57.4688]],
+  ["shared · 10,000 · 500 shared", [266.5712, 263.216, 56.2812], [269.1239, 265.219, 56.125], [289.2675, 284.506, 66.5625]],
+  ["variants · 10,000 · 500 tools", [271.5925, 267.794, 57.0312], [280.2896, 270.848, 56.9219], [319.8588, 314.656, 71.2656]],
+  ["override · 10,000 · 5,000 index", [255.8289, 252.618, 54.7344], [268.3964, 258.508, 54.7656], null],
+  ["env · 10,000", [1126.5938, 1117.719, 44.6094], [1170.1614, 1133.671, 44.7188], [85.1718, 81.412, 32.125]],
+  ["attrs · 10,000", [1175.6024, 1170.862, 46.125], [1173.0566, 1168.992, 46.1875], [90.0795, 86.223, 33.7969]],
+  ["script · 16,777,216", [629.9007, 621.292, 480.5469], [630.5032, 622.717, 480.5156], [168.8212, 163.664, 146.9531]],
+  ["escapes · 1,048,576 · 4 B/block", [312.5176, 309.191, 77.1094], [312.5415, 310.231, 77.125], [96.3987, 93.791, 48.1562]],
+  ["interpolate · 100,000 · 1,000 inputs", [1380.8735, 1373.303, 136.6875], [223.3197, 219.777, 131.0312], [256.9251, 251.972, 83.9688]],
+  ["repeat · 100,000", [199.2236, 195.134, 148.1094], [194.9961, 191.948, 120.25], [180.2614, 171.277, 72.4062]],
+  ["outputs · 1,000", [48.3563, 45.271, 39.7031], [47.0823, 44.846, 39.7344], [76.6672, 71.715, 28.1094]],
+  ["nested · 512", [36.3235, 32.914, 37.7656], [33.5923, 30.083, 37.7812], [68.5509, 65.145, 27.3438]],
+  ["sources · 1,000", [80.5362, 76.104, 39.3906], [63.341, 59.794, 39.4844], [110.2032, 106.505, 29.6875]],
+  ["config · 100,000", [70.1495, 67.473, 50.0625], [70.8952, 65.735, 50.1406], [172.4749, 168.36, 64.7344]],
+  ["features · 65,536 · 16 bits", [215.2384, 212.371, 48.4062], [211.2604, 208.742, 48.4531], [790.6332, 783.538, 240.3438]],
+  ["transform · 1,000,000", [101.4998, 98.581, 80.7656], [96.9567, 94.059, 80.8906], [849.6283, 841.829, 285.4375]],
+  ["merge · 10,000 · 100 groups", [52.2893, 49.983, 43.125], [52.3057, 49.23, 43.1406], [124.8459, 116.448, 44.6562]],
+  ["matrix · 100,000 · 100 targets", [77.7322, 74.478, 57.4531], [73.9747, 71.612, 57.5469], [168.832, 163.623, 63.2812]],
+  ["versions · 1,000,000 · 100 minimum", [57.8047, 53.566, 60.3438], [59.1345, 54.325, 60.375], [702.9596, 683.919, 216.4062]],
+  ["none · 100,000 nodes", [2503.1389, 2475.835, 201.2812], [2481.7748, 2467.59, 198.0469], [2470.4575, 2440.948, 365.4688]],
+  ["noop · 100,000 nodes", [2574.5647, 2469.875, 201.4219], [2523.4893, 2493.099, 198.0781], [2358.1747, 2348.414, 365.5469]],
+  ["unreachable · 100,000 nodes", [2508.927, 2497.801, 201.3281], [2505.0249, 2462.9, 197.9219], [2481.8013, 2446.889, 365.625]],
+  ["leaf · 100,000 nodes", [2457.4495, 2449.503, 201.4219], [2504.327, 2495.673, 198.0938], [2488.8381, 2465.755, 364.9688]],
+  ["library · 100,000 nodes", [2450.4259, 2442.496, 201.4688], [2503.7856, 2486.638, 198.2031], [2436.0562, 2422.955, 365.0469]],
+  ["compiler · 100,000 nodes", [2380.1352, 2373.929, 201.3125], [2488.6928, 2479.53, 198.1094], [2457.6833, 2449.265, 364.9219]]
+]
+}</script>
+<script>
+const results = JSON.parse(document.getElementById('results').textContent)
+const suite = document.getElementById('suite')
+const metric = document.getElementById('metric')
+const notes = {
+  pairs: 'Median of five interleaved runs per version',
+  standard: 'Median of three runs after one warmup',
+  stress: 'One run per case. Failed means the timed Nix process exited unsuccessfully.',
+  smoke: 'One run with two seeds per process except for edits',
+  reuse: 'Second pass in milliseconds. The last column counts recomputed recipes.'
+}
+function render() {
+  const key = suite.value
+  const cached = key === 'reuse'
+  const m = cached ? 0 : Number(metric.value)
+  document.getElementById('metric-label').hidden = cached
+  document.getElementById('notes').textContent =
+    (cached ? '' : metric.selectedOptions[0].textContent + ' · ') + notes[key]
+  const head = document.getElementById('head')
+  const body = document.getElementById('cases')
+  head.replaceChildren()
+  body.replaceChildren()
+  const columns = ['Workload', 'Before', 'After', 'Comparison', 'Ratio']
+  if (key !== 'pairs') columns.push(cached ? 'Recipes' : 'Nix')
+  document.querySelector('table').style.setProperty('--cols', columns.length - 2)
+  for (const name of columns) {
+    const cell = document.createElement('th')
+    cell.scope = 'col'
+    if (name === 'Before' || name === 'After') {
+      const dot = document.createElement('span')
+      dot.className = 'dot ' + name.toLowerCase()
+      cell.append(dot)
+    }
+    if (name === 'Comparison') cell.className = 'chart'
+    cell.append(name)
+    head.append(cell)
+  }
+  const fmt = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:cached ? 4 : 2})
+  for (const [name, before, after, extra] of results[key]) {
+    const row = body.insertRow()
+    const label = document.createElement('th')
+    label.scope = 'row'
+    label.textContent = name
+    row.append(label)
+    const a = before[m], b = after[m]
+    row.insertCell().textContent = fmt.format(a)
+    row.insertCell().textContent = fmt.format(b)
+    const chart = row.insertCell()
+    chart.className = 'chart'
+    chart.setAttribute('aria-hidden','true')
+    for (const [version,value] of [['before',a],['after',b]]) {
+      const bar = document.createElement('span')
+      bar.className = 'bar ' + version
+      bar.style.width = (100 * value / Math.max(a,b)) + '%'
+      chart.append(bar)
+    }
+    const ratio = a / b
+    const change = row.insertCell()
+    change.className = 'ratio ' + (ratio > 1.05 ? 'gain' : ratio < 0.95 ? 'loss' : '')
+    change.textContent = ratio.toFixed(2) + '×'
+    if (cached) row.insertCell().textContent = extra.toLocaleString('en-US')
+    else if (key !== 'pairs') row.insertCell().textContent = extra ? fmt.format(extra[m]) : 'Failed'
+  }
+}
+suite.addEventListener('change',render)
+metric.addEventListener('change',render)
+render()
+</script>
+</html>

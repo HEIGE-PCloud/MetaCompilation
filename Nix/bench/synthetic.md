@@ -158,6 +158,9 @@ with one chain, and override). The report preserves these failures.
 
 ## Package ID rerun
 
+Open the [interactive comparison](results/apple-m1-pro-ids.html) locally in
+a browser. The file includes all the data and works offline.
+
 The [smoke](results/apple-m1-pro-ids-smoke.json),
 [standard](results/apple-m1-pro-ids-standard.json) and
 [stress](results/apple-m1-pro-ids-stress.json) sweeps used the same pins, seeds,
