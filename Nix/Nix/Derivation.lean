@@ -65,19 +65,6 @@ def Hash.bytes (hash : Hash) : ByteArray := Id.run do
       acc := acc % (1 <<< bits)
   return bytes
 
-/-- Nix uses little-endian bytes and prints the most significant group first. -/
-def encodeNix32 (bytes : ByteArray) : String := Id.run do
-  let alphabet := "0123456789abcdfghijklmnpqrsvwxyz".toList.toArray
-  let count := (bytes.size * 8 + 4) / 5
-  let padded := bytes.push 0
-  let mut s := ""
-  for i in [:count] do
-    let bit := (count - 1 - i) * 5
-    let j := bit / 8
-    let word := padded[j]!.toNat + 256 * padded[j+1]!.toNat
-    s := s.push alphabet[(word >>> (bit % 8)) % 32]!
-  return s
-
 /-- Output forms in Nix 2.35. A derivation has one kind. Only 'out' can be
 fixed, and floating outputs share their hash algorithm. -/
 inductive Outputs where
@@ -146,6 +133,13 @@ instance (d : DerivationSpec) : Decidable d.Valid := by unfold DerivationSpec.Va
 
 structure Derivation extends DerivationSpec where
   valid : toDerivationSpec.Valid
+
+theorem Derivation.validDrvName (d : Derivation) : ValidName (d.name ++ ".drv") :=
+  d.valid.1
+
+theorem Derivation.validOutputName (d : Derivation) (key : String) (h : key ∈ d.outputs.names) :
+    ValidName (outputPathName d.name key) :=
+  d.valid.2.2.2.2.1 key h
 
 def DerivationSpec.check (d : DerivationSpec) : Except String Derivation :=
   if h : d.Valid then .ok ⟨d, h⟩

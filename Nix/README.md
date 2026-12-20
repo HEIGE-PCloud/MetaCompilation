@@ -373,6 +373,8 @@ Lean checks that all argument slots precede their consumer. `Program.run_toPlan`
 
 [Path.lean](Nix/Path.lean) separates the [store directory and basename](https://nix.dev/manual/nix/2.35/store/store-path.html). `ValidBase` is a decidable proposition. A `StorePath` carries a basename and evidence of its syntactic validity. Rendering takes a `StoreDir`. A valid basename alone tells us nothing about whether the object exists or can be moved between stores.
 
+[Nix32.lean](Nix/Nix32.lean) proves that folding any digest to 20 bytes and encoding it produces 32 characters from the Nix alphabet. `validStoreBase_iff` reduces validity of the generated basename to validity of the name alone. The [read-only backend](Nix/ReadOnly.lean) reuses the checked derivation's output and `.drv` name proofs through `StorePath.ofDigest` and `DrvPath.ofDigest`. Lean erases these proofs. Raw source and text names still get checked, and `StorePath.ofDigestChecked_eq_ofBase` proves this agrees with parsing the entire generated basename. The proofs cover syntax. Tests check digit order, folding and byte agreement with upstream Nixpkgs.
+
 [Derivation.lean](Nix/Derivation.lean) models [Nix derivation JSON v4](https://nix.dev/manual/nix/2.35/protocols/json/derivation/) and the [Nix 2.35.6 output rules](https://github.com/NixOS/nix/blob/2.35.6/src/libstore/derivations.cc#L755-L809). The output constructors cover input-addressed, deferred, fixed, floating and impure outputs. A fixed derivation has exactly one output named `out`. Floating outputs share an algorithm. `DrvInput.via` describes a path through the dynamic input tree. Multiple selections of one producer merge during encoding.
 
 1. Construct a `DerivationSpec` with explicit inputs, outputs, attributes and build fields.

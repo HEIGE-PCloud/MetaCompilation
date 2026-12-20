@@ -23,19 +23,17 @@ private def hex (bytes : ByteArray) : String := Id.run do
 
 private def digest (c : Context) (s : String) := hex (c.sha256 s.toUTF8)
 
--- Store paths use the XOR-folded 160-bit digest.
-private def storeHash (bytes : ByteArray) : String := Id.run do
-  let mut folded := Array.replicate 20 (0 : UInt8)
-  for i in [:bytes.size] do
-    folded := folded.modify (i % 20) (· ^^^ bytes[i]!)
-  return encodeNix32 ⟨folded⟩
+private def pathDigest (c : Context) (kind hash name : String) : ByteArray :=
+  c.sha256 s!"{kind}:sha256:{hash}:{c.dir.path}:{name}".toUTF8
 
-private def path (c : Context) (kind hash name : String) : Except String StorePath := do
-  let bytes := c.sha256 s!"{kind}:sha256:{hash}:{c.dir.path}:{name}".toUTF8
-  StorePath.ofBase (storeHash bytes ++ "-" ++ name)
+private def path (c : Context) (kind hash name : String) (hn : ValidName name) : StorePath :=
+  .ofDigest (pathDigest c kind hash name) name hn
+
+private def textDigest (c : Context) (name text : String) (refs : List String) : ByteArray :=
+  pathDigest c (String.intercalate ":" ("text" :: refs.eraseDups.mergeSort)) (digest c text) name
 
 public def textPath (c : Context) (name text : String) (refs : List String := []) :=
-  path c (String.intercalate ":" ("text" :: refs.eraseDups.mergeSort)) (digest c text) name
+  StorePath.ofDigestChecked (textDigest c name text refs) name
 
 private def narString (data : ByteArray) : ByteArray := Id.run do
   let mut size := ByteArray.empty
@@ -70,7 +68,7 @@ decreasing_by
 
 public def sourcePath (c : Context) (name : String) (source : Source) :=
   let data := narString "nix-archive-1".toUTF8 ++ nar source
-  path c "source" (hex (c.sha256 data)) name
+  StorePath.ofDigestChecked (pathDigest c "source" (hex (c.sha256 data)) name) name
 
 public def filePath (c : Context) (name : String) (data : ByteArray) (executable : Bool) :=
   sourcePath c name (.regular data executable)
@@ -145,31 +143,37 @@ public def compute (c : Context) (job : Recipe) :
   -- Consumers use the unmasked hash with producer hashes in place of paths.
   -- A fixed output instead has a recursive identity determined by its content
   -- specification and destination, independent of the way it was fetched.
-  let (paths, method, hash, recursive) ← match d.outputs with
-    | .fixed mode h => do
-      unless mode == .flat || (mode == .nar && h.algorithm == .sha256) do
-        throw "expected a flat fixed output or a SHA-256 NAR"
-      let method := if mode == .nar then "r:sha256" else h.algorithm.name
-      let hash := hex h.bytes
-      let payload := s!"fixed:out:{method}:{hash}:"
-      let out ← liftM (if mode == .nar then path c "source" hash d.name
-        else path c "output:out" (digest c payload) d.name)
-      pure ([("out", out)], method, hash, digest c (payload ++ out.path c.dir))
-    | .deferred names => do
-      let masked := names.mergeSort.map (·, "")
-      let hash := digest c (render d env srcs modulo masked "" "")
-      let paths ← names.mapM fun key => do
-        let p ← liftM (path c ("output:" ++ key) hash (outputPathName d.name key))
-        pure (key, p)
-      let values := bindings c.dir paths
-      pure (paths, "", "", digest c (render d env srcs modulo values "" ""))
-    | _ => throw "unsupported recipe outputs"
-  let values := bindings c.dir paths
-  let bytes := render d env srcs actual values method hash
-  let root ← liftM (textPath c (d.name ++ ".drv") bytes (srcs ++ actual.keys))
-  let drv ← liftM root.asDrv
-  let ("out", out) :: siblings := paths | throw "missing primary output"
-  modify fun s => {s with hashes := s.hashes.insert root.base recursive}
-  return ({drv, out, siblings}, bytes)
+  let finish (out : StorePath) (siblings : List (String × StorePath)) (method hash : String)
+      (hn : ValidName d.name) (recursive : List (String × String) → String) :
+      StateT State (Except String) (Output × String) := do
+    let values := bindings c.dir (("out", out) :: siblings)
+    let recursiveHash := recursive values
+    let bytes := render d env srcs actual values method hash
+    let root := textDigest c (d.name ++ ".drv") bytes (srcs ++ actual.keys)
+    let drv := DrvPath.ofDigest root d.name d.validDrvName hn.1
+    modify fun s => {s with hashes := s.hashes.insert drv.val.base recursiveHash}
+    return ({drv, out, siblings}, bytes)
+  match ho : d.outputs with
+  | .fixed mode h =>
+    unless mode == .flat || (mode == .nar && h.algorithm == .sha256) do
+      throw "expected a flat fixed output or a SHA-256 NAR"
+    have hn : ValidName d.name := d.validOutputName "out" (by simp [ho, Outputs.names])
+    let method := if mode == .nar then "r:sha256" else h.algorithm.name
+    let hash := hex h.bytes
+    let payload := s!"fixed:out:{method}:{hash}:"
+    let out := if mode == .nar then path c "source" hash d.name hn
+      else path c "output:out" (digest c payload) d.name hn
+    finish out [] method hash hn fun _ => digest c (payload ++ out.path c.dir)
+  | .deferred ("out" :: extra) =>
+    have hn : ValidName d.name := d.validOutputName "out" (by simp [ho, Outputs.names])
+    let masked := ("out" :: extra).mergeSort.map (·, "")
+    let hash := digest c (render d env srcs modulo masked "" "")
+    let out := path c "output:out" hash d.name hn
+    let siblings := extra.attach.map fun ⟨key, mem⟩ =>
+      let name := outputPathName d.name key
+      have valid := d.validOutputName key (by rw [ho]; exact List.mem_cons_of_mem _ mem)
+      (key, path c ("output:" ++ key) hash name valid)
+    finish out siblings "" "" hn fun values => digest c (render d env srcs modulo values "" "")
+  | _ => throw "unsupported recipe outputs"
 
 end Nix.ReadOnly

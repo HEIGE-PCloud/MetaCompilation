@@ -333,6 +333,24 @@ private def testPaths (dir : StoreDir) : IO Unit := do
   check (!decide (ValidBase "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-invalid")) "invalid Nix32"
   check (!decide (ValidDigest .sha256 "abc=")) "short digest"
 
+private def testGeneratedPaths : IO Unit := do
+  -- The shape proof alone cannot distinguish digit order or the XOR folding rule.
+  check (encodeNix32 ByteArray.empty == "" && encodeNix32 ⟨#[255]⟩ == "7z" &&
+    encodeNix32 ⟨#[1, 2, 3]⟩ == "060h1") "unexpected Nix base32 digit order"
+  let bytes : ByteArray := ⟨((List.range 32).map Nat.toUInt8).toArray⟩
+  let hashPrefix := "2c91240g1q6hq50l2ha1q70w3ha1850l-"
+  let drv := DrvPath.ofDigest bytes "demo" (by decide) (by decide)
+  check (drv.val.base == hashPrefix ++ "demo.drv") "incorrect generated derivation path"
+  let dir ← IO.ofExcept (StoreDir.parse "/custom")
+  let ctx : ReadOnly.Context := ⟨dir, fun _ => bytes⟩
+  let job : Recipe := {name := "demo", system := "test", builder := "builder", extraOutputs := ["dev"]}
+  let ((out, _), _) ← IO.ofExcept ((ReadOnly.compute ctx job).run {})
+  check (out.drv == drv && out.out.base == hashPrefix ++ "demo" &&
+    (out.select? "dev").any (·.out.base == hashPrefix ++ "demo-dev")) "incorrect generated output paths"
+  for bad in ["", "..-bad", "bad/name", String.ofList (List.replicate 212 'x')] do
+    check (!(ReadOnly.textPath ctx bad "").isOk &&
+      !(ReadOnly.filePath ctx bad ByteArray.empty false).isOk) "invalid source or text name accepted"
+
 private def testSpec : IO Unit := do
   let drv ← IO.ofExcept (← path "producer.drv").asDrv
   let spec : DerivationSpec := {
@@ -697,6 +715,7 @@ public def main (args : List String) : IO Unit := do
     testImport dir
     testBootstrap dir
     testFinal dir
+  testGeneratedPaths
   testSpec
   testStructuredEscapes
   match args with
