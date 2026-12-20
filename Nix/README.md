@@ -2,6 +2,8 @@
 
 [GNU Hello](Nixpkgs/Hello.lean) is a Lean package definition. It creates a fixed-output fetch for the source archive and a second derivation that builds and tests the package. Lean generates both recipes. The caller can bootstrap a Darwin build environment in Lean, supply existing tool paths or import an environment from a Nix expression.
 
+Today the [package compiler](#how-the-package-compiler-works) resolves dependencies each time the evaluator runs. Our [target architecture](#target-architecture) moves that work into the build of the evaluator wherever the dependencies are already known.
+
 ## Two libraries
 
 - [`import Nix`](Nix.lean) provides the eDSL and the store backend. [`Nix.Plan`](Nix/Plan.lean) describes a sequence of recipe requests. Each step receives an `Output` that later recipes can reference.
@@ -15,6 +17,54 @@ lake build Nixpkgs
 lake build
 lake test
 ```
+
+## Target architecture
+
+**Write packages once in Lean and compile them into a specialized evaluator.** The goal is to shorten the time from a package request to a derivation while preserving the exact derivations Nixpkgs produces. The generator and second compilation step below are proposed work.
+
+```text
+Package definitions + package set compiler
+    ↓ Lean compiles the generator
+Generator executable
+    ↓ Runs optimization passes and writes Lean source
+Specialized evaluator source
+    ↓ Lean compiles the generated module
+Evaluator executable
+    ↓ Accepts runtime inputs and computes derivations
+.drv paths and contents
+```
+
+Lake would manage both compilations as one build. Package authors would keep writing Lean functions. Compiler authors would write optimization passes and their correctness proofs in ordinary Lean, without manipulating Lean elaborator terms or installing compiler plugins.
+
+This follows the same pattern as the proposed [systems language targeting MLIR](../README.md#how-far-does-a-proof-reach). In both cases we want the program produced by the downstream compiler to run quickly. Here that program is the evaluator. Generating Lean source lets it reuse the existing [recipe lowering](Nix/Recipe.lean) and [read-only backend](Nix/ReadOnly.lean).
+
+### What the generator specializes
+
+Consider [`stage1.libpng`](Nixpkgs/Darwin/Stage1/Compression.lean). Its recipe uses the `dev` output of zlib. We know which producer supplies that output before we know its store path.
+
+The generator can inspect [recipe templates](Nixpkgs/Template.lean) while references are still explicit. Today, `RecipeTemplate.node` turns a template into a [node](Nixpkgs/Graph.lean) whose builder is a Lean function. A second backend could instead emit a binding for zlib and code that selects `dev` from that binding. Every consumer would reuse the same result. The generated code must preserve both the rendered path and the dependency on the producer's named output.
+
+| Fixed when generating the evaluator | Work left for the evaluator |
+| --- | --- |
+| Package definitions, platform and supported roots | Select a requested root when several are available |
+| Dependency order and sharing for a fixed graph | Run only the producers needed by the request |
+| Literal recipe fields and references to producer outputs | Substitute actual outputs, serialize derivations and compute paths |
+
+An override that changes the dependency graph would require regenerating the affected code or falling back to the general evaluator. The choice of what stays configurable is part of the evaluator's interface.
+
+### First experiment
+
+Specialize the [32 producers reachable from `stage1.libpng`](#one-graph-for-the-entire-bootstrap) for the pinned Darwin configuration. To keep the logical store directory and source paths configurable at runtime, the generator will need to represent those inputs symbolically wherever today's templates embed concrete paths. The generator works from Lean package definitions. Upstream Nix evaluation serves only as an independent check.
+
+The correctness goal for partial specialization is
+
+```text
+run (specialize definitions) inputs = evaluate definitions inputs
+```
+
+For every supported input, both sides should emit the same recipes and return the same selected outputs. [`Program.run_toPlan`](Nixpkgs/Graph.lean) already proves that running the current plan agrees with executing its schedule directly. Proving the analogous result for generated code is future work.
+
+Start by checking the final `.drv` path against the current evaluator and upstream Nixpkgs. Use the [read-only benchmark](bench/README.md) to compare fresh processes on the same inputs without registering or realizing packages. Report generation and compilation time separately so we can tell how many requests it takes to recover the build cost.
 
 ## Bootstrap Darwin from Lean
 
