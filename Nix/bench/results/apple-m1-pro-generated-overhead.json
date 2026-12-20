@@ -1,0 +1,349 @@
+{
+  "suite": "overhead",
+  "specialized": true,
+  "runs": 5,
+  "warmups": 1,
+  "timeout": 30,
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "source": "/nix/store/zf7wvqrsjjlkzc4xxmbf14g315mnsbc4-source",
+  "tools": {
+    "brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix",
+    "fix": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix",
+    "iets": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets",
+    "lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate",
+    "nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate"
+  },
+  "versions": {
+    "brix": "brix (brix 0.1.0, compatible with Nix 2.35.3) 2.35.3",
+    "fix": "fix 0.3.0 (Nix language compatibility 2.18.3)",
+    "iets": "iets 0.4.1",
+    "lix": "nix-instantiate (Lix, like Nix) 2.95.4",
+    "nix": "nix-instantiate (Nix) 2.35.6",
+    "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+  },
+  "store": "/nix/store",
+  "seed": 42,
+  "cases": [
+    {
+      "kind": "catalog",
+      "n": 0,
+      "w": 0,
+      "edit": "none",
+      "batch": 1,
+      "root_count": 0,
+      "medians": {
+        "Nix": {
+          "wall_ms": 52.8515,
+          "cpu_ms": 49.848,
+          "peak_mib": 26.4062
+        },
+        "Lix": {
+          "wall_ms": 51.4988,
+          "cpu_ms": 46.417,
+          "peak_mib": 21.9844
+        },
+        "Brix": {
+          "wall_ms": 7.1849,
+          "cpu_ms": 6.155,
+          "peak_mib": 8.7188
+        },
+        "Lean": {
+          "wall_ms": 24.0316,
+          "cpu_ms": 22.48,
+          "peak_mib": 37.0938
+        },
+        "iets w1": {
+          "wall_ms": 6.222,
+          "cpu_ms": 5.458,
+          "peak_mib": 10.875
+        },
+        "fix w1": {
+          "wall_ms": 5.7312,
+          "cpu_ms": 4.679,
+          "peak_mib": 10.4219
+        },
+        "iets w4": {
+          "wall_ms": 6.6063,
+          "cpu_ms": 6.572,
+          "peak_mib": 13.2656
+        },
+        "fix w4": {
+          "wall_ms": 5.7477,
+          "cpu_ms": 4.773,
+          "peak_mib": 11.0625
+        },
+        "Lean loop": {
+          "wall_ms": 24.3608,
+          "cpu_ms": 22.795,
+          "peak_mib": 37.25
+        },
+        "Lean direct": {
+          "wall_ms": 24.14,
+          "cpu_ms": 22.57,
+          "peak_mib": 37.2656
+        }
+      }
+    },
+    {
+      "kind": "diamond",
+      "n": 100,
+      "w": 8,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/bg8wbp1vljj4ca6mky964ixzvskcw15p-synth-42-900.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 65.08,
+          "cpu_ms": 62.17,
+          "peak_mib": 31.3594
+        },
+        "Lix": {
+          "wall_ms": 65.9452,
+          "cpu_ms": 60.999,
+          "peak_mib": 26.8906
+        },
+        "Brix": {
+          "wall_ms": 18.7896,
+          "cpu_ms": 17.696,
+          "peak_mib": 18.8281
+        },
+        "Lean": {
+          "wall_ms": 40.5656,
+          "cpu_ms": 38.972,
+          "peak_mib": 39.2188,
+          "total_ms": 16.3864,
+          "handler_ms": 14.0664,
+          "outside_handler_ms": 2.2985,
+          "jobs": 901
+        },
+        "iets w1": {
+          "wall_ms": 12.2793,
+          "cpu_ms": 11.461,
+          "peak_mib": 19.7969
+        },
+        "fix w1": {
+          "wall_ms": 13.0291,
+          "cpu_ms": 11.852,
+          "peak_mib": 19.8125
+        },
+        "iets w4": {
+          "wall_ms": 14.5042,
+          "cpu_ms": 24.315,
+          "peak_mib": 40.0625
+        },
+        "fix w4": {
+          "wall_ms": 14.5551,
+          "cpu_ms": 17.695,
+          "peak_mib": 22.6406
+        },
+        "Lean loop": {
+          "wall_ms": 38.6347,
+          "cpu_ms": 37.044,
+          "peak_mib": 38.0,
+          "total_ms": 14.4322,
+          "handler_ms": 14.1604,
+          "outside_handler_ms": 0.2729,
+          "jobs": 901
+        },
+        "Lean direct": {
+          "wall_ms": 39.1919,
+          "cpu_ms": 37.611,
+          "peak_mib": 39.25,
+          "total_ms": 14.6979,
+          "handler_ms": 14.2225,
+          "outside_handler_ms": 0.4161,
+          "jobs": 901
+        }
+      }
+    },
+    {
+      "kind": "chain",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/rkvb8wn89d17yil80a4k8041b6n14s27-synth-42-999.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 64.7854,
+          "cpu_ms": 61.302,
+          "peak_mib": 38.375
+        },
+        "Lix": {
+          "wall_ms": 64.3873,
+          "cpu_ms": 59.582,
+          "peak_mib": 31.3594
+        },
+        "Brix": {
+          "wall_ms": 19.8608,
+          "cpu_ms": 18.703,
+          "peak_mib": 30.875
+        },
+        "Lean": {
+          "wall_ms": 39.9925,
+          "cpu_ms": 38.336,
+          "peak_mib": 39.2344,
+          "total_ms": 15.6755,
+          "handler_ms": 13.4846,
+          "outside_handler_ms": 2.1909,
+          "jobs": 1000
+        },
+        "iets w1": {
+          "wall_ms": 12.3596,
+          "cpu_ms": 11.567,
+          "peak_mib": 25.1875
+        },
+        "fix w1": {
+          "wall_ms": 14.2307,
+          "cpu_ms": 12.919,
+          "peak_mib": 34.125
+        },
+        "iets w4": {
+          "wall_ms": 17.1415,
+          "cpu_ms": 23.523,
+          "peak_mib": 40.2031
+        },
+        "fix w4": {
+          "wall_ms": 15.366,
+          "cpu_ms": 18.087,
+          "peak_mib": 37.4219
+        },
+        "Lean loop": {
+          "wall_ms": 38.3855,
+          "cpu_ms": 36.738,
+          "peak_mib": 37.9375,
+          "total_ms": 13.9093,
+          "handler_ms": 13.6307,
+          "outside_handler_ms": 0.277,
+          "jobs": 1000
+        }
+      }
+    },
+    {
+      "kind": "wide",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/j9ijapfb11lqc6xgbm4cr2f3kcwnjhy8-synth-42-1000.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 64.1868,
+          "cpu_ms": 61.198,
+          "peak_mib": 31.0938
+        },
+        "Lix": {
+          "wall_ms": 65.2394,
+          "cpu_ms": 60.14,
+          "peak_mib": 27.375
+        },
+        "Brix": {
+          "wall_ms": 17.9493,
+          "cpu_ms": 16.822,
+          "peak_mib": 16.0312
+        },
+        "Lean": {
+          "wall_ms": 40.7697,
+          "cpu_ms": 39.171,
+          "peak_mib": 41.6406,
+          "total_ms": 16.3822,
+          "handler_ms": 14.2447,
+          "outside_handler_ms": 2.1364,
+          "jobs": 1001
+        },
+        "iets w1": {
+          "wall_ms": 11.7949,
+          "cpu_ms": 11.002,
+          "peak_mib": 20.1875
+        },
+        "fix w1": {
+          "wall_ms": 20.8391,
+          "cpu_ms": 19.735,
+          "peak_mib": 16.75
+        },
+        "iets w4": {
+          "wall_ms": 10.7103,
+          "cpu_ms": 17.395,
+          "peak_mib": 35.7656
+        },
+        "fix w4": {
+          "wall_ms": 22.4558,
+          "cpu_ms": 25.567,
+          "peak_mib": 19.4062
+        },
+        "Lean loop": {
+          "wall_ms": 38.9643,
+          "cpu_ms": 37.386,
+          "peak_mib": 39.8125,
+          "total_ms": 14.4658,
+          "handler_ms": 14.1796,
+          "outside_handler_ms": 0.2881,
+          "jobs": 1001
+        }
+      }
+    },
+    {
+      "kind": "env",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/1d4wnlvm68h1fsw6qgiapmpkb708r06m-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 54.0523,
+          "cpu_ms": 51.041,
+          "peak_mib": 27.2188
+        },
+        "Lix": {
+          "wall_ms": 52.7159,
+          "cpu_ms": 47.703,
+          "peak_mib": 23.2344
+        },
+        "Brix": {
+          "wall_ms": 8.1456,
+          "cpu_ms": 7.107,
+          "peak_mib": 9.75
+        },
+        "Lean": {
+          "wall_ms": 33.1934,
+          "cpu_ms": 31.582,
+          "peak_mib": 38.0156,
+          "total_ms": 8.9707,
+          "handler_ms": 8.7266,
+          "outside_handler_ms": 0.2441,
+          "jobs": 1
+        },
+        "iets w1": {
+          "wall_ms": 7.0425,
+          "cpu_ms": 6.231,
+          "peak_mib": 15.0156
+        },
+        "fix w1": {
+          "wall_ms": 6.811,
+          "cpu_ms": 5.738,
+          "peak_mib": 12.4531
+        },
+        "iets w4": {
+          "wall_ms": 7.6528,
+          "cpu_ms": 9.053,
+          "peak_mib": 22.0156
+        },
+        "fix w4": {
+          "wall_ms": 6.6387,
+          "cpu_ms": 6.555,
+          "peak_mib": 15.0938
+        },
+        "Lean loop": {
+          "wall_ms": 33.1518,
+          "cpu_ms": 31.551,
+          "peak_mib": 38.0,
+          "total_ms": 8.8433,
+          "handler_ms": 8.7408,
+          "outside_handler_ms": 0.0971,
+          "jobs": 1
+        }
+      }
+    }
+  ]
+}

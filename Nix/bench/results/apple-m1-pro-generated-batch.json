@@ -1,0 +1,83 @@
+{
+  "suite": "overhead",
+  "specialized": true,
+  "runs": 3,
+  "warmups": 1,
+  "timeout": 30,
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "source": "/nix/store/zf7wvqrsjjlkzc4xxmbf14g315mnsbc4-source",
+  "tools": {
+    "brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix",
+    "fix": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix",
+    "iets": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets",
+    "lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate",
+    "nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate"
+  },
+  "versions": {
+    "brix": "brix (brix 0.1.0, compatible with Nix 2.35.3) 2.35.3",
+    "fix": "fix 0.3.0 (Nix language compatibility 2.18.3)",
+    "iets": "iets 0.4.1",
+    "lix": "nix-instantiate (Lix, like Nix) 2.95.4",
+    "nix": "nix-instantiate (Nix) 2.35.6",
+    "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+  },
+  "store": "/nix/store",
+  "seed": 42,
+  "cases": [
+    {
+      "kind": "chain",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 16,
+      "roots_sha256": "f87c5a40404a2ae22eea32ee86fcbe53c0494a8b9d716dbd524ffaac716c6240",
+      "medians": {
+        "Nix": {
+          "wall_ms": 14.0087,
+          "cpu_ms": 13.7348,
+          "peak_mib": 78.4531
+        },
+        "Lix": {
+          "wall_ms": 16.267,
+          "cpu_ms": 15.9277,
+          "peak_mib": 75.125
+        },
+        "Brix": {
+          "wall_ms": 11.5424,
+          "cpu_ms": 11.4173,
+          "peak_mib": 130.9375
+        },
+        "Lean": {
+          "wall_ms": 16.9273,
+          "cpu_ms": 16.8153,
+          "peak_mib": 39.6719
+        },
+        "iets w1": {
+          "wall_ms": 5.8666,
+          "cpu_ms": 5.7921,
+          "peak_mib": 86.2344
+        },
+        "fix w1": {
+          "wall_ms": 7.3691,
+          "cpu_ms": 7.2519,
+          "peak_mib": 91.4062
+        },
+        "iets w4": {
+          "wall_ms": 3.4405,
+          "cpu_ms": 9.0525,
+          "peak_mib": 137.9844
+        },
+        "fix w4": {
+          "wall_ms": 3.5156,
+          "cpu_ms": 10.3224,
+          "peak_mib": 182.4531
+        },
+        "Lean loop": {
+          "wall_ms": 15.1712,
+          "cpu_ms": 15.0631,
+          "peak_mib": 38.0938
+        }
+      }
+    }
+  ]
+}

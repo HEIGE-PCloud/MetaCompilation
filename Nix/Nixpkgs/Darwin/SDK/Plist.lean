@@ -1,6 +1,6 @@
 module
 
-public import Nix.Recipe
+public import Nixpkgs.Template
 
 open Nix
 namespace Nixpkgs.Darwin.SDK
@@ -128,13 +128,13 @@ private def productTypes : Plist :=
     bundle "framework"]
 
 public structure Files where
-  info : StorePath
-  toolchain : StorePath
-  architectures : StorePath
-  packageTypes : StorePath
-  productTypes : StorePath
+  info : SourceRef
+  toolchain : SourceRef
+  architectures : SourceRef
+  packageTypes : SourceRef
+  productTypes : SourceRef
 
-public def Files.collect {m : Type → Type} [Monad m] (text : String → String → m StorePath) : m Files := do
+public def Files.collect {m : Type → Type} [Monad m] (text : String → String → m SourceRef) : m Files := do
   let toolchain := dict [("Identifier", str "com.apple.dt.toolchain.XcodeDefault")]
   return {
     info := ← text "Info.plist" (render platformInfo)

@@ -22,28 +22,28 @@ def Archive.gnu (name version ext : String) (hash : Hash) : Archive :=
   tarball s!"mirror://gnu/{name}" name version ext hash
 
 structure Files where
-  binaryWrapper : StorePath
-  versionCheck : StorePath
-  zlibPatch : StorePath
-  iconvHook : StorePath
-  perlPatches : List StorePath
-  perlHook : StorePath
-  xcryptPatch : StorePath
-  coreutilsPatch : StorePath
-  findutilsPatch : StorePath
-  opensslPatches : List StorePath
-  bashPatch : StorePath
-  lzipHook : StorePath
-  unifdefPatch : StorePath
-  tzdataHook : StorePath
-  gettextPatches : List StorePath
-  gettextHook : StorePath
-  automakeHook : StorePath
-  autoreconfHook : StorePath
-  bzip2Patches : List StorePath
-  ffiPatches : List StorePath
+  binaryWrapper : SourceRef
+  versionCheck : SourceRef
+  zlibPatch : SourceRef
+  iconvHook : SourceRef
+  perlPatches : List SourceRef
+  perlHook : SourceRef
+  xcryptPatch : SourceRef
+  coreutilsPatch : SourceRef
+  findutilsPatch : SourceRef
+  opensslPatches : List SourceRef
+  bashPatch : SourceRef
+  lzipHook : SourceRef
+  unifdefPatch : SourceRef
+  tzdataHook : SourceRef
+  gettextPatches : List SourceRef
+  gettextHook : SourceRef
+  automakeHook : SourceRef
+  autoreconfHook : SourceRef
+  bzip2Patches : List SourceRef
+  ffiPatches : List SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.templates {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let lib file := add ("development/libraries/" ++ file)
   let perl file := add ("development/interpreters/perl/" ++ file)
   return {
@@ -73,6 +73,9 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
       fun f => add ("os-specific/darwin/by-name/li/libffi/patches/" ++ f)
     bashPatch := ← add "shells/bash/pgrp-pipe-5.patch"
   }
+
+def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files :=
+  templates (fun file => do return .known (← add file))
 
 /-- The build tools advance between stages. Fetches keep the seed environment. -/
 structure Host where
@@ -111,7 +114,7 @@ def configureBuildHost (flags : List String := []) : Attrs :=
 
 def mainProgram (name : String) : Attrs := [("NIX_MAIN_PROGRAM", .str name)]
 
-def sourcePaths (files : List StorePath) : TemplateAttr := .array (files.map fun (f : StorePath) => .str f)
+def sourcePaths (files : List SourceRef) : TemplateAttr := .array (files.map fun (f : SourceRef) => .str f)
 
 def outPlaceholder := "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9"
 

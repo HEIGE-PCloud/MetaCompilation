@@ -2,6 +2,15 @@
 set -eu
 cd "$(dirname "$0")/../.."
 lake build bootstrapBench
+for arg do
+  if [ "$arg" = "--specialized" ]; then
+    if [ "${1:-}" = "--synthetic" ]; then
+      lake build specializedSynthetic
+    else
+      lake build specialized
+    fi
+  fi
+done
 if [ "${1:-}" = "--synthetic" ]; then
   lake build syntheticBench
 fi

@@ -8,7 +8,7 @@ namespace Nixpkgs.Darwin.Stage4
 
 /-- Inherit the stage-3 compiler, SDK and core tools. Rebuild the remaining
 GNU tools and wrappers against them, then declare the final environment. -/
-public def define (dir : StoreDir) (src : Sources) (shared : Stage1.Files) (files : Files)
+public def define (dir : TemplateString) (src : Sources) (shared : Stage1.Files) (files : Files)
     (boot : BootRefs) (p : Previous) : Define Ref := do
   let env ← environment src boot.tools p
   let noCC ← environment src boot.tools p true

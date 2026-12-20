@@ -18,28 +18,28 @@ public def sourceRoot : IO System.FilePath := do
   return ⟨← IO.ofExcept (json.getObjValAs? String "storePath")⟩
 
 public structure WrapperFiles where
-  setup : StorePath
+  setup : SourceRef
   substitutions : List (String × TemplateString)
 
 /-- All non-derivation inputs to the first two Darwin environments. -/
 public structure Sources where
-  builder : StorePath
-  setup : StorePath
-  hooks : List StorePath
-  sourceEnv : StorePath
-  defaultBuilder : StorePath
-  fetchBuilder : StorePath
-  mirrors : StorePath
-  substitute : StorePath
-  sdkHook : StorePath
-  patches : List StorePath
-  removePackages : String
-  role : StorePath
-  die : StorePath
-  makeWrapper : StorePath
-  updateConfig : StorePath
-  expand : StorePath
-  ccWrapper : StorePath
+  builder : SourceRef
+  setup : SourceRef
+  hooks : List SourceRef
+  sourceEnv : SourceRef
+  defaultBuilder : SourceRef
+  fetchBuilder : SourceRef
+  mirrors : SourceRef
+  substitute : SourceRef
+  sdkHook : SourceRef
+  patches : List SourceRef
+  removePackages : TemplateString
+  role : SourceRef
+  die : SourceRef
+  makeWrapper : SourceRef
+  updateConfig : SourceRef
+  expand : SourceRef
+  ccWrapper : SourceRef
   cc : WrapperFiles
   bintools : WrapperFiles
 
@@ -57,8 +57,8 @@ private def readRemovals (data : Lean.Json) : Except String String := do
   return String.intercalate "\n" blocks.toList
 
 /-- Keep source acquisition outside the pure recipe graph. -/
-public def Sources.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
-    (mirrors : StorePath) (removePackages : String) : m Sources := do
+public def Sources.templates {m : Type → Type} [Monad m] (add : String → m SourceRef)
+    (mirrors : SourceRef) (removePackages : TemplateString) : m Sources := do
   let generic file := add ("stdenv/generic/" ++ file)
   let support file := add ("build-support/" ++ file)
   let hook file := support ("setup-hooks/" ++ file)
@@ -95,6 +95,10 @@ public def Sources.collect {m : Type → Type} [Monad m] (add : String → m Sto
     bintools := ← wrapper "bintools-wrapper/"
       ["add-darwin-ldflags-before.sh", "gnu-binutils-strip-wrapper.sh", "ld-wrapper.sh"]
   }
+
+public def Sources.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
+    (mirrors : StorePath) (removePackages : String) : m Sources :=
+  templates (fun file => do return .known (← add file)) mirrors removePackages
 
 public def readPackageRemovals (pkgs : System.FilePath) : IO String := do
   let metadata ← IO.FS.readFile (pkgs / "by-name/ap/apple-sdk/metadata/disallowed-packages.json")

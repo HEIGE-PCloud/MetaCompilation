@@ -19,6 +19,11 @@ EDITS = ("none", "noop", "unreachable", "leaf", "library", "compiler")
 
 
 def workloads(suite):
+    if suite == "overhead":
+        for kind, n, w in [("catalog", 0, 0), ("diamond", 100, 8), ("chain", 1000, 1),
+                           ("wide", 1000, 1), ("env", 1000, 1)]:
+            yield dict(kind=kind, n=n, w=w, edit="none")
+        return
     # Each row describes a smoke test, a scaling sweep, and a stress test.
     sizes = {
         "chain": (8, [100, 1000, 10000], 100000),
@@ -57,6 +62,16 @@ def workloads(suite):
                 yield dict(kind=kind, n=n, w=w, edit=edit)
 
 
+def direct_seeds(suite, case):
+    # Limit expansion of straight-line code. The scalable loop is measured
+    # independently with n, w, seed and edit supplied by the caller.
+    if suite == "smoke":
+        return (42, 43)
+    if suite in ("standard", "overhead") and case["n"] <= 100:
+        return (42,)
+    return ()
+
+
 def expression(c, batch, ordered=False):
     files = c["files"] if c["kind"] == "sources" else "null"
     return (f'({TEMPLATE}) {{ kind="{c["kind"]}"; n={c["n"]}; w={c["w"]}; '
@@ -72,6 +87,10 @@ def reference(c, batch, path, tools, env, timeout):
     n, w = c["n"], c["w"]
     roots = {"parallel": w, "catalog": w, "shared": n, "variants": n,
              "incremental": n - w - 1}.get(c["kind"], 1)
+    if roots == 0:
+        if value:
+            raise ValueError("expected no roots")
+        return ""
     lines = value.splitlines()
     if len(lines) != batch or any(len(line.split(",")) != roots for line in lines):
         raise ValueError("unexpected number of Nix roots")
@@ -103,16 +122,23 @@ def run(c, args, tools, source, tmp, env, rng):
         for i in range(c["n"]):
             (tmp / f"p{i}").write_text(f"source {i}\n")
     incremental = c["kind"] == "incremental"
-    batch = 1 if incremental else args.batch
+    batch = 1 if incremental or c["n"] == 0 else args.batch
     expected = reference(c, batch, tmp / "reference.nix", tools, env, args.timeout)
     result = {"batch": batch}
-    if "," in expected or batch > 1:
+    if not expected:
+        result["root_count"] = 0
+    elif "," in expected or batch > 1:
         result["roots_sha256"] = hashlib.sha256(expected.encode()).hexdigest()
     else:
         result["drvPath"] = expected
     path.write_text(expression(c, batch))
     lean = [LEAN, json.dumps(c), str(batch)]
     commands = evaluator_commands(tools, source, path, lean)
+    if args.specialized:
+        generated = [".lake/build/bin/specializedSynthetic", *lean[1:]]
+        commands["Lean loop"] = [*generated, "loop"]
+        if batch <= len(direct_seeds(args.suite, c)):
+            commands["Lean direct"] = [*generated, "direct"]
     if incremental:
         baseline = reference(dict(c, edit="none"), 1, tmp / "before.nix", tools, env, args.timeout)
         n, w = c["n"], c["w"]
@@ -120,6 +146,8 @@ def run(c, args, tools, source, tmp, env, rng):
         if (baseline != expected) != (affected > 0):
             raise ValueError("edit did not have the intended effect")
         commands["Lean reuse"] = [*lean[:-1], "incremental"]
+        if args.specialized:
+            commands["Lean loop reuse"] = [*generated[:-1], "incremental", "loop"]
     samples = {label: [] for label in commands}
     errors = {}
     for i in range(-args.warmups, args.runs):
@@ -130,7 +158,7 @@ def run(c, args, tools, source, tmp, env, rng):
                 continue
             try:
                 value, stats = measure(commands[label], env, args.timeout)
-                if label == "Lean reuse":
+                if label.endswith(" reuse"):
                     counters, before, value = value.splitlines()
                     check(before, baseline)
                     elapsed, computed = map(int, counters.split())
@@ -146,6 +174,23 @@ def run(c, args, tools, source, tmp, env, rng):
             except (RuntimeError, ValueError, OSError) as exc:
                 errors[label] = diagnostic(exc, tmp)
     result["medians"] = {k: summarize(v) for k, v in samples.items() if k not in errors}
+    if args.suite == "overhead" and batch == 1 and expected:
+        for label, cmd in commands.items():
+            if not label.startswith("Lean") or label in errors:
+                continue
+            samples = []
+            try:
+                for _ in range(args.runs):
+                    value, _ = measure([*cmd[:2], "profile", *cmd[3:]], env, args.timeout)
+                    counters, roots = value.splitlines()
+                    check(roots, expected)
+                    total, handler, jobs = map(int, counters.split())
+                    samples.append(dict(total_ms=total / 1e6, handler_ms=handler / 1e6,
+                                        outside_handler_ms=(total - handler) / 1e6, jobs=jobs))
+                result["medians"][label].update(summarize(samples))
+            except (RuntimeError, ValueError, OSError) as exc:
+                errors[label] = diagnostic(exc, tmp)
+                del result["medians"][label]
     if errors:
         result["errors"] = errors
     return result
@@ -154,7 +199,8 @@ def run(c, args, tools, source, tmp, env, rng):
 def main():
     tools, source = json.loads(sys.argv[1]), sys.argv[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("smoke", "standard", "stress"), default="standard")
+    parser.add_argument("--specialized", action="store_true", help="include generated Lean evaluators")
+    parser.add_argument("--suite", choices=("smoke", "standard", "stress", "overhead"), default="standard")
     parser.add_argument("--only", nargs="+", choices=sorted({c["kind"] for c in workloads("smoke")}))
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--warmups", type=int, default=1)
@@ -174,7 +220,7 @@ def main():
                     for k, v in tools.items()}
         versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()
         store, _ = measure([tools["nix"], "--eval", "--expr", "builtins.storeDir"], env)
-        report = dict(suite=args.suite, runs=args.runs, warmups=args.warmups, timeout=args.timeout,
+        report = dict(suite=args.suite, specialized=args.specialized, runs=args.runs, warmups=args.warmups, timeout=args.timeout,
                       platform=platform.platform(), source=source, tools=tools, versions=versions,
                       store=store, seed=42, cases=rows)
         print("kind n w edit   median wall ms per evaluation (Lean reuse is internal ms)")
@@ -204,4 +250,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--manifest"]:
+        print(json.dumps([dict(c, seed=seed, store="", files="")
+                          for suite in ("smoke", "standard") for c in workloads(suite)
+                          for seed in direct_seeds(suite, c)]))
+    else:
+        main()

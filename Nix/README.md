@@ -2,7 +2,7 @@
 
 [GNU Hello](Nixpkgs/Hello.lean) is a Lean package definition. It creates a fixed-output fetch for the source archive and a second derivation that builds and tests the package. Lean generates both recipes. The caller can bootstrap a Darwin build environment in Lean, supply existing tool paths or import an environment from a Nix expression.
 
-Today the [package compiler](#how-the-package-compiler-works) resolves dependencies each time the evaluator runs. Our [target architecture](#target-architecture) moves that work into the build of the evaluator wherever the dependencies are already known.
+The [general evaluator](#how-the-package-compiler-works) resolves dependencies on demand. The [specialized evaluator](#target-architecture) resolves them when Lake builds the package set.
 
 ## Two libraries
 
@@ -20,51 +20,72 @@ lake test
 
 ## Target architecture
 
-**Write packages once in Lean and compile them into a specialized evaluator.** The goal is to shorten the time from a package request to a derivation while preserving the exact derivations Nixpkgs produces. The generator and second compilation step below are proposed work.
+**Write packages once in Lean and compile the entire package set into an evaluator.** The package author writes ordinary Lean. Lake compiles and runs [a generator](Generate.lean), then compiles its output into a second executable. The caller chooses the roots when running that executable.
 
 ```text
-Package definitions + package set compiler
-    ↓ Lean compiles the generator
-Generator executable
-    ↓ Runs optimization passes and writes Lean source
-Specialized evaluator source
-    ↓ Lean compiles the generated module
-Evaluator executable
-    ↓ Accepts runtime inputs and computes derivations
-.drv paths and contents
+Lean package definitions
+    │  Lean builds the generator
+    ▼
+Generator
+    ├─ Definitions → typed schedule of recipe jobs
+    └─ typed schedule → specialized Lean source
+    │  Lean builds the evaluator
+    ▼
+Evaluator + source tree + package names
+    └─ selected .drv paths and optional trace of .drv contents
 ```
 
-Lake would manage both compilations as one build. Package authors would keep writing Lean functions. Compiler authors would write optimization passes and their correctness proofs in ordinary Lean, without manipulating Lean elaborator terms or installing compiler plugins.
+Both compiler stages are ordinary functions. The [first](Nixpkgs/Codegen/Schedule.lean) resolves references and assigns each dependency a bounded slot in the schedule. Its [interpreter](Nixpkgs/Codegen/Interpret.lean) gives the intermediate representation a meaning independent of source generation. The [second](Nixpkgs/Codegen/Lean.lean) emits Lean functions that call their producers directly, plus a sorted index of entry points. A different backend could consume the same schedule.
 
-This follows the same pattern as the proposed [systems language targeting MLIR](../README.md#how-far-does-a-proof-reach). In both cases we want the program produced by the downstream compiler to run quickly. Here that program is the evaluator. Generating Lean source lets it reuse the existing [recipe lowering](Nix/Recipe.lean) and [read-only backend](Nix/ReadOnly.lean).
+The generated evaluator uses the same [recipe lowering](Nix/Recipe.lean) and [read-only store model](Nix/ReadOnly.lean) as the general evaluator. Unlike the proposed [systems language targeting MLIR](../README.md#how-far-does-a-proof-reach), here the program we want to run quickly is itself a compiler of packages into derivations.
 
-### What the generator specializes
+### Query the generated package set
 
-Consider [`stage1.libpng`](Nixpkgs/Darwin/Stage1/Compression.lean). Its recipe uses the `dev` output of zlib. We know which producer supplies that output before we know its store path.
+From the repository root on Apple Silicon, with the Apple command line tools and Nix available, run
 
-The generator can inspect [recipe templates](Nixpkgs/Template.lean) while references are still explicit. Today, `RecipeTemplate.node` turns a template into a [node](Nixpkgs/Graph.lean) whose builder is a Lean function. A second backend could instead emit a binding for zlib and code that selects `dev` from that binding. Every consumer would reuse the same result. The generated code must preserve both the rendered path and the dependency on the producer's named output.
+```sh
+lake build specialized bootstrapBench
+src=$(.lake/build/bin/bootstrapBench --source)
+.lake/build/bin/specialized --list
+.lake/build/bin/specialized "$src" stage1.libpng stage1.zlib
+.lake/build/bin/specialized "$src" stage4.stdenv --trace
+```
 
-| Fixed when generating the evaluator | Work left for the evaluator |
+The generator consumes the [Darwin declarations](Nixpkgs/Darwin/Catalog.lean) with symbolic sources and parameters. It has no Nix evaluation step. Inspect its output in `.lake/build/generated/GeneratedCatalog.lean`. All 503 names are available in one binary. The program validates the whole selection before starting any work, preserves request order and shares each producer within a query.
+
+For example, [libpng](Nixpkgs/Darwin/Stage1/Compression.lean) uses the `dev` output of zlib. The generator knows which function to call and which sibling to select. At runtime the evaluator computes zlib's actual paths and retains the dependency on its named output. Requesting libpng reaches 32 jobs, even if the caller also asks for zlib. Requesting the final stdenv reaches all 503.
+
+| Fixed when generating the evaluator | Supplied or computed at runtime |
 | --- | --- |
-| Package definitions, platform and supported roots | Select a requested root when several are available |
-| Dependency order and sharing for a fixed graph | Run only the producers needed by the request |
-| Literal recipe fields and references to producer outputs | Substitute actual outputs, serialize derivations and compute paths |
+| Declarations, platform, dependency edges and output selections | Requested roots, store directory and source tree |
+| Recipe literals and locations of local sources | Source paths, SDK metadata and actual producer outputs |
+| Direct calls and shared cache slots | Rendering, serialization and hashing of the requested closure |
 
-An override that changes the dependency graph would require regenerating the affected code or falling back to the general evaluator. The choice of what stays configurable is part of the evaluator's interface.
+A fixed-output archive already has a declared hash. Local patches and hooks have their own store identities. The pin on the whole Nixpkgs checkout does not give their individual hashes. The evaluator reads those inputs on demand, once per query. It discards derivation bytes after computing paths unless asked to print a trace. It never registers or realizes a derivation.
 
-### First experiment
+Use the general evaluator for graph-changing overrides, or rebuild the catalog after changing the declarations. The generator currently supports the Darwin templates. It rejects embedded store paths, imported producer outputs and compound literal JSON. Use symbolic sources and template arrays or objects when generating code.
 
-Specialize the [32 producers reachable from `stage1.libpng`](#one-graph-for-the-entire-bootstrap) for the pinned Darwin configuration. To keep the logical store directory and source paths configurable at runtime, the generator will need to represent those inputs symbolically wherever today's templates embed concrete paths. The generator works from Lean package definitions. Upstream Nix evaluation serves only as an independent check.
+### What changes after a source edit?
 
-The correctness goal for partial specialization is
+With a pinned configuration, a repository's changing files can be the only
+dynamic input to a package. The compiled program contains the recipe templates
+and dependency choices. It computes fresh derivations for each invocation.
+This distinction is observable in the Darwin catalog.
 
-```text
-run (specialize definitions) inputs = evaluate definitions inputs
-```
+In a temporary copy of the input files, appending a newline to
+`development/libraries/zlib/mingw-shared.patch` changed 2 of the 32 derivation
+paths for libpng and 290 of the 503 for stdenv. The same edit to
+`stdenv/generic/setup.sh` changed 29 and 500 respectively. Both experiments
+used the same executable and the same logical store directory before and
+after each edit. The general and generated Lean traces agreed byte for byte.
+These are counts of changed paths. Both evaluators still computed every
+reachable job on each invocation.
 
-For every supported input, both sides should emit the same recipes and return the same selected outputs. [`Program.run_toPlan`](Nixpkgs/Graph.lean) already proves that running the current plan agrees with executing its schedule directly. Proving the analogous result for generated code is future work.
+### What is verified
 
-Start by checking the final `.drv` path against the current evaluator and upstream Nixpkgs. Use the [read-only benchmark](bench/README.md) to compare fresh processes on the same inputs without registering or realizing packages. Report generation and compilation time separately so we can tell how many requests it takes to recover the build cost.
+The goal is equality of the recipe stream and selected results for every supported input. The shared [Program and Pass library](../MetaCompilation/Program.lean) proves that composing generators and applying a sound optimization preserves their semantics. The [reference pass](Nixpkgs/Codegen/Reference.lean) fuses interpolation and extraction of fragments. Its proof covers missing siblings as well as successful selections. The schedule's interpreter agrees with direct execution of its instantiated schedule.
+
+The complete translation from definitions to slots, the Lean source printer and native execution still rely on tests. Run `lake exe catalogTests` to compare the general plan, interpreted schedule and emitted code with deterministic handlers, including two store directories, shared and repeated roots, and an invalid selection. The [Darwin benchmark](bench/README.md) also compares the generated bytes against upstream Nixpkgs.
 
 ## Bootstrap Darwin from Lean
 

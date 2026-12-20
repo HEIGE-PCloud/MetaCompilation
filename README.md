@@ -102,9 +102,11 @@ This is the central research question. **Which parts of building a verified comp
 
 Our approach is to build real applications and extract the parts that carry useful laws across domains. There is no required intermediate representation, backend, or sequence of passes. MLIR is one possible target. A language may also emit machine code directly or produce several related artifacts from one specification.
 
+[Program and Pass](MetaCompilation/Program.lean) are our first reusable pieces. A program pairs an ordinary function with a code generator and a proof that they agree. A pass rewrites code and proves that its meaning is preserved. The [Nix package compiler](Nix/README.md#target-architecture) uses them to fuse output selection and interpolation before emitting Lean source for a specialized evaluator.
+
 In the [Nix frontend](Nix/), the result of registering one derivation can determine the next recipe. [`Nix.Plan`](Nix/Nix/Plan.lean) captures this pattern. The same plan can run against the real Nix store or a deterministic model in a test. Lean proves that interpreting two composed plans agrees with sequencing their interpretations.
 
-At runtime, the [package graph compiler](Nix/Nixpkgs/Graph.lean) schedules the dependencies of the requested packages and emits one shared plan. Lean proves that interpreting this plan agrees with executing the schedule directly. The graph traversal itself is tested against hand-written plans.
+In the general evaluator, the [package graph compiler](Nix/Nixpkgs/Graph.lean) schedules the dependencies of the requested packages and emits one shared plan. Lean proves that interpreting this plan agrees with executing the schedule directly. The graph traversal itself is tested against hand-written plans.
 
 The [Darwin bootstrap](Nix/README.md#bootstrap-darwin-from-lean) gives us an independent reference for a concrete output. Lean generates 27 derivations from two binary seeds through the first compiler-equipped environment. A test compares their paths and bytes against a pinned Nixpkgs evaluated in a separate store.
 

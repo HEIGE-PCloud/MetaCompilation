@@ -38,7 +38,7 @@ substituteInPlace lib/builtins/cpu_model/x86.c \
 "##
   let compile := "-DSCUDO_DEFAULT_OPTIONS=delete_size_mismatch=false:dealloc_type_mismatch=false" ++
     if bare then " -Wno-error=implicit-function-declaration" else ""
-  let patches := files.runtime.map fun (f : StorePath) => TemplateAttr.str f
+  let patches := files.runtime.map fun (f : SourceRef) => TemplateAttr.str f
   e.structured (name ++ "-" ++ llvmVersion) (package name llvmVersion ++ [
     ("src", .str src), ("sourceRoot", sourceRoot "compiler-rt" "compiler-rt"),
     ("patches", .array (patches ++ [.str patch])), ("postPatch", .str post),

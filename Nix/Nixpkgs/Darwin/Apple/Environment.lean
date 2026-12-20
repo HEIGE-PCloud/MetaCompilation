@@ -8,33 +8,33 @@ public section
 
 structure Files where
   stage3 : Stage3.Files
-  frameworksHook : StorePath
-  xcodeHook : StorePath
-  xmlHook : StorePath
-  copyfile : StorePath
-  libutil : StorePath
-  libresolv : StorePath
-  adv : StorePath
-  systemCmds : StorePath
-  systemPatch : StorePath
-  availabilityPatch : StorePath
-  iconv : StorePath
-  iconvOptions : StorePath
-  iconvPatches : List StorePath
-  iconvTest : StorePath
-  sbuf : StorePath
-  sbufPatch : StorePath
-  pbzx : StorePath
-  cmakeSetup : StorePath
-  cmakeCheck : StorePath
-  cmakePrefix : StorePath
-  cmakeLibc : StorePath
-  cmakeClean : StorePath
-  darwinPaths : StorePath
-  bsdPaths : StorePath
-  xcbuild : List StorePath
+  frameworksHook : SourceRef
+  xcodeHook : SourceRef
+  xmlHook : SourceRef
+  copyfile : SourceRef
+  libutil : SourceRef
+  libresolv : SourceRef
+  adv : SourceRef
+  systemCmds : SourceRef
+  systemPatch : SourceRef
+  availabilityPatch : SourceRef
+  iconv : SourceRef
+  iconvOptions : SourceRef
+  iconvPatches : List SourceRef
+  iconvTest : SourceRef
+  sbuf : SourceRef
+  sbufPatch : SourceRef
+  pbzx : SourceRef
+  cmakeSetup : SourceRef
+  cmakeCheck : SourceRef
+  cmakePrefix : SourceRef
+  cmakeLibc : SourceRef
+  cmakeClean : SourceRef
+  darwinPaths : SourceRef
+  bsdPaths : SourceRef
+  xcbuild : List SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let localFile (pkg file : String) := add ("os-specific/darwin/by-name/" ++ pkg ++ "/" ++ file)
   let meson pkg := localFile pkg "meson.build.in"
   let cmake file := add ("by-name/cm/cmake/" ++ file)
@@ -119,9 +119,9 @@ structure Foundation extends Tools where
 /-- mkAppleDerivation compiles a source release with the bootstrap SDK. Its Meson
 files are templates shipped with the package, checked against the Xcode project. -/
 def mkAppleDerivation (c : Context) (tools : Tools) (r : Release)
-    (meson : StorePath) (xcodeHash : String) (fields : Attrs := [])
+    (meson : SourceRef) (xcodeHash : String) (fields : Attrs := [])
     (native : List Ref := []) (build : List Ref := []) (env : Attrs := [])
-    (outputs := ["out", "dev", "man"]) (options : Option StorePath := none)
+    (outputs := ["out", "dev", "man"]) (options : Option SourceRef := none)
     (nativeInstallCheckInputs : List Ref := []) : Define Ref := do
   let template := pkg!"substitute {meson} \"$sourceRoot/meson.build\" --subst-var version\n"
   let postUnpack := match options with

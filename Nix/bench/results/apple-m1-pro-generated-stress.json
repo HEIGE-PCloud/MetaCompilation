@@ -1,0 +1,1874 @@
+{
+  "suite": "stress",
+  "specialized": true,
+  "runs": 1,
+  "warmups": 0,
+  "timeout": 15.0,
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "source": "/nix/store/zf7wvqrsjjlkzc4xxmbf14g315mnsbc4-source",
+  "tools": {
+    "brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix",
+    "fix": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix",
+    "iets": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets",
+    "lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate",
+    "nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate"
+  },
+  "versions": {
+    "brix": "brix (brix 0.1.0, compatible with Nix 2.35.3) 2.35.3",
+    "fix": "fix 0.3.0 (Nix language compatibility 2.18.3)",
+    "iets": "iets 0.4.1",
+    "lix": "nix-instantiate (Lix, like Nix) 2.95.4",
+    "nix": "nix-instantiate (Nix) 2.35.6",
+    "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+  },
+  "store": "/nix/store",
+  "seed": 42,
+  "cases": [
+    {
+      "kind": "chain",
+      "n": 100000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/48v5ghlhx0lqmbpq26yqs0bnhlrm5km1-synth-42-99999.drv",
+      "medians": {
+        "Lean": {
+          "wall_ms": 1758.4313,
+          "cpu_ms": 1754.727,
+          "peak_mib": 214.4844
+        },
+        "iets w4": {
+          "wall_ms": 978.1385,
+          "cpu_ms": 1993.308,
+          "peak_mib": 1259.5781
+        },
+        "fix w4": {
+          "wall_ms": 1098.6381,
+          "cpu_ms": 1513.924,
+          "peak_mib": 2306.0625
+        },
+        "Lean loop": {
+          "wall_ms": 1498.4854,
+          "cpu_ms": 1495.756,
+          "peak_mib": 81.2656
+        }
+      },
+      "errors": {
+        "iets w1": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets exited 1\nerror: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:94:16\n       \u2026 while calling 'get' at <tmp>/case.nix:94:13\n       \u2026 from call site at <tmp>/case.nix:88:4\n...\nling the '__seq' builtin at <tmp>/case.nix:97:8\n       \u2026 while calling 'evaluate' at <tmp>/case.nix:17:14\n       \u2026 while calling the '__concatStringsSep' builtin at <tmp>/case.nix:99:4\n       \u2026 while calling anonymous lambda at <tmp>/case.nix:3:1\n       \u2026 from call site at <tmp>/case.nix:3:1\n       \u2026 while calling the 'importRaw' builtin\n",
+        "Brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roots));\n     \n...\nace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:18:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |                  ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "fix w1": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix exited 1\nerror: stack overflow (possible infinite recursion)\n\ntrace:\nnote: while evaluating 'evaluate.package.deps' at <tmp>/case.nix:88:16\n  88 |         deps = concatStringsSep \":\" (map \n...\n^^^^^^^^\nnote: while evaluating at <tmp>/case.nix:99:4\n  99 | in concatStringsSep \"\\n\" (genList evaluate batch)\n     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nnote: while evaluating 'case.nix' at <tmp>/case.nix:3:3\n   3 | { kind, n, w, seed, edit, files, batch, ordered }:\n     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+        "Nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\nack trace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:12:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |            ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "Lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\nivation 'synth-42-97511'\n       derivation 'synth-42-97510'\n       derivation 'synth-42-97509'\n       derivation 'synth-42-97508'\n       derivation 'synth-42-97507'\n       derivation 'synth-42-97506'\n       derivation 'synth-42-97505'\n       derivation 'synth-42-97504'\n       derivation 'synth-42-97503'\n       derivation 'synth-42-97502'\n"
+      }
+    },
+    {
+      "kind": "wide",
+      "n": 10000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/vdk7bxy6l5a9z25rwzrii3d9g4811b2r-synth-42-10000.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 170.8774,
+          "cpu_ms": 168.867,
+          "peak_mib": 70.0469
+        },
+        "Lix": {
+          "wall_ms": 191.7765,
+          "cpu_ms": 186.489,
+          "peak_mib": 69.5156
+        },
+        "Brix": {
+          "wall_ms": 115.7288,
+          "cpu_ms": 114.029,
+          "peak_mib": 78.375
+        },
+        "Lean": {
+          "wall_ms": 194.1023,
+          "cpu_ms": 191.992,
+          "peak_mib": 71.7344
+        },
+        "iets w1": {
+          "wall_ms": 64.4507,
+          "cpu_ms": 63.206,
+          "peak_mib": 70.2031
+        },
+        "fix w1": {
+          "wall_ms": 942.4625,
+          "cpu_ms": 940.474,
+          "peak_mib": 55.7969
+        },
+        "iets w4": {
+          "wall_ms": 49.926,
+          "cpu_ms": 109.499,
+          "peak_mib": 87.5
+        },
+        "fix w4": {
+          "wall_ms": 953.7799,
+          "cpu_ms": 980.271,
+          "peak_mib": 58.7656
+        },
+        "Lean loop": {
+          "wall_ms": 174.6425,
+          "cpu_ms": 172.524,
+          "peak_mib": 63.9219
+        }
+      }
+    },
+    {
+      "kind": "diamond",
+      "n": 1000,
+      "w": 8,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/wh2n1vvh90ay994hfywp49pllhx276ki-synth-42-9000.drv",
+      "medians": {
+        "Lix": {
+          "wall_ms": 204.2491,
+          "cpu_ms": 198.788,
+          "peak_mib": 65.375
+        },
+        "Lean": {
+          "wall_ms": 192.7229,
+          "cpu_ms": 190.592,
+          "peak_mib": 53.75
+        },
+        "fix w4": {
+          "wall_ms": 91.5337,
+          "cpu_ms": 131.373,
+          "peak_mib": 97.6875
+        },
+        "Lean loop": {
+          "wall_ms": 171.7153,
+          "cpu_ms": 169.651,
+          "peak_mib": 41.7812
+        }
+      },
+      "errors": {
+        "Brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roots));\n     \n...\nace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:18:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |                  ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "fix w1": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix exited 1\nerror: stack overflow (possible infinite recursion)\n\ntrace:\nnote: while evaluating 'evaluate.package.deps' at <tmp>/case.nix:88:16\n  88 |         deps = concatStringsSep \":\" (map \n...\n^^^^^^^^\nnote: while evaluating at <tmp>/case.nix:99:4\n  99 | in concatStringsSep \"\\n\" (genList evaluate batch)\n     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nnote: while evaluating 'case.nix' at <tmp>/case.nix:3:3\n   3 | { kind, n, w, seed, edit, files, batch, ordered }:\n     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+        "iets w4": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets exited 1\nerror: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:94:16\n       \u2026 while calling 'get' at <tmp>/case.nix:94:13\n       \u2026 from call site at <tmp>/case.nix:88:4\n...\nling the '__seq' builtin at <tmp>/case.nix:97:8\n       \u2026 while calling 'evaluate' at <tmp>/case.nix:17:14\n       \u2026 while calling the '__concatStringsSep' builtin at <tmp>/case.nix:99:4\n       \u2026 while calling anonymous lambda at <tmp>/case.nix:3:1\n       \u2026 from call site at <tmp>/case.nix:3:1\n       \u2026 while calling the 'importRaw' builtin\n",
+        "iets w1": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets exited 1\nerror: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:94:16\n       \u2026 while calling 'get' at <tmp>/case.nix:94:13\n       \u2026 from call site at <tmp>/case.nix:88:4\n...\nling the '__seq' builtin at <tmp>/case.nix:97:8\n       \u2026 while calling 'evaluate' at <tmp>/case.nix:17:14\n       \u2026 while calling the '__concatStringsSep' builtin at <tmp>/case.nix:99:4\n       \u2026 while calling anonymous lambda at <tmp>/case.nix:3:1\n       \u2026 from call site at <tmp>/case.nix:3:1\n       \u2026 while calling the 'importRaw' builtin\n",
+        "Nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\nack trace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:12:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |            ^\n            9|   pair = name: value: { inherit name value; };\n"
+      }
+    },
+    {
+      "kind": "dense",
+      "n": 256,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/lpkb2b059xw1fq4hh9wxf60704cxdf1d-synth-42-255.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 153.9108,
+          "cpu_ms": 150.842,
+          "peak_mib": 39.7188
+        },
+        "Lix": {
+          "wall_ms": 160.4325,
+          "cpu_ms": 155.393,
+          "peak_mib": 37.4375
+        },
+        "Brix": {
+          "wall_ms": 83.1717,
+          "cpu_ms": 81.88,
+          "peak_mib": 37.9219
+        },
+        "Lean": {
+          "wall_ms": 128.0219,
+          "cpu_ms": 126.239,
+          "peak_mib": 45.3438
+        },
+        "iets w1": {
+          "wall_ms": 41.6408,
+          "cpu_ms": 41.124,
+          "peak_mib": 25.6406
+        },
+        "fix w1": {
+          "wall_ms": 83.6957,
+          "cpu_ms": 82.479,
+          "peak_mib": 27.0938
+        },
+        "iets w4": {
+          "wall_ms": 52.1646,
+          "cpu_ms": 134.649,
+          "peak_mib": 56.9844
+        },
+        "fix w4": {
+          "wall_ms": 84.3414,
+          "cpu_ms": 84.912,
+          "peak_mib": 29.6719
+        },
+        "Lean loop": {
+          "wall_ms": 115.1518,
+          "cpu_ms": 113.289,
+          "peak_mib": 39.0156
+        }
+      }
+    },
+    {
+      "kind": "catalog",
+      "n": 1000000,
+      "w": 10,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "47c3a7d3dbe56c433c9da80646c5ddf8c529fda8af7febf02f715eaa5a4c5e74",
+      "medians": {
+        "Nix": {
+          "wall_ms": 543.9604,
+          "cpu_ms": 538.934,
+          "peak_mib": 360.5312
+        },
+        "Lix": {
+          "wall_ms": 841.5763,
+          "cpu_ms": 833.518,
+          "peak_mib": 454.6875
+        },
+        "Brix": {
+          "wall_ms": 374.4037,
+          "cpu_ms": 369.344,
+          "peak_mib": 512.2031
+        },
+        "Lean": {
+          "wall_ms": 834.9615,
+          "cpu_ms": 830.741,
+          "peak_mib": 268.7188
+        },
+        "iets w1": {
+          "wall_ms": 453.221,
+          "cpu_ms": 449.494,
+          "peak_mib": 435.0312
+        },
+        "fix w1": {
+          "wall_ms": 457.0575,
+          "cpu_ms": 454.414,
+          "peak_mib": 256.625
+        },
+        "iets w4": {
+          "wall_ms": 462.6871,
+          "cpu_ms": 467.629,
+          "peak_mib": 447.2031
+        },
+        "fix w4": {
+          "wall_ms": 513.7143,
+          "cpu_ms": 545.674,
+          "peak_mib": 297.5469
+        },
+        "Lean loop": {
+          "wall_ms": 27.2772,
+          "cpu_ms": 25.409,
+          "peak_mib": 37.7812
+        }
+      }
+    },
+    {
+      "kind": "parallel",
+      "n": 10000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/aklrb4s74nansrka34mbfmlyvdwlhq5s-synth-42-9999.drv",
+      "medians": {
+        "Lean": {
+          "wall_ms": 189.5867,
+          "cpu_ms": 187.459,
+          "peak_mib": 54.9219
+        },
+        "iets w4": {
+          "wall_ms": 95.3745,
+          "cpu_ms": 164.872,
+          "peak_mib": 166.4688
+        },
+        "fix w4": {
+          "wall_ms": 113.0183,
+          "cpu_ms": 149.498,
+          "peak_mib": 244.4375
+        },
+        "Lean loop": {
+          "wall_ms": 165.9698,
+          "cpu_ms": 164.03,
+          "peak_mib": 42.0625
+        }
+      },
+      "errors": {
+        "Brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roots));\n     \n...\nace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:18:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |                  ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "Lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\n       derivation 'synth-42-7511'\n       derivation 'synth-42-7510'\n       derivation 'synth-42-7509'\n       derivation 'synth-42-7508'\n       derivation 'synth-42-7507'\n       derivation 'synth-42-7506'\n       derivation 'synth-42-7505'\n       derivation 'synth-42-7504'\n       derivation 'synth-42-7503'\n       derivation 'synth-42-7502'\n",
+        "fix w1": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix exited 1\nerror: stack overflow (possible infinite recursion)\n\ntrace:\nnote: while evaluating 'evaluate.package.deps' at <tmp>/case.nix:88:16\n  88 |         deps = concatStringsSep \":\" (map \n...\n^^^^^^^^\nnote: while evaluating at <tmp>/case.nix:99:4\n  99 | in concatStringsSep \"\\n\" (genList evaluate batch)\n     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nnote: while evaluating 'case.nix' at <tmp>/case.nix:3:3\n   3 | { kind, n, w, seed, edit, files, batch, ordered }:\n     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+        "Nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\nack trace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:12:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |            ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "iets w1": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets exited 1\nerror: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:94:16\n       \u2026 while calling 'get' at <tmp>/case.nix:94:13\n       \u2026 from call site at <tmp>/case.nix:88:4\n...\nling the '__seq' builtin at <tmp>/case.nix:97:8\n       \u2026 while calling 'evaluate' at <tmp>/case.nix:17:14\n       \u2026 while calling the '__concatStringsSep' builtin at <tmp>/case.nix:99:4\n       \u2026 while calling anonymous lambda at <tmp>/case.nix:3:1\n       \u2026 from call site at <tmp>/case.nix:3:1\n       \u2026 while calling the 'importRaw' builtin\n"
+      }
+    },
+    {
+      "kind": "parallel",
+      "n": 10000,
+      "w": 10,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "8155d828cfc3199d3379abec95a1379d6214eb3df54f1a955f5c1db356242de6",
+      "medians": {
+        "Nix": {
+          "wall_ms": 160.5741,
+          "cpu_ms": 158.477,
+          "peak_mib": 61.7344
+        },
+        "Lix": {
+          "wall_ms": 184.8243,
+          "cpu_ms": 179.608,
+          "peak_mib": 59.1875
+        },
+        "Brix": {
+          "wall_ms": 131.1346,
+          "cpu_ms": 128.869,
+          "peak_mib": 93.1562
+        },
+        "Lean": {
+          "wall_ms": 184.2193,
+          "cpu_ms": 182.271,
+          "peak_mib": 54.1719
+        },
+        "iets w1": {
+          "wall_ms": 65.6799,
+          "cpu_ms": 64.484,
+          "peak_mib": 61.7344
+        },
+        "fix w1": {
+          "wall_ms": 80.6941,
+          "cpu_ms": 79.016,
+          "peak_mib": 68.4688
+        },
+        "iets w4": {
+          "wall_ms": 52.6508,
+          "cpu_ms": 116.09,
+          "peak_mib": 122.4375
+        },
+        "fix w4": {
+          "wall_ms": 96.6419,
+          "cpu_ms": 133.137,
+          "peak_mib": 123.5156
+        },
+        "Lean loop": {
+          "wall_ms": 169.2207,
+          "cpu_ms": 167.061,
+          "peak_mib": 42.0625
+        }
+      }
+    },
+    {
+      "kind": "parallel",
+      "n": 10000,
+      "w": 100,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "43ac588301dda8410c94fe420b755dd83eda2a1f857f5f2db5fbf1e7c64556d4",
+      "medians": {
+        "Nix": {
+          "wall_ms": 165.0914,
+          "cpu_ms": 161.286,
+          "peak_mib": 53.9062
+        },
+        "Lix": {
+          "wall_ms": 184.5926,
+          "cpu_ms": 179.297,
+          "peak_mib": 54.0156
+        },
+        "Brix": {
+          "wall_ms": 126.7722,
+          "cpu_ms": 124.509,
+          "peak_mib": 78.3281
+        },
+        "Lean": {
+          "wall_ms": 192.2081,
+          "cpu_ms": 190.132,
+          "peak_mib": 54.2188
+        },
+        "iets w1": {
+          "wall_ms": 60.8397,
+          "cpu_ms": 59.729,
+          "peak_mib": 55.9062
+        },
+        "fix w1": {
+          "wall_ms": 80.2319,
+          "cpu_ms": 78.983,
+          "peak_mib": 52.8438
+        },
+        "iets w4": {
+          "wall_ms": 33.8656,
+          "cpu_ms": 86.799,
+          "peak_mib": 90.0781
+        },
+        "fix w4": {
+          "wall_ms": 95.0968,
+          "cpu_ms": 130.227,
+          "peak_mib": 67.7969
+        },
+        "Lean loop": {
+          "wall_ms": 167.715,
+          "cpu_ms": 165.717,
+          "peak_mib": 42.0781
+        }
+      }
+    },
+    {
+      "kind": "parallel",
+      "n": 10000,
+      "w": 1000,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "0d5e52b9d5141950e44a57561b2a150e178fa1b499d00e253c9932d6c9843d6c",
+      "medians": {
+        "Nix": {
+          "wall_ms": 168.197,
+          "cpu_ms": 164.508,
+          "peak_mib": 53.5781
+        },
+        "Lix": {
+          "wall_ms": 191.7939,
+          "cpu_ms": 186.403,
+          "peak_mib": 54.1094
+        },
+        "Brix": {
+          "wall_ms": 111.9943,
+          "cpu_ms": 110.322,
+          "peak_mib": 76.3438
+        },
+        "Lean": {
+          "wall_ms": 186.7329,
+          "cpu_ms": 183.621,
+          "peak_mib": 54.0312
+        },
+        "iets w1": {
+          "wall_ms": 62.0243,
+          "cpu_ms": 60.885,
+          "peak_mib": 55.2656
+        },
+        "fix w1": {
+          "wall_ms": 74.1111,
+          "cpu_ms": 72.613,
+          "peak_mib": 50.375
+        },
+        "iets w4": {
+          "wall_ms": 35.1018,
+          "cpu_ms": 89.048,
+          "peak_mib": 94.1562
+        },
+        "fix w4": {
+          "wall_ms": 77.979,
+          "cpu_ms": 98.405,
+          "peak_mib": 54.0469
+        },
+        "Lean loop": {
+          "wall_ms": 163.8381,
+          "cpu_ms": 161.849,
+          "peak_mib": 42.2344
+        }
+      }
+    },
+    {
+      "kind": "parallel",
+      "n": 10000,
+      "w": 10000,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "94575b1ba3dfb9da90c412bf2812bbded30148f44ec51ba7ab66dda9e3f507c7",
+      "medians": {
+        "Nix": {
+          "wall_ms": 179.9402,
+          "cpu_ms": 176.409,
+          "peak_mib": 57.0
+        },
+        "Lix": {
+          "wall_ms": 195.9738,
+          "cpu_ms": 190.883,
+          "peak_mib": 57.4219
+        },
+        "Brix": {
+          "wall_ms": 94.5057,
+          "cpu_ms": 92.862,
+          "peak_mib": 69.4062
+        },
+        "Lean": {
+          "wall_ms": 155.9309,
+          "cpu_ms": 153.962,
+          "peak_mib": 54.0781
+        },
+        "iets w1": {
+          "wall_ms": 56.2573,
+          "cpu_ms": 55.002,
+          "peak_mib": 57.2031
+        },
+        "fix w1": {
+          "wall_ms": 102.9719,
+          "cpu_ms": 101.424,
+          "peak_mib": 48.6875
+        },
+        "iets w4": {
+          "wall_ms": 50.7479,
+          "cpu_ms": 112.354,
+          "peak_mib": 89.1406
+        },
+        "fix w4": {
+          "wall_ms": 120.5215,
+          "cpu_ms": 154.234,
+          "peak_mib": 52.5156
+        },
+        "Lean loop": {
+          "wall_ms": 141.5504,
+          "cpu_ms": 139.35,
+          "peak_mib": 44.6562
+        }
+      }
+    },
+    {
+      "kind": "shared",
+      "n": 10000,
+      "w": 500,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "ca729f5ac630b2790913e1f3dddc71b20b44b1080f8a8d7fa0b697d8792d29df",
+      "medians": {
+        "Nix": {
+          "wall_ms": 214.4213,
+          "cpu_ms": 210.883,
+          "peak_mib": 65.75
+        },
+        "Lix": {
+          "wall_ms": 234.3466,
+          "cpu_ms": 229.125,
+          "peak_mib": 65.8906
+        },
+        "Brix": {
+          "wall_ms": 126.2021,
+          "cpu_ms": 124.535,
+          "peak_mib": 94.75
+        },
+        "Lean": {
+          "wall_ms": 194.557,
+          "cpu_ms": 192.291,
+          "peak_mib": 56.5469
+        },
+        "iets w1": {
+          "wall_ms": 69.0873,
+          "cpu_ms": 67.887,
+          "peak_mib": 67.8906
+        },
+        "fix w1": {
+          "wall_ms": 118.582,
+          "cpu_ms": 116.948,
+          "peak_mib": 63.875
+        },
+        "iets w4": {
+          "wall_ms": 50.059,
+          "cpu_ms": 127.335,
+          "peak_mib": 106.125
+        },
+        "fix w4": {
+          "wall_ms": 128.0012,
+          "cpu_ms": 158.985,
+          "peak_mib": 67.8281
+        },
+        "Lean loop": {
+          "wall_ms": 174.17,
+          "cpu_ms": 171.752,
+          "peak_mib": 44.9062
+        }
+      }
+    },
+    {
+      "kind": "variants",
+      "n": 10000,
+      "w": 500,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "328337befa0fc817168b6fd642ddf716fedc2622a730e660a87a00134f87fba2",
+      "medians": {
+        "Nix": {
+          "wall_ms": 233.5986,
+          "cpu_ms": 230.168,
+          "peak_mib": 71.5312
+        },
+        "Lix": {
+          "wall_ms": 277.7363,
+          "cpu_ms": 272.227,
+          "peak_mib": 74.1406
+        },
+        "Brix": {
+          "wall_ms": 144.1011,
+          "cpu_ms": 142.402,
+          "peak_mib": 103.7344
+        },
+        "Lean": {
+          "wall_ms": 199.8018,
+          "cpu_ms": 197.736,
+          "peak_mib": 56.7969
+        },
+        "iets w1": {
+          "wall_ms": 80.204,
+          "cpu_ms": 78.992,
+          "peak_mib": 70.2656
+        },
+        "fix w1": {
+          "wall_ms": 130.774,
+          "cpu_ms": 129.123,
+          "peak_mib": 65.2656
+        },
+        "iets w4": {
+          "wall_ms": 51.0206,
+          "cpu_ms": 135.139,
+          "peak_mib": 108.5781
+        },
+        "fix w4": {
+          "wall_ms": 142.8938,
+          "cpu_ms": 183.569,
+          "peak_mib": 68.8125
+        },
+        "Lean loop": {
+          "wall_ms": 180.063,
+          "cpu_ms": 177.854,
+          "peak_mib": 44.9062
+        }
+      }
+    },
+    {
+      "kind": "override",
+      "n": 10000,
+      "w": 5000,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/nvhfqlx5qjac91p7qs2rv3crf0bjd8s6-synth-42-9999.drv",
+      "medians": {
+        "Lean": {
+          "wall_ms": 191.3381,
+          "cpu_ms": 189.142,
+          "peak_mib": 54.8594
+        },
+        "iets w4": {
+          "wall_ms": 112.3353,
+          "cpu_ms": 180.447,
+          "peak_mib": 165.4375
+        },
+        "fix w4": {
+          "wall_ms": 109.9583,
+          "cpu_ms": 142.244,
+          "peak_mib": 242.7344
+        },
+        "Lean loop": {
+          "wall_ms": 165.3285,
+          "cpu_ms": 163.316,
+          "peak_mib": 42.0625
+        }
+      },
+      "errors": {
+        "Nix": "/nix/store/979kx8qksrq65iwld38lwfc8k1k9d3vj-nix-2.35.6/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\nack trace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:12:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |            ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "Brix": "/nix/store/095wwh067xjgwv3ck3q9vihd7bcxmmb6-brix-0.1.0/bin/brix exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roots));\n     \n...\nace truncated; use '--show-trace' to show the full, detailed trace)\n\n       error: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:8:18:\n            7|   mod = a: b: a - div a b * b;\n            8|   key = i: \"p\" + toString i;\n             |                  ^\n            9|   pair = name: value: { inherit name value; };\n",
+        "iets w1": "/nix/store/jllzifkspgpdxa9rjbjmz1j5aiahbn05-iets-0.4.1/bin/iets exited 1\nerror: stack overflow; max-call-depth exceeded\n       at <tmp>/case.nix:94:16\n       \u2026 while calling 'get' at <tmp>/case.nix:94:13\n       \u2026 from call site at <tmp>/case.nix:88:4\n...\nling the '__seq' builtin at <tmp>/case.nix:97:8\n       \u2026 while calling 'evaluate' at <tmp>/case.nix:17:14\n       \u2026 while calling the '__concatStringsSep' builtin at <tmp>/case.nix:99:4\n       \u2026 while calling anonymous lambda at <tmp>/case.nix:3:1\n       \u2026 from call site at <tmp>/case.nix:3:1\n       \u2026 while calling the 'importRaw' builtin\n",
+        "Lix": "/nix/store/y5rflyk08cgz10n94fnhk92i91qv6vbd-lix-2.95.4/bin/nix-instantiate exited 1\nerror:\n       \u2026 while calling the 'concatStringsSep' builtin\n         at <tmp>/case.nix:99:4:\n           98|       (concatStringsSep \",\" (map (i: (get i).drvPath) roo\n...\n       derivation 'synth-42-7511'\n       derivation 'synth-42-7510'\n       derivation 'synth-42-7509'\n       derivation 'synth-42-7508'\n       derivation 'synth-42-7507'\n       derivation 'synth-42-7506'\n       derivation 'synth-42-7505'\n       derivation 'synth-42-7504'\n       derivation 'synth-42-7503'\n       derivation 'synth-42-7502'\n",
+        "fix w1": "/nix/store/qjn3bm3jp745xzqbiamshxb3lg7v8v00-fix-0.3.0/bin/fix exited 1\nerror: stack overflow (possible infinite recursion)\n\ntrace:\nnote: while evaluating 'evaluate.package.deps' at <tmp>/case.nix:88:16\n  88 |         deps = concatStringsSep \":\" (map \n...\n^^^^^^^^\nnote: while evaluating at <tmp>/case.nix:99:4\n  99 | in concatStringsSep \"\\n\" (genList evaluate batch)\n     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nnote: while evaluating 'case.nix' at <tmp>/case.nix:3:3\n   3 | { kind, n, w, seed, edit, files, batch, ordered }:\n     |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+      }
+    },
+    {
+      "kind": "env",
+      "n": 10000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/97pn52hcmi4vxf4z7qaggzln76xj11dq-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 64.7686,
+          "cpu_ms": 61.44,
+          "peak_mib": 32.5
+        },
+        "Lix": {
+          "wall_ms": 65.0625,
+          "cpu_ms": 59.782,
+          "peak_mib": 30.9219
+        },
+        "Brix": {
+          "wall_ms": 16.2647,
+          "cpu_ms": 15.162,
+          "peak_mib": 17.5625
+        },
+        "Lean": {
+          "wall_ms": 843.0585,
+          "cpu_ms": 840.854,
+          "peak_mib": 44.6406
+        },
+        "iets w1": {
+          "wall_ms": 12.2539,
+          "cpu_ms": 11.392,
+          "peak_mib": 21.0
+        },
+        "fix w1": {
+          "wall_ms": 14.1864,
+          "cpu_ms": 13.042,
+          "peak_mib": 16.5156
+        },
+        "iets w4": {
+          "wall_ms": 11.7372,
+          "cpu_ms": 18.351,
+          "peak_mib": 34.9062
+        },
+        "fix w4": {
+          "wall_ms": 11.1032,
+          "cpu_ms": 17.613,
+          "peak_mib": 19.5
+        },
+        "Lean loop": {
+          "wall_ms": 845.1984,
+          "cpu_ms": 842.578,
+          "peak_mib": 43.5
+        }
+      }
+    },
+    {
+      "kind": "attrs",
+      "n": 10000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/q6jm7vlkjywzbkzb7baar49h4r195s67-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 67.7843,
+          "cpu_ms": 64.809,
+          "peak_mib": 33.9219
+        },
+        "Lix": {
+          "wall_ms": 64.4807,
+          "cpu_ms": 59.377,
+          "peak_mib": 31.3125
+        },
+        "Brix": {
+          "wall_ms": 18.3896,
+          "cpu_ms": 17.218,
+          "peak_mib": 17.9844
+        },
+        "Lean": {
+          "wall_ms": 840.0585,
+          "cpu_ms": 837.866,
+          "peak_mib": 46.125
+        },
+        "iets w1": {
+          "wall_ms": 12.7095,
+          "cpu_ms": 11.746,
+          "peak_mib": 20.1562
+        },
+        "fix w1": {
+          "wall_ms": 15.9633,
+          "cpu_ms": 14.504,
+          "peak_mib": 16.625
+        },
+        "iets w4": {
+          "wall_ms": 12.229,
+          "cpu_ms": 19.961,
+          "peak_mib": 35.0938
+        },
+        "fix w4": {
+          "wall_ms": 10.648,
+          "cpu_ms": 16.802,
+          "peak_mib": 19.2188
+        },
+        "Lean loop": {
+          "wall_ms": 886.6494,
+          "cpu_ms": 884.131,
+          "peak_mib": 43.4844
+        }
+      }
+    },
+    {
+      "kind": "script",
+      "n": 16777216,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/kcb2gs02zcmbsvvxq570aapanmxh9240-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 128.8728,
+          "cpu_ms": 124.831,
+          "peak_mib": 146.9844
+        },
+        "Lix": {
+          "wall_ms": 132.0654,
+          "cpu_ms": 125.905,
+          "peak_mib": 166.8906
+        },
+        "Brix": {
+          "wall_ms": 163.0157,
+          "cpu_ms": 161.081,
+          "peak_mib": 105.3281
+        },
+        "Lean": {
+          "wall_ms": 478.0728,
+          "cpu_ms": 472.716,
+          "peak_mib": 480.5469
+        },
+        "iets w1": {
+          "wall_ms": 49.3522,
+          "cpu_ms": 47.656,
+          "peak_mib": 134.8125
+        },
+        "fix w1": {
+          "wall_ms": 41.9867,
+          "cpu_ms": 40.174,
+          "peak_mib": 123.0156
+        },
+        "iets w4": {
+          "wall_ms": 51.2365,
+          "cpu_ms": 51.541,
+          "peak_mib": 137.2031
+        },
+        "fix w4": {
+          "wall_ms": 44.0536,
+          "cpu_ms": 42.12,
+          "peak_mib": 123.8125
+        },
+        "Lean loop": {
+          "wall_ms": 478.8608,
+          "cpu_ms": 472.856,
+          "peak_mib": 479.7656
+        }
+      }
+    },
+    {
+      "kind": "escapes",
+      "n": 1048576,
+      "w": 4,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/hg6x6fgxchkc3y3wcfgji22sn66z4pag-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 73.9574,
+          "cpu_ms": 70.399,
+          "peak_mib": 49.7344
+        },
+        "Lix": {
+          "wall_ms": 66.4909,
+          "cpu_ms": 61.3,
+          "peak_mib": 46.7344
+        },
+        "Brix": {
+          "wall_ms": 50.7905,
+          "cpu_ms": 49.529,
+          "peak_mib": 26.0312
+        },
+        "Lean": {
+          "wall_ms": 238.1551,
+          "cpu_ms": 235.875,
+          "peak_mib": 77.125
+        },
+        "iets w1": {
+          "wall_ms": 22.1695,
+          "cpu_ms": 21.239,
+          "peak_mib": 35.5
+        },
+        "fix w1": {
+          "wall_ms": 37.868,
+          "cpu_ms": 36.724,
+          "peak_mib": 27.2031
+        },
+        "iets w4": {
+          "wall_ms": 22.0087,
+          "cpu_ms": 23.581,
+          "peak_mib": 34.0469
+        },
+        "fix w4": {
+          "wall_ms": 38.2229,
+          "cpu_ms": 37.105,
+          "peak_mib": 27.3438
+        },
+        "Lean loop": {
+          "wall_ms": 236.6537,
+          "cpu_ms": 234.358,
+          "peak_mib": 77.2812
+        }
+      }
+    },
+    {
+      "kind": "interpolate",
+      "n": 100000,
+      "w": 1000,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/p2d8cww8q6kpcnh8akwia6mqgyhczhz1-synth-42-1000.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 202.5318,
+          "cpu_ms": 199.7,
+          "peak_mib": 83.375
+        },
+        "Lix": {
+          "wall_ms": 180.579,
+          "cpu_ms": 176.083,
+          "peak_mib": 102.0469
+        },
+        "Brix": {
+          "wall_ms": 152.5162,
+          "cpu_ms": 150.688,
+          "peak_mib": 86.5156
+        },
+        "Lean": {
+          "wall_ms": 165.2665,
+          "cpu_ms": 162.882,
+          "peak_mib": 131.875
+        },
+        "iets w1": {
+          "wall_ms": 64.389,
+          "cpu_ms": 63.119,
+          "peak_mib": 80.4531
+        },
+        "fix w1": {
+          "wall_ms": 718.6645,
+          "cpu_ms": 716.78,
+          "peak_mib": 39.6719
+        },
+        "iets w4": {
+          "wall_ms": 63.8255,
+          "cpu_ms": 80.385,
+          "peak_mib": 92.625
+        },
+        "fix w4": {
+          "wall_ms": 718.9134,
+          "cpu_ms": 726.935,
+          "peak_mib": 42.6406
+        },
+        "Lean loop": {
+          "wall_ms": 144.4965,
+          "cpu_ms": 142.105,
+          "peak_mib": 107.125
+        }
+      }
+    },
+    {
+      "kind": "repeat",
+      "n": 100000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/3rw3krwqvj6l41cd5wm16xc475xbafd0-synth-42-1.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 130.3107,
+          "cpu_ms": 127.828,
+          "peak_mib": 71.875
+        },
+        "Lix": {
+          "wall_ms": 122.6206,
+          "cpu_ms": 117.097,
+          "peak_mib": 83.1875
+        },
+        "Brix": {
+          "wall_ms": 91.5492,
+          "cpu_ms": 90.006,
+          "peak_mib": 67.375
+        },
+        "Lean": {
+          "wall_ms": 145.2787,
+          "cpu_ms": 142.862,
+          "peak_mib": 120.1094
+        },
+        "iets w1": {
+          "wall_ms": 38.9418,
+          "cpu_ms": 37.784,
+          "peak_mib": 55.2969
+        },
+        "fix w1": {
+          "wall_ms": 28.3785,
+          "cpu_ms": 27.065,
+          "peak_mib": 31.3906
+        },
+        "iets w4": {
+          "wall_ms": 39.5995,
+          "cpu_ms": 47.153,
+          "peak_mib": 54.3594
+        },
+        "fix w4": {
+          "wall_ms": 28.5582,
+          "cpu_ms": 27.388,
+          "peak_mib": 32.2344
+        },
+        "Lean loop": {
+          "wall_ms": 130.2699,
+          "cpu_ms": 128.85,
+          "peak_mib": 113.1875
+        }
+      }
+    },
+    {
+      "kind": "outputs",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/9gdsbb85xf3li10m3zdnbj4grl4cxmny-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 55.6906,
+          "cpu_ms": 52.713,
+          "peak_mib": 27.9844
+        },
+        "Lix": {
+          "wall_ms": 56.0835,
+          "cpu_ms": 51.137,
+          "peak_mib": 24.8281
+        },
+        "Brix": {
+          "wall_ms": 10.0329,
+          "cpu_ms": 8.995,
+          "peak_mib": 10.375
+        },
+        "Lean": {
+          "wall_ms": 35.9394,
+          "cpu_ms": 34.224,
+          "peak_mib": 39.7812
+        },
+        "iets w1": {
+          "wall_ms": 8.6992,
+          "cpu_ms": 7.944,
+          "peak_mib": 16.0312
+        },
+        "fix w1": {
+          "wall_ms": 574.2542,
+          "cpu_ms": 570.1,
+          "peak_mib": 316.1562
+        },
+        "iets w4": {
+          "wall_ms": 9.2172,
+          "cpu_ms": 10.798,
+          "peak_mib": 18.4688
+        },
+        "fix w4": {
+          "wall_ms": 584.7484,
+          "cpu_ms": 579.926,
+          "peak_mib": 317.0156
+        },
+        "Lean loop": {
+          "wall_ms": 36.4057,
+          "cpu_ms": 34.503,
+          "peak_mib": 40.0469
+        }
+      }
+    },
+    {
+      "kind": "nested",
+      "n": 512,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/vnw9vk1lbzq32p12q19l29blm93na5mk-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 53.091,
+          "cpu_ms": 50.192,
+          "peak_mib": 27.2969
+        },
+        "Lix": {
+          "wall_ms": 51.9112,
+          "cpu_ms": 47.228,
+          "peak_mib": 23.1094
+        },
+        "Brix": {
+          "wall_ms": 7.7914,
+          "cpu_ms": 6.673,
+          "peak_mib": 9.4531
+        },
+        "Lean": {
+          "wall_ms": 24.6249,
+          "cpu_ms": 23.022,
+          "peak_mib": 37.8594
+        },
+        "iets w1": {
+          "wall_ms": 6.2717,
+          "cpu_ms": 5.521,
+          "peak_mib": 11.5
+        },
+        "fix w1": {
+          "wall_ms": 6.145,
+          "cpu_ms": 5.098,
+          "peak_mib": 11.6875
+        },
+        "iets w4": {
+          "wall_ms": 7.0496,
+          "cpu_ms": 7.183,
+          "peak_mib": 14.1406
+        },
+        "fix w4": {
+          "wall_ms": 5.9964,
+          "cpu_ms": 5.079,
+          "peak_mib": 12.5
+        },
+        "Lean loop": {
+          "wall_ms": 25.1613,
+          "cpu_ms": 23.276,
+          "peak_mib": 37.9688
+        }
+      }
+    },
+    {
+      "kind": "sources",
+      "n": 1000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/gjbadzanlcn4n9ivw7cglh7mimlrxy74-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 85.0647,
+          "cpu_ms": 82.031,
+          "peak_mib": 29.5312
+        },
+        "Lix": {
+          "wall_ms": 106.357,
+          "cpu_ms": 101.485,
+          "peak_mib": 24.625
+        },
+        "Brix": {
+          "wall_ms": 32.1955,
+          "cpu_ms": 31.063,
+          "peak_mib": 12.0
+        },
+        "Lean": {
+          "wall_ms": 47.8164,
+          "cpu_ms": 46.038,
+          "peak_mib": 39.4375
+        },
+        "iets w1": {
+          "wall_ms": 42.0265,
+          "cpu_ms": 41.05,
+          "peak_mib": 16.9375
+        },
+        "fix w1": {
+          "wall_ms": 34.0608,
+          "cpu_ms": 33.162,
+          "peak_mib": 18.4375
+        },
+        "iets w4": {
+          "wall_ms": 21.4413,
+          "cpu_ms": 59.282,
+          "peak_mib": 31.5469
+        },
+        "fix w4": {
+          "wall_ms": 33.6145,
+          "cpu_ms": 32.535,
+          "peak_mib": 19.1719
+        },
+        "Lean loop": {
+          "wall_ms": 48.2239,
+          "cpu_ms": 46.249,
+          "peak_mib": 39.6719
+        }
+      }
+    },
+    {
+      "kind": "config",
+      "n": 100000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/625q6lgddkdrrpvn5mcjbn9pmj2a5j1m-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 130.0145,
+          "cpu_ms": 126.755,
+          "peak_mib": 64.5625
+        },
+        "Lix": {
+          "wall_ms": 131.4009,
+          "cpu_ms": 126.696,
+          "peak_mib": 69.8281
+        },
+        "Brix": {
+          "wall_ms": 76.6439,
+          "cpu_ms": 75.068,
+          "peak_mib": 66.4844
+        },
+        "Lean": {
+          "wall_ms": 52.3403,
+          "cpu_ms": 50.406,
+          "peak_mib": 50.0938
+        },
+        "iets w1": {
+          "wall_ms": 240.8568,
+          "cpu_ms": 239.469,
+          "peak_mib": 72.8594
+        },
+        "fix w1": {
+          "wall_ms": 61.7273,
+          "cpu_ms": 60.437,
+          "peak_mib": 29.2812
+        },
+        "iets w4": {
+          "wall_ms": 180.3303,
+          "cpu_ms": 194.66,
+          "peak_mib": 87.4844
+        },
+        "fix w4": {
+          "wall_ms": 43.3629,
+          "cpu_ms": 77.437,
+          "peak_mib": 36.6719
+        },
+        "Lean loop": {
+          "wall_ms": 52.5352,
+          "cpu_ms": 50.416,
+          "peak_mib": 57.5312
+        }
+      }
+    },
+    {
+      "kind": "features",
+      "n": 65536,
+      "w": 16,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/67xp2fhlsz9xgh7rhc5xs94bgslzrvv3-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 609.7915,
+          "cpu_ms": 605.302,
+          "peak_mib": 240.4531
+        },
+        "Lix": {
+          "wall_ms": 601.6987,
+          "cpu_ms": 594.239,
+          "peak_mib": 307.7969
+        },
+        "Brix": {
+          "wall_ms": 505.3403,
+          "cpu_ms": 501.811,
+          "peak_mib": 302.3594
+        },
+        "Lean": {
+          "wall_ms": 163.794,
+          "cpu_ms": 161.884,
+          "peak_mib": 48.4688
+        },
+        "iets w1": {
+          "wall_ms": 269.1129,
+          "cpu_ms": 267.29,
+          "peak_mib": 121.1406
+        },
+        "fix w1": {
+          "wall_ms": 213.0798,
+          "cpu_ms": 211.621,
+          "peak_mib": 52.5781
+        },
+        "iets w4": {
+          "wall_ms": 234.2555,
+          "cpu_ms": 300.957,
+          "peak_mib": 127.5
+        },
+        "fix w4": {
+          "wall_ms": 217.5676,
+          "cpu_ms": 216.441,
+          "peak_mib": 53.375
+        },
+        "Lean loop": {
+          "wall_ms": 162.5184,
+          "cpu_ms": 160.111,
+          "peak_mib": 49.3125
+        }
+      }
+    },
+    {
+      "kind": "transform",
+      "n": 1000000,
+      "w": 1,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/bqj4mgl9203wcpxq26gv5c81fxr07gpx-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 646.2125,
+          "cpu_ms": 640.921,
+          "peak_mib": 284.1094
+        },
+        "Lix": {
+          "wall_ms": 589.4744,
+          "cpu_ms": 585.577,
+          "peak_mib": 326.9375
+        },
+        "Brix": {
+          "wall_ms": 556.4013,
+          "cpu_ms": 550.369,
+          "peak_mib": 397.5469
+        },
+        "Lean": {
+          "wall_ms": 73.7016,
+          "cpu_ms": 71.081,
+          "peak_mib": 80.8125
+        },
+        "iets w1": {
+          "wall_ms": 270.1424,
+          "cpu_ms": 268.203,
+          "peak_mib": 157.7812
+        },
+        "fix w1": {
+          "wall_ms": 236.9383,
+          "cpu_ms": 235.147,
+          "peak_mib": 95.8281
+        },
+        "iets w4": {
+          "wall_ms": 295.3418,
+          "cpu_ms": 317.119,
+          "peak_mib": 167.0156
+        },
+        "fix w4": {
+          "wall_ms": 230.9995,
+          "cpu_ms": 239.783,
+          "peak_mib": 97.3906
+        },
+        "Lean loop": {
+          "wall_ms": 76.4474,
+          "cpu_ms": 73.946,
+          "peak_mib": 80.5938
+        }
+      }
+    },
+    {
+      "kind": "merge",
+      "n": 10000,
+      "w": 100,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/icm2fh5nf742gz3pqj4b82lay4xhimwm-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 89.6737,
+          "cpu_ms": 86.187,
+          "peak_mib": 44.6875
+        },
+        "Lix": {
+          "wall_ms": 81.7933,
+          "cpu_ms": 76.497,
+          "peak_mib": 68.0156
+        },
+        "Brix": {
+          "wall_ms": 41.2302,
+          "cpu_ms": 39.938,
+          "peak_mib": 38.4688
+        },
+        "Lean": {
+          "wall_ms": 37.4154,
+          "cpu_ms": 35.598,
+          "peak_mib": 43.2188
+        },
+        "iets w1": {
+          "wall_ms": 19.4549,
+          "cpu_ms": 18.623,
+          "peak_mib": 25.875
+        },
+        "fix w1": {
+          "wall_ms": 23.0684,
+          "cpu_ms": 21.842,
+          "peak_mib": 24.9219
+        },
+        "iets w4": {
+          "wall_ms": 15.9433,
+          "cpu_ms": 28.165,
+          "peak_mib": 41.4219
+        },
+        "fix w4": {
+          "wall_ms": 16.6988,
+          "cpu_ms": 24.845,
+          "peak_mib": 29.625
+        },
+        "Lean loop": {
+          "wall_ms": 36.0846,
+          "cpu_ms": 33.825,
+          "peak_mib": 41.6562
+        }
+      }
+    },
+    {
+      "kind": "matrix",
+      "n": 100000,
+      "w": 100,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/4cfj7ma1rvhsarsd8qfkj93r3cxwb87y-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 127.9918,
+          "cpu_ms": 124.623,
+          "peak_mib": 63.25
+        },
+        "Lix": {
+          "wall_ms": 129.1277,
+          "cpu_ms": 124.648,
+          "peak_mib": 72.2031
+        },
+        "Brix": {
+          "wall_ms": 76.4128,
+          "cpu_ms": 74.884,
+          "peak_mib": 66.6875
+        },
+        "Lean": {
+          "wall_ms": 56.269,
+          "cpu_ms": 54.313,
+          "peak_mib": 57.5625
+        },
+        "iets w1": {
+          "wall_ms": 52.1807,
+          "cpu_ms": 51.169,
+          "peak_mib": 40.4688
+        },
+        "fix w1": {
+          "wall_ms": 43.8802,
+          "cpu_ms": 42.74,
+          "peak_mib": 22.1719
+        },
+        "iets w4": {
+          "wall_ms": 50.5135,
+          "cpu_ms": 61.263,
+          "peak_mib": 52.7188
+        },
+        "fix w4": {
+          "wall_ms": 31.0134,
+          "cpu_ms": 53.327,
+          "peak_mib": 29.5156
+        },
+        "Lean loop": {
+          "wall_ms": 56.3681,
+          "cpu_ms": 54.244,
+          "peak_mib": 57.7188
+        }
+      }
+    },
+    {
+      "kind": "versions",
+      "n": 1000000,
+      "w": 100,
+      "edit": "none",
+      "batch": 1,
+      "drvPath": "/nix/store/z3pvqgsxi4i4kdhm5xf7x2zcaprjpi9w-synth-42-0.drv",
+      "medians": {
+        "Nix": {
+          "wall_ms": 513.9247,
+          "cpu_ms": 509.369,
+          "peak_mib": 216.3281
+        },
+        "Lix": {
+          "wall_ms": 480.8946,
+          "cpu_ms": 475.297,
+          "peak_mib": 228.5781
+        },
+        "Brix": {
+          "wall_ms": 428.7107,
+          "cpu_ms": 425.479,
+          "peak_mib": 258.0156
+        },
+        "Lean": {
+          "wall_ms": 40.617,
+          "cpu_ms": 38.595,
+          "peak_mib": 60.3906
+        },
+        "iets w1": {
+          "wall_ms": 189.3801,
+          "cpu_ms": 187.539,
+          "peak_mib": 110.5781
+        },
+        "fix w1": {
+          "wall_ms": 192.4311,
+          "cpu_ms": 191.584,
+          "peak_mib": 79.9062
+        },
+        "iets w4": {
+          "wall_ms": 203.8255,
+          "cpu_ms": 218.533,
+          "peak_mib": 113.1875
+        },
+        "fix w4": {
+          "wall_ms": 186.7244,
+          "cpu_ms": 195.912,
+          "peak_mib": 82.2344
+        },
+        "Lean loop": {
+          "wall_ms": 41.315,
+          "cpu_ms": 39.077,
+          "peak_mib": 60.5312
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "none",
+      "batch": 1,
+      "roots_sha256": "3d097969730df811740e2cb632ae0c2c30549cf3a95ab4c049ac9095e2d568a1",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1786.1471,
+          "cpu_ms": 1779.371,
+          "peak_mib": 365.6875
+        },
+        "Lix": {
+          "wall_ms": 2084.7989,
+          "cpu_ms": 2076.122,
+          "peak_mib": 419.4531
+        },
+        "Brix": {
+          "wall_ms": 1254.2647,
+          "cpu_ms": 1246.009,
+          "peak_mib": 750.8438
+        },
+        "Lean": {
+          "wall_ms": 1734.2587,
+          "cpu_ms": 1730.687,
+          "peak_mib": 217.2812
+        },
+        "iets w1": {
+          "wall_ms": 732.482,
+          "cpu_ms": 727.996,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 4000.54,
+          "cpu_ms": 3996.177,
+          "peak_mib": 415.6719
+        },
+        "iets w4": {
+          "wall_ms": 796.5235,
+          "cpu_ms": 1513.084,
+          "peak_mib": 614.5
+        },
+        "fix w4": {
+          "wall_ms": 4149.3186,
+          "cpu_ms": 4471.927,
+          "peak_mib": 423.5938
+        },
+        "Lean loop": {
+          "wall_ms": 1505.996,
+          "cpu_ms": 1503.074,
+          "peak_mib": 106.5625
+        },
+        "Lean reuse": {
+          "recompute_ms": 317.4151,
+          "computed": 0
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 61.9834,
+          "computed": 0
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "noop",
+      "batch": 1,
+      "roots_sha256": "3d097969730df811740e2cb632ae0c2c30549cf3a95ab4c049ac9095e2d568a1",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1753.4872,
+          "cpu_ms": 1746.691,
+          "peak_mib": 365.625
+        },
+        "Lix": {
+          "wall_ms": 2047.8241,
+          "cpu_ms": 2039.274,
+          "peak_mib": 420.8281
+        },
+        "Brix": {
+          "wall_ms": 1251.2272,
+          "cpu_ms": 1243.364,
+          "peak_mib": 750.8438
+        },
+        "Lean": {
+          "wall_ms": 1747.8178,
+          "cpu_ms": 1744.131,
+          "peak_mib": 217.0781
+        },
+        "iets w1": {
+          "wall_ms": 747.8249,
+          "cpu_ms": 743.428,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 3978.2352,
+          "cpu_ms": 3973.457,
+          "peak_mib": 415.5938
+        },
+        "iets w4": {
+          "wall_ms": 802.295,
+          "cpu_ms": 1518.15,
+          "peak_mib": 623.3125
+        },
+        "fix w4": {
+          "wall_ms": 4169.9343,
+          "cpu_ms": 4487.417,
+          "peak_mib": 422.7969
+        },
+        "Lean loop": {
+          "wall_ms": 1501.8971,
+          "cpu_ms": 1498.775,
+          "peak_mib": 106.5625
+        },
+        "Lean reuse": {
+          "recompute_ms": 322.9883,
+          "computed": 0
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 62.1743,
+          "computed": 0
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "unreachable",
+      "batch": 1,
+      "roots_sha256": "3d097969730df811740e2cb632ae0c2c30549cf3a95ab4c049ac9095e2d568a1",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1734.8315,
+          "cpu_ms": 1728.017,
+          "peak_mib": 365.5469
+        },
+        "Lix": {
+          "wall_ms": 2053.7839,
+          "cpu_ms": 2045.029,
+          "peak_mib": 420.8906
+        },
+        "Brix": {
+          "wall_ms": 1246.9797,
+          "cpu_ms": 1239.007,
+          "peak_mib": 750.8438
+        },
+        "Lean": {
+          "wall_ms": 1804.8524,
+          "cpu_ms": 1798.867,
+          "peak_mib": 217.0938
+        },
+        "iets w1": {
+          "wall_ms": 745.498,
+          "cpu_ms": 741.045,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 4012.0706,
+          "cpu_ms": 4005.987,
+          "peak_mib": 418.5
+        },
+        "iets w4": {
+          "wall_ms": 801.4701,
+          "cpu_ms": 1519.482,
+          "peak_mib": 618.6406
+        },
+        "fix w4": {
+          "wall_ms": 4187.742,
+          "cpu_ms": 4515.097,
+          "peak_mib": 425.5312
+        },
+        "Lean loop": {
+          "wall_ms": 1505.3302,
+          "cpu_ms": 1502.342,
+          "peak_mib": 106.6094
+        },
+        "Lean reuse": {
+          "recompute_ms": 337.2573,
+          "computed": 0
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 61.9944,
+          "computed": 0
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "leaf",
+      "batch": 1,
+      "roots_sha256": "63f8a76549163b352807b6ebe667364828af90327a095eae524cc7eb8d271e07",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1769.3675,
+          "cpu_ms": 1761.471,
+          "peak_mib": 365.5469
+        },
+        "Lix": {
+          "wall_ms": 2069.083,
+          "cpu_ms": 2060.574,
+          "peak_mib": 420.9688
+        },
+        "Brix": {
+          "wall_ms": 1251.4862,
+          "cpu_ms": 1243.697,
+          "peak_mib": 750.8594
+        },
+        "Lean": {
+          "wall_ms": 1864.0967,
+          "cpu_ms": 1860.205,
+          "peak_mib": 217.0156
+        },
+        "iets w1": {
+          "wall_ms": 729.9632,
+          "cpu_ms": 725.754,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 4027.2093,
+          "cpu_ms": 4020.94,
+          "peak_mib": 415.6719
+        },
+        "iets w4": {
+          "wall_ms": 791.4232,
+          "cpu_ms": 1503.001,
+          "peak_mib": 630.1406
+        },
+        "fix w4": {
+          "wall_ms": 4154.4444,
+          "cpu_ms": 4485.088,
+          "peak_mib": 426.6875
+        },
+        "Lean loop": {
+          "wall_ms": 1505.1675,
+          "cpu_ms": 1501.67,
+          "peak_mib": 106.5625
+        },
+        "Lean reuse": {
+          "recompute_ms": 322.75,
+          "computed": 1
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 59.9738,
+          "computed": 1
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "library",
+      "batch": 1,
+      "roots_sha256": "1c2d8323259aae82df6e286cc769245bda7418a7f801b9be70b2895a0ef02cda",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1755.404,
+          "cpu_ms": 1749.112,
+          "peak_mib": 365.625
+        },
+        "Lix": {
+          "wall_ms": 2054.6413,
+          "cpu_ms": 2046.123,
+          "peak_mib": 420.9375
+        },
+        "Brix": {
+          "wall_ms": 1248.4888,
+          "cpu_ms": 1240.745,
+          "peak_mib": 750.8438
+        },
+        "Lean": {
+          "wall_ms": 1793.8545,
+          "cpu_ms": 1789.707,
+          "peak_mib": 217.0625
+        },
+        "iets w1": {
+          "wall_ms": 760.9812,
+          "cpu_ms": 756.126,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 4021.5249,
+          "cpu_ms": 4015.792,
+          "peak_mib": 415.6406
+        },
+        "iets w4": {
+          "wall_ms": 806.9575,
+          "cpu_ms": 1538.71,
+          "peak_mib": 615.1406
+        },
+        "fix w4": {
+          "wall_ms": 4143.6078,
+          "cpu_ms": 4475.878,
+          "peak_mib": 424.8594
+        },
+        "Lean loop": {
+          "wall_ms": 1506.0809,
+          "cpu_ms": 1503.031,
+          "peak_mib": 106.5625
+        },
+        "Lean reuse": {
+          "recompute_ms": 354.2839,
+          "computed": 1000
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 80.628,
+          "computed": 1000
+        }
+      }
+    },
+    {
+      "kind": "incremental",
+      "n": 100000,
+      "w": 100,
+      "edit": "compiler",
+      "batch": 1,
+      "roots_sha256": "0c8a6ee599b8b0ec4db8a5844aecb0e2d6aa8ba4b86500665b63e1aed2ca1130",
+      "medians": {
+        "Nix": {
+          "wall_ms": 1733.4366,
+          "cpu_ms": 1729.724,
+          "peak_mib": 365.6562
+        },
+        "Lix": {
+          "wall_ms": 2055.9951,
+          "cpu_ms": 2047.182,
+          "peak_mib": 420.9531
+        },
+        "Brix": {
+          "wall_ms": 1307.714,
+          "cpu_ms": 1299.798,
+          "peak_mib": 750.7344
+        },
+        "Lean": {
+          "wall_ms": 1785.7288,
+          "cpu_ms": 1781.442,
+          "peak_mib": 217.0625
+        },
+        "iets w1": {
+          "wall_ms": 754.6072,
+          "cpu_ms": 749.213,
+          "peak_mib": 506.5
+        },
+        "fix w1": {
+          "wall_ms": 4000.9526,
+          "cpu_ms": 3995.168,
+          "peak_mib": 415.6406
+        },
+        "iets w4": {
+          "wall_ms": 776.8665,
+          "cpu_ms": 1517.78,
+          "peak_mib": 621.5156
+        },
+        "fix w4": {
+          "wall_ms": 4203.9113,
+          "cpu_ms": 4543.234,
+          "peak_mib": 422.9531
+        },
+        "Lean loop": {
+          "wall_ms": 1483.2932,
+          "cpu_ms": 1480.399,
+          "peak_mib": 106.5625
+        },
+        "Lean reuse": {
+          "recompute_ms": 1894.3753,
+          "computed": 100000
+        },
+        "Lean loop reuse": {
+          "recompute_ms": 1597.7686,
+          "computed": 100000
+        }
+      }
+    }
+  ]
+}

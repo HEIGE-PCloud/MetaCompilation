@@ -34,22 +34,22 @@ structure Results where
   binutils : Ref
 
 structure Files where
-  common : List StorePath
-  polly : List StorePath
-  fixes : List StorePath
-  purity : StorePath
-  clangDirs : StorePath
-  gold : StorePath
-  runtime : List StorePath
-  dylibHook : StorePath
-  xcodeHook : StorePath
-  ld64 : List StorePath
-  cctools : List StorePath
-  mesonBuild : StorePath
-  mesonOptions : StorePath
+  common : List SourceRef
+  polly : List SourceRef
+  fixes : List SourceRef
+  purity : SourceRef
+  clangDirs : SourceRef
+  gold : SourceRef
+  runtime : List SourceRef
+  dylibHook : SourceRef
+  xcodeHook : SourceRef
+  ld64 : List SourceRef
+  cctools : List SourceRef
+  mesonBuild : SourceRef
+  mesonOptions : SourceRef
 
 /-- Patches selected by common/patches.nix for LLVM 21. -/
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let llvm file := add ("development/compilers/llvm/" ++ file)
   let cc file := add ("by-name/cc/cctools/" ++ file)
   return {

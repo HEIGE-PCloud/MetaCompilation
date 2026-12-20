@@ -10,16 +10,16 @@ public section
 abbrev Previous := Stage3.Packages
 
 structure Files where
-  diff : List StorePath
-  awk : StorePath
-  tar : List StorePath
-  gzip : List StorePath
-  make : List StorePath
-  pkgConfig : List StorePath
+  diff : List SourceRef
+  awk : SourceRef
+  tar : List SourceRef
+  gzip : List SourceRef
+  make : List SourceRef
+  pkgConfig : List SourceRef
   pkgWrapper : PkgConfig.Files
-  lld : List StorePath
+  lld : List SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let files (dir : String) (names : List String) := names.mapM fun n => add (dir ++ "/" ++ n)
   return {
     diff := ← files "by-name/di/diffutils" ["gnulib-float-h-tests-port-to-C23-PowerPC-GCC.patch",

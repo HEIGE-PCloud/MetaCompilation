@@ -7,12 +7,12 @@ namespace Nixpkgs.Darwin.Native.SQLite
 public section
 
 structure Files where
-  before : List StorePath
-  after : List StorePath
-  hook : StorePath
-  tclPatch : StorePath
+  before : List SourceRef
+  after : List SourceRef
+  hook : SourceRef
+  tclPatch : SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let unzip name := add ("by-name/un/unzip/" ++ name)
   return {
     before := ← ["CVE-2014-8139.diff", "CVE-2014-8140.diff", "CVE-2014-8141.diff",
@@ -41,7 +41,7 @@ def unzip (c : Context) (files : Files) (bash bz : Ref) : Define Ref := do
     ⟨.sha256, "YmjpyVZfcx/b1jGtvYLucrqC3mX86yjAlJn/7SXjwkc=", by decide⟩
   let p3 ← patch 3 "6d351831be705cc26d897db44f878a978f4138fc"
     ⟨.sha256, "7p4mAYGQpRVXK2aiYRiRaEOqEAITGoa1xSdp3GY7ess=", by decide⟩
-  let localPatch (p : StorePath) := TemplateAttr.str p
+  let localPatch (p : SourceRef) := TemplateAttr.str p
   let patches := files.before.map localPatch ++ [.str debian, .str p1, .str p2, .str p3] ++ files.after.map localPatch
   -- strictflexarrays3 is absent from the Darwin defaults. Only format changes the enabled flags.
   let flags := (hardening "format").filter (·.1 != "hardeningDisable")

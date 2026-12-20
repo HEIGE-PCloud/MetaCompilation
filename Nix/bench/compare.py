@@ -34,6 +34,13 @@ def expression(source, packages, stdenv=False):
     return f"({expr}) [ {names} ]" if packages else expr
 
 
+def specialized_command(source, packages, stdenv=False):
+    roots = ["stage1." + name for name in packages]
+    if not roots:
+        roots = ["stage4.stdenv" if stdenv else "stage0.bootstrap-stage1-stdenv-darwin"]
+    return [".lake/build/bin/specialized", source, *roots]
+
+
 def commands(tools, source, workload, packages, stdenv):
     # Brix requires a literal path in pure mode. Give everyone the same file.
     workload.write_text(expression(source, packages, stdenv))
@@ -147,6 +154,7 @@ def main():
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--specialized", action="store_true", help="also measure the generated Lean catalog")
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--stdenv", action="store_true", help="final Darwin stdenv")
     workload.add_argument("--stage1", action="store_true")
@@ -160,6 +168,8 @@ def main():
         env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="", XDG_CACHE_HOME=tmp,
                    BRIX_DELEGATE_NIX="/usr/bin/false")
         cases = commands(tools, source, Path(tmp) / "bootstrap.nix", args.packages, args.stdenv)
+        if args.specialized:
+            cases["Lean generated"] = specialized_command(source, args.packages, args.stdenv)
         versions = {name: subprocess.check_output([path, "--version"], env=env,
                     text=True).strip().splitlines()[0] for name, path in tools.items()}
         versions["lean"] = subprocess.check_output(["lean", "--version"], text=True).strip()

@@ -6,13 +6,13 @@ open Nix Nixpkgs.Darwin.Stage1
 namespace Nixpkgs.Darwin.Native.Kyua
 
 public structure Files where
-  luaPatches : List StorePath
-  luaUtils : StorePath
-  luaHook : StorePath
-  kyuaHook : StorePath
+  luaPatches : List SourceRef
+  luaUtils : SourceRef
+  luaHook : SourceRef
+  kyuaHook : SourceRef
 
-public def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
-    (text : String → String → m StorePath) : m Files := do
+public def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef)
+    (text : String → String → m SourceRef) : m Files := do
   let lua file := add ("development/interpreters/lua-5/" ++ file)
   return {
     luaPatches := ← ["CVE-2022-28805.patch", "5.2.darwin.patch"].mapM lua

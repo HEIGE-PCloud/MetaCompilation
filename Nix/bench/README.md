@@ -20,6 +20,43 @@ run can take several minutes to compile evaluators. The command reads the
 Nixpkgs revision and source hash from the same [Lean module](../Nixpkgs/Darwin/Sources.lean)
 as the bootstrap. No previously registered bootstrap derivations are required.
 
+## Generated package set
+
+Add `--specialized` to include the [generated evaluator](../README.md#target-architecture).
+All root selections use the same binary. Generation and native compilation
+happen before timing. These commands run the comparison and check local reference
+files when they are available.
+
+```sh
+Nix/bench/run.sh --specialized --packages libpng --runs 10 --warmups 2
+Nix/bench/run.sh --specialized --stdenv --runs 10 --warmups 2
+python3 -B Nix/bench/check.py --specialized --bytes
+python3 -B Nix/bench/stdenv.py --specialized
+```
+
+On an Apple M1 Pro, the [libpng run](results/apple-m1-pro-generated-libpng.json)
+reached 32 producers and the [stdenv run](results/apple-m1-pro-generated-stdenv.json)
+reached 503. The table shows median wall time in milliseconds. The generated
+evaluator matched the bytes of all 113 stage-1 and 503 final derivations in
+the separate checks.
+
+| Evaluator | libpng | stdenv |
+| --- | ---: | ---: |
+| Lean generated | 29.76 | 92.52 |
+| Lean general | 31.87 | 114.58 |
+| Nix | 197.40 | 344.35 |
+| Lix | 201.97 | 333.16 |
+| Brix | 107.67 | 212.26 |
+| iets, 1 worker | 74.37 | 124.69 |
+| iets, 4 workers | 53.14 | 74.54 |
+| fix, 1 worker | 188.81 | 323.28 |
+| fix, 4 workers | 138.34 | 226.49 |
+
+The generated evaluator reduced median stdenv wall time by 19% relative
+to the general evaluator. The comparison includes lazy source reads as well
+as graph specialization. The [synthetic suite](synthetic.md) separates
+graph shapes, payloads and cache experiments.
+
 ## Final Darwin stdenv
 
 ```sh

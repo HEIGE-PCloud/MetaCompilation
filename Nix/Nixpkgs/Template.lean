@@ -22,9 +22,19 @@ inductive Ref where
 
 instance : Coe Output Ref := ⟨.known⟩
 
+/-- A source is either already in the store or supplied by the caller at evaluation time. -/
+inductive SourceRef where
+  | known (path : StorePath)
+  | file (relative : String)
+  | text (name contents : String)
+  deriving BEq, Hashable
+
+instance : Coe StorePath SourceRef := ⟨.known⟩
+
 inductive Part where
+  | parameter (key : String)
   | text (s : String)
-  | source (p : StorePath)
+  | source (p : SourceRef)
   | argument (producer : Ref) (required : Option String)
   deriving BEq
 
@@ -32,9 +42,12 @@ structure TemplateString where
   parts : List Part
   deriving BEq
 
+def TemplateString.param (p : String) : TemplateString := ⟨[.parameter p]⟩
+
 instance : Append TemplateString := ⟨fun a b => ⟨a.parts ++ b.parts⟩⟩
 instance : Coe String TemplateString := ⟨fun s => ⟨[.text s]⟩⟩
-instance : Coe StorePath TemplateString := ⟨fun p => ⟨[.source p]⟩⟩
+instance : Coe SourceRef TemplateString := ⟨fun p => ⟨[.source p]⟩⟩
+instance : Coe StorePath TemplateString := ⟨fun p => ⟨[.source (.known p)]⟩⟩
 instance : Coe Ref TemplateString := ⟨fun r => ⟨[.argument r none]⟩⟩
 
 def Ref.ref (r : Ref) (name : String) : TemplateString :=
@@ -111,8 +124,10 @@ private def Ref.link (keys : Slots) : Ref → Except String (Bound keys.ids.leng
       (o.select? name).getD o
 
 private def Part.link (keys : Slots) : Part → Except String (Bound keys.ids.length BuildString)
+  | .parameter p => throw s!"unresolved template parameter {repr p}"
   | .text s => pure fun _ => s
-  | .source p => pure fun _ => p
+  | .source (.known p) => pure fun _ => p
+  | .source _ => throw "source must be resolved before ordinary evaluation"
   | .argument r required => do
     let value ← r.link keys
     return fun args =>
@@ -158,15 +173,20 @@ decreasing_by
     simp_wf
     first | omega | (cases x; rename_i v h; cases v; simp_all; omega)
 
+/-- Shared first-use order for the interpreter and the source generator. -/
+def RecipeTemplate.strings (job : RecipeTemplate) : List TemplateString :=
+  job.builder :: (job.args ++ job.env.map Prod.snd ++
+    (job.structuredAttrs.getD []).flatMap fun x => x.2.strings)
+
+def RecipeTemplate.uses (job : RecipeTemplate) : List PackageId :=
+  job.strings.flatMap fun (s : TemplateString) => s.parts.filterMap fun
+    | .argument r _ => r.key?
+    | _ => none
+
 /-- Multiple named outputs and repeated interpolations use one slot per
 producer. Linking resolves names to indices before the first job runs. -/
 def RecipeTemplate.node (job : RecipeTemplate) (name : PackageId → Except String String) : Except String Node := do
-  let strings := job.builder :: (job.args ++ job.env.map Prod.snd ++
-    (job.structuredAttrs.getD []).flatMap fun x => x.2.strings)
-  let keys := Slots.ofUses (strings.flatMap fun (s : TemplateString) => s.parts.filterMap fun
-    | .argument r _ => r.key?
-    | _ => none)
-  link keys
+  link (Slots.ofUses job.uses)
 where
   link (keys : Slots) : Except String Node := do
     let builder ← job.builder.link keys

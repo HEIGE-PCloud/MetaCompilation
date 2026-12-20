@@ -7,10 +7,10 @@ namespace Nixpkgs.Darwin.Stage3
 public section
 
 structure Files where
-  grep : StorePath
-  xar : List StorePath
+  grep : SourceRef
+  xar : List SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let patches := [
     "0001-Update-tests-for-Python-3-and-Nix-sandbox.patch",
     "0002-Update-for-modern-liblzma5-versions.patch",
@@ -74,7 +74,7 @@ def xar (c : Context) (files : Files) (hook ssl z xml bz xz : Ref) : Define Ref 
   -- xarMinimal overrides e2fsprogs with null, an empty word in a legacy list.
   c.env.legacy s!"xar-minimal-{version}" [
     ("pname", "xar-minimal"), ("version", version), ("src", src),
-    ("patches", join " " (files.xar.map fun (f : StorePath) => (f : TemplateString))),
+    ("patches", join " " (files.xar.map fun (f : SourceRef) => (f : TemplateString))),
     ("patchFlags", "-p2"), ("sourceRoot", "source/xar"), ("NIX_MAIN_PROGRAM", "xar"),
     ("nativeBuildInputs", hook), ("buildInputs", join " " (headers ++ [("" : TemplateString)])),
     ("NIX_CFLAGS_COMPILE", pkg!"-isystem {xml.ref "dev"}/include/libxml2")]

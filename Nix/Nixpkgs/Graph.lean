@@ -9,9 +9,12 @@ namespace Nixpkgs
 @[expose] public section
 
 /-- Dependency positions follow the declaration order, including repeated names. -/
-structure Node where
+structure Vertex (β : Nat → Type) where
   deps : List String
-  build : (Fin deps.length → Output) → Plan Output
+  build : β deps.length
+
+abbrev RuntimeBuilder (n : Nat) := (Fin n → Output) → Plan Output
+abbrev Node := Vertex RuntimeBuilder
 
 /-- A recipe takes one output per dependency. -/
 def Builder : Nat → Type
@@ -40,8 +43,13 @@ def imported (out : Output) : Node := leaf fun _ => pure out
 
 end Node
 
+namespace Vertex
+export Node (leaf one two imported recipe)
+end Vertex
+
 /-- Only the part reachable from the selected roots needs to be finite. -/
-abbrev Graph := String → Except String (Option Node)
+abbrev GraphOf (β : Nat → Type) := String → Except String (Option (Vertex β))
+abbrev Graph := GraphOf RuntimeBuilder
 
 namespace Graph
 
@@ -96,28 +104,30 @@ instance : ToString Error where
 
 /-- A schedule of n nodes has n output slots. Each new node can read only
 slots allocated by its predecessors. -/
-inductive Schedule : Nat → Type where
-  | empty : Schedule 0
-  | push (prev : Schedule n) (name : String) (node : Node)
-      (args : Vector (Fin n) node.deps.length) : Schedule (n + 1)
+inductive ScheduleOf (β : Nat → Type) : Nat → Type where
+  | empty : ScheduleOf β 0
+  | push (prev : ScheduleOf β n) (name : String) (node : Vertex β)
+      (args : Vector (Fin n) node.deps.length) : ScheduleOf β (n + 1)
 
-namespace Schedule
+abbrev Schedule := ScheduleOf RuntimeBuilder
+
+namespace ScheduleOf
 
 /-- Inspect the package order without constructing any recipes. -/
-def order (s : Schedule n) : List String :=
+def order (s : ScheduleOf β n) : List String :=
   go s []
 where
-  go {m : Nat} : Schedule m → List String → List String
+  go {m : Nat} : ScheduleOf β m → List String → List String
     | .empty, acc => acc
     | .push prev name _ _, acc => go prev (name :: acc)
 
 /-- Pair every scheduled name with its actual output slot, visiting the
 newest first. This includes nodes used only as dependencies. -/
-def foldOutputs (s : Schedule n) (values : Vector Output n)
+def foldOutputs (s : ScheduleOf β n) (values : Vector Output n)
     (init : α) (f : α → String → Output → α) : α :=
   go s (Nat.le_refl n) init
 where
-  go {m : Nat} : Schedule m → m ≤ n → α → α
+  go {m : Nat} : ScheduleOf β m → m ≤ n → α → α
     | .empty, _, acc => acc
     | .push prev name _ _, h, acc =>
       go prev (Nat.le_of_succ_le h) (f acc name (values.get ⟨_, h⟩))
@@ -147,12 +157,14 @@ theorem run_emit {m : Type → Type} [Monad m] [LawfulMonad m]
   | empty => simp [emit, eval]
   | push prev name node args ih => simp [emit, eval, ih, Plan.run_bind, bind_assoc]
 
-end Schedule
+end ScheduleOf
 
-structure Program where
+structure ProgramOf (β : Nat → Type) where
   size : Nat
-  schedule : Schedule size
+  schedule : ScheduleOf β size
   targets : List (Fin size)
+
+abbrev Program := ProgramOf RuntimeBuilder
 
 def Program.toPlan (p : Program) : Plan (List Output) :=
   p.schedule.emit fun vs => pure (p.targets.map vs.get)
@@ -163,7 +175,7 @@ theorem Program.run_toPlan {m : Type → Type} [Monad m] [LawfulMonad m]
     (handle : Recipe → m Output) (p : Program) :
     p.toPlan.run handle = (p.schedule.eval handle >>= fun vs => pure (p.targets.map vs.get)) := by
   unfold toPlan
-  rw [Schedule.run_emit]
+  rw [ScheduleOf.run_emit]
   rfl
 
 end Graph
@@ -175,25 +187,25 @@ private inductive Mark where
   | visiting
   | done (slot : Nat)
 
-private structure State where
+private structure State (β : Nat → Type) where
   size : Nat
-  steps : Schedule size
+  steps : ScheduleOf β size
   marks : Std.HashMap String Mark
 
-private def State.slot (s : State) (name : String) : Except Error (Fin s.size) := do
+private def State.slot (s : State β) (name : String) : Except Error (Fin s.size) := do
   if let some (.done i) := s.marks[name]? then
     if h : i < s.size then return ⟨i, h⟩
   throw (.missing [name])
 
-private inductive Task where
+private inductive Task (β : Nat → Type) where
   | visit (name : String) (ancestors : List String)
-  | finish (name : String) (node : Node)
+  | finish (name : String) (node : Vertex β)
 
 /-- Explicit DFS stack. Each visit either reuses a slot, reports an error,
 or defers the node until all its dependencies have been assigned slots.
 A lookup function can describe an infinite chain of distinct names, hence
 the finite reachable graph assumption. -/
-private def walk (g : Graph) (todo : List Task) (s : State) : Except Error State :=
+private def walk (g : GraphOf β) (todo : List (Task β)) (s : State β) : Except Error (State β) :=
   match todo with
   | [] => .ok s
   | .visit name ancestors :: rest =>
@@ -220,9 +232,12 @@ private def walk (g : Graph) (todo : List Task) (s : State) : Except Error State
 partial_fixpoint
 
 /-- Resolve every requested target before invoking any node builder. -/
-public def schedule (g : Graph) (targets : List String) : Except Error Program := do
+public def scheduleWith (g : GraphOf β) (targets : List String) : Except Error (ProgramOf β) := do
   let s ← walk g (targets.map (Task.visit · [])) ⟨0, .empty, {}⟩
   return ⟨s.size, s.steps, ← targets.mapM s.slot⟩
+
+public def schedule (g : Graph) (targets : List String) : Except Error Program :=
+  scheduleWith g targets
 
 /-- Emit one plan for the selected roots, preserving order and multiplicity. -/
 public def compile (g : Graph) (targets : List String) : Except Error (Plan (List Output)) :=

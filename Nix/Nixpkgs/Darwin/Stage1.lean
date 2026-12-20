@@ -19,9 +19,9 @@ public def targets : List String := [
   "unifdef", "tzdata", "gettext", "libtool", "texinfo", "autoconf", "automake",
   "autoreconfHook", "bzip2", "libffi"]
 
-public def versionCheck (e : BuildEnv) (files : Files) (dir : StoreDir) (core : Ref) :=
+public def versionCheck (e : BuildEnv) (files : Files) (dir : TemplateString) (core : Ref) :=
   e.setupHook "version-check-hook" files.versionCheck
-    [("envCommand", pkg!"{core}/bin/env"), ("storeDir", dir.path)]
+    [("envCommand", pkg!"{core}/bin/env"), ("storeDir", dir)]
 
 public section
 open Define
@@ -74,7 +74,7 @@ structure Tools where
   unifdef : Ref
   gnused : Ref
 
-def define (c : Context) (dir : StoreDir) : Define Tools := do
+def defineAt (c : Context) (dir : TemplateString) : Define Tools := do
   let b := c.boot
   let env ← named "stdenvNoCC" (environment c.src b.tools "bootstrap-stage1-stdenv-darwin-no-cc"
     (some b.toolchain) true)
@@ -117,6 +117,8 @@ def define (c : Context) (dir : StoreDir) : Define Tools := do
     env := env, bash, file, update, pcre, core, zlib, bison, pkgconf, autoconf, automake, libtool,
     m4, perl, texinfo, ac, die, binary, bzip2Source := bz, bzip2, xz, ffi, openssl, tz, find, ed, lzip, intl, png,
     unifdef, gnused }
+
+def define (c : Context) (dir : StoreDir) : Define Tools := defineAt c dir.path
 
 /-- The standalone collection binds the initial toolchain to existing outputs. -/
 def packages (dir : StoreDir) (src : Sources) (files : Files) (b : Bootstrap)

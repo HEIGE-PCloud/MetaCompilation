@@ -77,13 +77,13 @@ private def psutil (t : Tooling) (setup : Ref) : Define Ref := do
       "sensors_temperatures", "user", "test_disk_partitions", "test_heap_info"]),
     ("preCheck", .str "rm -rf psutil\n")] (imports := ["psutil"]) (conflicts := true)
 
-private def meson (dir : StoreDir) (t : Tooling) (e : BuildEnv) (files : Files) (p : Inputs)
+private def meson (dir : TemplateString) (t : Tooling) (e : BuildEnv) (files : Files) (p : Inputs)
     (setup : Ref) : Define Ref := do
   let release := "1.12.1"
   let src ← t.c.fetchEnv.github "mesonbuild" "meson" release
     ⟨.sha256, "cQphgkEWNpjjs7DuV5+6KGDhsmQ4x09cH+FU0lfoB0Y=", by decide⟩ (tag := true)
-  let rpath ← PkgConfig.replace e "001-fix-rpath.patch" files.rpathPatch [("storeDir", dir.path)]
-  let patches := [.str files.cmakePatch, .str rpath] ++ files.mesonPatches.map (fun (f : StorePath) => TemplateAttr.str f)
+  let rpath ← PkgConfig.replace e "001-fix-rpath.patch" files.rpathPatch [("storeDir", dir)]
+  let patches := [.str files.cmakePatch, .str rpath] ++ files.mesonPatches.map (fun (f : SourceRef) => TemplateAttr.str f)
   let skipped := ["common/66 vcstag", "linuxlike/6 subdir include order",
     "linuxlike/9 compiler checks with dependencies", "linuxlike/14 static dynamic linkage",
     "osx/7 bitcode", "common/282 -D_FORTIFY_SOURCE=2 and -O0", "common/184 openmp"]
@@ -99,7 +99,7 @@ private def meson (dir : StoreDir) (t : Tooling) (e : BuildEnv) (files : Files) 
 
 /-- Rebuild the frontends in dependency order. Switch to the final installer
 as soon as it is available. Metadata checks require packaging in a wrapper. -/
-public def define (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files)
+public def define (dir : TemplateString) (c : Context) (noCC : BuildEnv) (files : Files)
     (p : Inputs) : Define Results := do
   let python ← Define.named "python" (cpython dir c noCC files p)
   let ninja ← ninja c files python p.installShellFiles
@@ -125,7 +125,7 @@ public def define (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : File
     ("pythonInterpreter", interpreter python), ("pythonSitePackages", site), ("wheel", wheel)]
   let build ← mid.pyproject s.build [flit] [("pythonRemoveDeps", strings ["importlib-metadata"])]
     (mainProgram "pyproject-build") [packaging, projectHooks] ["build"] (relax := some relax)
-  let builder ← PkgConfig.replace noCC "builder.pl" files.builder [("storeDir", dir.path)]
+  let builder ← PkgConfig.replace noCC "builder.pl" files.builder [("storeDir", dir)]
   let bin ← runCommand noCC s!"python3-{version}-env-bin" "mkdir -p $out/bin\n"
   let env := withPackages noCC p builder bin python
   let metadata ← metadataHook noCC files python (← env [packaging])

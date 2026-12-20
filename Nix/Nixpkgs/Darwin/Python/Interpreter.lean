@@ -27,35 +27,35 @@ structure Inputs where
   installShellFiles : Ref
 
 structure Files where
-  setup : StorePath
-  cpythonPatches : List StorePath
-  builder : StorePath
-  cross : StorePath
-  setuptoolsPatch : StorePath
-  outputDist : StorePath
-  removeBytecode : StorePath
-  removeTests : StorePath
-  namespaces : StorePath
-  wrap : StorePath
-  catchConflicts : StorePath
-  conflictScript : StorePath
-  checkImports : StorePath
-  pypaInstall : StorePath
-  pypaBuild : StorePath
-  checkRuntime : StorePath
-  runtimeScript : StorePath
-  checkMetadata : StorePath
-  compareScript : StorePath
-  retrieveScript : StorePath
-  relax : StorePath
-  ninjaHook : StorePath
-  ninjaPatch : StorePath
-  mesonHook : StorePath
-  cmakePatch : StorePath
-  rpathPatch : StorePath
-  mesonPatches : List StorePath
+  setup : SourceRef
+  cpythonPatches : List SourceRef
+  builder : SourceRef
+  cross : SourceRef
+  setuptoolsPatch : SourceRef
+  outputDist : SourceRef
+  removeBytecode : SourceRef
+  removeTests : SourceRef
+  namespaces : SourceRef
+  wrap : SourceRef
+  catchConflicts : SourceRef
+  conflictScript : SourceRef
+  checkImports : SourceRef
+  pypaInstall : SourceRef
+  pypaBuild : SourceRef
+  checkRuntime : SourceRef
+  runtimeScript : SourceRef
+  checkMetadata : SourceRef
+  compareScript : SourceRef
+  retrieveScript : SourceRef
+  relax : SourceRef
+  ninjaHook : SourceRef
+  ninjaPatch : SourceRef
+  mesonHook : SourceRef
+  cmakePatch : SourceRef
+  rpathPatch : SourceRef
+  mesonPatches : List SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let py file := add ("development/interpreters/python/" ++ file)
   let hook name := py ("hooks/" ++ name ++ ".sh")
   let meson file := add ("by-name/me/meson/" ++ file)
@@ -103,7 +103,7 @@ def runCommand (e : BuildEnv) (name : String) (command : TemplateString) : Defin
 
 /-- The stage-1 CPython override omits Expat, GDBM, zstd, mpdecimal, mime
 types and sitecustomize to keep the interpreter below Meson in the graph. -/
-def cpython (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) : Define Ref := do
+def cpython (dir : TemplateString) (c : Context) (noCC : BuildEnv) (files : Files) (p : Inputs) : Define Ref := do
   let name := s!"Python-{version}.tar.xz"
   let src ← c.fetchEnv.fetch name [s!"https://www.python.org/ftp/python/{version}/{name}"]
     ⟨.sha256, "3kFKVxGavvUnhNiZPjQdU67WNfwrBcJgfZ+YosW3IDI=", by decide⟩
@@ -118,7 +118,7 @@ def cpython (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Files) (p 
     pkg!"--with-tzpath={p.tzdata}/share/zoneinfo", "--enable-shared", "--enable-gil",
     "--enable-loadable-sqlite-extensions"]
   let install := phase (include_str "post-install.sh") [
-    ("libPrefix", executable), ("sitePackages", site), ("storeDir", dir.path),
+    ("libPrefix", executable), ("sitePackages", site), ("storeDir", dir),
     ("keep-references", pkg!"-e {outPlaceholder} -e {p.tzdata}")]
   c.build "python3" version src [
     ("nativeBuildInputs", inputs [p.nukeRefs, p.pkgConfig]), ("buildInputs", inputs (p.bash :: libs)),

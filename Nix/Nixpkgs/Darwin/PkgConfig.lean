@@ -7,12 +7,12 @@ namespace Nixpkgs.Darwin.PkgConfig
 public section
 
 structure Files where
-  wrapper : StorePath
-  setup : StorePath
-  flags : StorePath
-  utils : StorePath
+  wrapper : SourceRef
+  setup : SourceRef
+  flags : SourceRef
+  utils : SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let wrapper file := add ("build-support/pkg-config-wrapper/" ++ file)
   return {
     wrapper := ← wrapper "pkg-config-wrapper.sh"
@@ -22,7 +22,7 @@ def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) :
 
 def pkgVersion := "0.29.2"
 
-def unwrapped (c : Context) (patches : List StorePath) (iconv : Ref) : Define Ref := do
+def unwrapped (c : Context) (patches : List SourceRef) (iconv : Ref) : Define Ref := do
   let archive := Archive.tarball "https://pkg-config.freedesktop.org/releases" "pkg-config" pkgVersion "gz"
     ⟨.sha256, "b8acAWiMlFilfrmhZkyaujcszaQgoCv0Qp/mEOfn1ZE=", by decide⟩
   let src ← c.fetchEnv.fetch archive.name archive.urls archive.hash (legacyHash := true)
@@ -34,7 +34,7 @@ def unwrapped (c : Context) (patches : List StorePath) (iconv : Ref) : Define Re
     ["out", "man", "doc"] (mainProgram "pkg-config" ++ [("NIX_CFLAGS_COMPILE", .str "-Wno-int-conversion")])
 
 /-- replaceVarsWith for the wrapper's shell-safe substitutions, in attribute order. -/
-def replace (e : BuildEnv) (name : String) (src : StorePath) (vars : Env)
+def replace (e : BuildEnv) (name : String) (src : SourceRef) (vars : Env)
     (executable := false) : Define Ref :=
   let args := join " " (vars.map fun kv => pkg!"--replace-fail @{kv.1}@ {kv.2}")
   let build := phase (include_str "phases/replace-vars.sh") [("substitutions", args)]

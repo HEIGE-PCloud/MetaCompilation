@@ -82,7 +82,8 @@ def name (s : Definitions) (key : PackageId) : Except String String := do
 
 /-- Public names are the lookup and override boundary. The catalog stores
 bounded positions, and looking up a name only forces that producer. -/
-def graph (s : Definitions) : Except String Graph := do
+def graphWith (s : Definitions) (link : RecipeTemplate → Except String (Vertex β)) :
+    Except String (GraphOf β) := do
   let mut index : Std.HashMap String (Fin s.jobs.size) := {}
   for h : i in [:s.jobs.size] do
     let pos : Fin s.jobs.size := ⟨i, h.upper⟩
@@ -91,7 +92,10 @@ def graph (s : Definitions) : Except String Graph := do
     index := index.insert label pos
   return fun key => do
     let some pos := index[key]? | return none
-    return some (← (s.jobs[pos].2 ()).node s.name)
+    return some (← link (s.jobs[pos].2 ()))
+
+def graph (s : Definitions) : Except String Graph :=
+  s.graphWith (·.node s.name)
 
 end Definitions
 

@@ -58,7 +58,7 @@ private def jq (c : Context) (remove ac bison tzdata regex : Ref) : Define Ref :
 
 /-- Stage 1 overrides sigtool in the stage-0 signing utilities. Both programs
 that edit binaries need the same script to restore Mach-O signatures. -/
-public def define (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Native.Files)
+public def define (dir : TemplateString) (c : Context) (noCC : BuildEnv) (files : Native.Files)
     (ac bison pkg openssl perl tzdata : Ref) : Define (Ref × Ref) := do
   let tool ← sigtool c pkg openssl (← libplist c ac pkg)
   let stage0 : BuildEnv := ⟨c.src, c.boot.tools, c.boot.noCC⟩
@@ -66,7 +66,7 @@ public def define (dir : StoreDir) (c : Context) (noCC : BuildEnv) (files : Nati
     ("dontUnpack", "1"), ("dontConfigure", "1"), ("dontBuild", "1"),
     ("installPhase", pkg!"substituteAll {files.signing} $out\n"), ("sigtool", tool),
     ("codesignAllocate", pkg!"{stage0.tools}/bin/codesign_allocate")]
-  let vars : Env := [("shell", shell noCC.tools), ("signingUtils", signing), ("storeDir", dir.path)]
+  let vars : Env := [("shell", shell noCC.tools), ("signingUtils", signing), ("storeDir", dir)]
   let nuke ← PkgConfig.replace noCC "nuke-refs" files.nuke (("perl", (perl : TemplateString)) :: vars)
     (executable := true)
   let remove ← PkgConfig.replace noCC "remove-references-to" files.remove vars (executable := true)

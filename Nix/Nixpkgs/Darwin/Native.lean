@@ -23,10 +23,10 @@ structure BootstrapFiles where
   sdk : SDK.Files
   llvm : LLVM.Files
 
-def BootstrapFiles.collect {m : Type → Type} [Monad m] (add : String → m StorePath)
-    (text : String → String → m StorePath) : m BootstrapFiles := do
+def BootstrapFiles.collect {m : Type → Type} [Monad m] (add : String → m SourceRef)
+    (text : String → String → m SourceRef) : m BootstrapFiles := do
   return {
-    shared := ← Stage1.Files.collect add
+    shared := ← Stage1.Files.templates add
     native := ← Native.Files.collect add
     sqlite := ← Native.SQLite.Files.collect add
     kyua := ← Native.Kyua.Files.collect add text
@@ -79,7 +79,7 @@ def ncurses (c : Stage1.Context) (update pkg : Ref) : Define Ref := do
     ("preConfigure", .str (include_str "phases/ncurses-pre-configure.sh")),
     ("postInstall", .str install)]) ["out", "dev", "man"]
 
-def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (wrapperFiles : PkgConfig.Files)
+def define (dir : TemplateString) (src : Sources) (files : BootstrapFiles) (wrapperFiles : PkgConfig.Files)
     (boot : BootRefs) (t : Stage1.Tools) : Define Packages := do
   let c : Stage1.Context := {src, files := files.shared, boot}
   let e : BuildEnv := ⟨src, boot.tools, t.env⟩

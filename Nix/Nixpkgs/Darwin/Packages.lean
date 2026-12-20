@@ -77,7 +77,7 @@ runHook postFixup
     ("installPhase", .str "runHook preInstall\ninstall -Dm755 ./config.guess $out/config.guess\ninstall -Dm755 ./config.sub $out/config.sub\nrunHook postInstall\n"),
     ("fixupPhase", .str fixup)])
 
-public def setupHook (e : BuildEnv) (name : String) (script : StorePath)
+public def setupHook (e : BuildEnv) (name : String) (script : SourceRef)
     (subst : Env := []) (propagated : List Ref := [])
     (propagatedAttrs : TemplateAttr := paths propagated) : Define Ref :=
   let command := pkg!"mkdir -p $out/nix-support\ncp {script} $out/nix-support/setup-hook\nrecordPropagatedDependencies\n"
@@ -123,7 +123,7 @@ public def headerSource (e : BuildEnv) : Define Ref :=
 public def headers (e : BuildEnv) (src : Ref) : Define Ref :=
   e.legacy "CoreSymbolication-0-unstable-2018-06-17" [
     ("pname", "CoreSymbolication"), ("version", "0-unstable-2018-06-17"), ("src", src),
-    ("patches", join " " (e.src.patches.map fun (p : StorePath) => (p : TemplateString))),
+    ("patches", join " " (e.src.patches.map fun (p : SourceRef) => (p : TemplateString))),
     ("dontBuild", "1"), ("installPhase", "mkdir -p \"$out/include\"\ncp *.h \"$out/include\"\n")]
 
 public def sdkHook (e : BuildEnv) : Define Ref :=

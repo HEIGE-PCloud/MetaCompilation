@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from compare import LEAN, expression, stage1_targets
+from compare import LEAN, expression, specialized_command, stage1_targets
 
 
 def reference_closure(roots, generated=None):
@@ -65,8 +65,8 @@ def report_coverage(source, env, verified):
         print(f"{label}: {len(paths & verified)}/{len(paths)} verified, {len(paths - verified)} remaining")
 
 
-def check_stage1(source, env, packages, check_content):
-    cmd = [LEAN, source, "--packages", *packages]
+def check_stage1(source, env, packages, check_content, specialized=False):
+    cmd = specialized_command(source, packages) if specialized else [LEAN, source, "--packages", *packages]
     if check_content:
         cmd.append("--trace")
     lines = subprocess.check_output(cmd, env=dict(env, PATH=""), text=True).splitlines()
@@ -86,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packages", nargs="*")
     parser.add_argument("--source", help="existing pinned Nixpkgs tree")
+    parser.add_argument("--specialized", action="store_true", help="check the generated catalog")
     parser.add_argument("--bytes", action="store_true", help="require local reference .drv files")
     parser.add_argument("--coverage", action="store_true",
                         help="check bytes and measure overlap with the six local release closures")
@@ -93,7 +94,7 @@ def main():
     args.packages = args.packages or stage1_targets()
     source = args.source or subprocess.check_output([LEAN, "--source"], text=True).strip()
     env = dict(os.environ, NIX_REMOTE="dummy://", NIX_PATH="")
-    verified = check_stage1(source, env, args.packages, args.bytes or args.coverage)
+    verified = check_stage1(source, env, args.packages, args.bytes or args.coverage, args.specialized)
     if args.coverage:
         report_coverage(source, env, verified)
 

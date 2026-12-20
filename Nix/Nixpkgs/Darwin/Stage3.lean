@@ -7,7 +7,7 @@ namespace Nixpkgs.Darwin.Stage3
 
 /-- Rebuild the compiler using the second SDK, then propagate the rebuilt
 tools in the final SDK. The runtimes still come from the first LLVM build. -/
-public def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
+public def define (dir : TemplateString) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
     (native : Native.Packages) (x : Stage2.Intermediate) (p : Stage2.Packages) :
     Define Packages := do
   let stage := p.transition

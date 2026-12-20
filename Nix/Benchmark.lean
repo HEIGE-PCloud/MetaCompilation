@@ -1,26 +1,10 @@
 module
 
-import Nix.ReadOnly
+import BenchSupport
 import Nixpkgs.Darwin.Final
 import Std.Data.TreeMap
 
-open Nix Nixpkgs.Darwin
-
-@[extern "mc_sha256"] private opaque sha256 (b : @& ByteArray) : ByteArray
-@[extern "mc_executable"] private opaque executable (p : @& String) : IO Bool
-
-private partial def sourceTree (path : System.FilePath) : IO ReadOnly.Source := do
-  match (← path.symlinkMetadata).type with
-  | .dir =>
-    let entries := (← path.readDir).toList.mergeSort fun a b => a.fileName <= b.fileName
-    return .directory (← entries.mapM fun e => do return (e.fileName, ← sourceTree e.path))
-  | .file => return .regular (← IO.FS.readBinFile path) (← executable path.toString)
-  | _ => throw (IO.userError s!"unsupported source type at {path}")
-
-private def addFile (ctx : ReadOnly.Context) (root : System.FilePath) (file : String) : IO StorePath := do
-  let path := root / file
-  let some name := path.fileName | throw (IO.userError s!"bad source {file}")
-  IO.ofExcept (ReadOnly.sourcePath ctx name (← sourceTree path))
+open Nix Nixpkgs.Darwin BenchSupport
 
 public def main (args : List String) : IO Unit := do
   if args == ["--stage1-targets"] then return ← IO.println (String.intercalate "\n" Stage1.targets)
@@ -37,12 +21,7 @@ public def main (args : List String) : IO Unit := do
   let pkgs := System.FilePath.mk root / "pkgs"
   let mirrors ← IO.ofExcept (ReadOnly.textPath ctx "mirrors-list" mirrorsList)
   let src ← Sources.collect (addFile ctx pkgs) mirrors (← readPackageRemovals pkgs)
-  let handle (job : Recipe) : StateT ReadOnly.State IO Output := do
-    let ((output, bytes), state) ← IO.ofExcept ((ReadOnly.compute ctx job).run (← get))
-    set state
-    if trace then
-      IO.println (Lean.Json.arr #[.str (output.drv.val.path ctx.dir), .str bytes]).compress
-    return output
+  let handle := compute ctx trace
   if finalEnv then
     let files ← FinalFiles.collect (addFile ctx pkgs) fun name text =>
       IO.ofExcept (ReadOnly.textPath ctx name text)

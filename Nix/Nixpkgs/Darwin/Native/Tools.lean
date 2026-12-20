@@ -7,21 +7,21 @@ namespace Nixpkgs.Darwin.Native
 public section
 
 structure Files where
-  darwin : StorePath
-  install : StorePath
-  which : StorePath
-  readline : List StorePath
-  patchOld : StorePath
-  patchNew : StorePath
-  patchCommon : StorePath
-  bmake : List StorePath
-  bmakeHook : StorePath
-  perlBuilder : StorePath
-  signing : StorePath
-  nuke : StorePath
-  remove : StorePath
+  darwin : SourceRef
+  install : SourceRef
+  which : SourceRef
+  readline : List SourceRef
+  patchOld : SourceRef
+  patchNew : SourceRef
+  patchCommon : SourceRef
+  bmake : List SourceRef
+  bmakeHook : SourceRef
+  perlBuilder : SourceRef
+  signing : SourceRef
+  nuke : SourceRef
+  remove : SourceRef
 
-def Files.collect {m : Type → Type} [Monad m] (add : String → m StorePath) : m Files := do
+def Files.collect {m : Type → Type} [Monad m] (add : String → m SourceRef) : m Files := do
   let darwin f := add ("os-specific/darwin/by-name/" ++ f)
   let patch f := add ("tools/text/patchutils/" ++ f)
   return {
@@ -62,7 +62,7 @@ def readline (c : Context) (files : Files) (update nc : Ref) : Define Ref := do
   let upstream ← pins.mapM fun (nr, hash) =>
     let name := "readline83-" ++ nr
     c.fetchEnv.fetch name ["mirror://gnu/readline/readline-8.3-patches/" ++ name] hash (legacyHash := true)
-  let patches := files.readline.map (fun (p : StorePath) => TemplateAttr.str p) ++ upstream.map (fun (p : Ref) => TemplateAttr.str p)
+  let patches := files.readline.map (fun (p : SourceRef) => TemplateAttr.str p) ++ upstream.map (fun (p : Ref) => TemplateAttr.str p)
   c.build "readline" s!"8.3p{pins.length}" src [
     ("nativeBuildInputs", inputs [update]), ("propagatedBuildInputs", inputs [nc]),
     ("patchFlags", strings ["-p0"]), ("patches", .array patches),
@@ -75,7 +75,7 @@ def makeWrapper (e : BuildEnv) (bash die : Ref) :=
 /-- The bootstrap patch normalizer must work before Python is available. -/
 def patchutils (c : Context) (files : Files) (wrapper perl bash : Ref)
     (python : Option Ref := none) : Define Ref := do
-  let (version, hash, patch) : String × Hash × StorePath := match python with
+  let (version, hash, patch) : String × Hash × SourceRef := match python with
     | none => ("0.3.3", ⟨.sha256, "kfToRRsu/KxdQMlm5CwXWANFDw3pTJJr/swSyQBwrTw=", by decide⟩, files.patchOld)
     | some _ => ("0.4.2", ⟨.sha256, "iHWwll/jPeYriQ9s15O+f6/kGk5VLtv2QfH+1eu/Re0=", by decide⟩, files.patchNew)
   let name := s!"patchutils-{version}.tar.xz"

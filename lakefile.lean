@@ -4,6 +4,9 @@ open System Lake DSL
 
 package MetaCompilation where version := v!"0.1.0"
 
+@[default_target] lean_lib MetaCompilation where
+  roots := #[`MetaCompilation.Program]
+
 @[default_target] lean_lib Nix where
   srcDir := "Nix"
 
@@ -34,4 +37,59 @@ lean_exe bootstrapBench where
 lean_exe syntheticBench where
   srcDir := "Nix"
   root := `Synthetic
+  moreLinkObjs := #[benchNativeO]
+
+lean_exe generateCatalog where
+  srcDir := "Nix"
+  root := `Generate
+
+target catalogSource pkg : FilePath := do
+  let file := pkg.buildDir / "generated" / "GeneratedCatalog.lean"
+  buildFileAfterDep file (← generateCatalog.fetch) (fun gen => do
+    createParentDirs file
+    proc {cmd := gen.toString, args := #[file.toString]}) (text := true)
+
+lean_lib GeneratedCatalog where
+  srcDir := ".lake/build/generated"
+  needs := #[catalogSource]
+
+lean_lib BenchSupport where
+  srcDir := "Nix"
+
+lean_exe specialized where
+  srcDir := "Nix"
+  root := `Specialized
+  moreLinkObjs := #[benchNativeO]
+
+lean_exe catalogTests where
+  srcDir := "Nix"
+  root := `CatalogTests
+
+lean_lib SyntheticModel where
+  srcDir := "Nix"
+
+lean_lib SyntheticSupport where
+  srcDir := "Nix"
+
+lean_exe generateSynthetic where
+  srcDir := "Nix"
+  root := `GenerateSynthetic
+
+input_file syntheticCases where
+  path := "Nix" / "bench" / "synthetic.py"
+
+target syntheticSource pkg : FilePath := do
+  let file := pkg.buildDir / "generated" / "GeneratedSynthetic.lean"
+  let inputs := (← generateSynthetic.fetch).zipWith Prod.mk (← syntheticCases.fetch)
+  buildFileAfterDep file inputs (fun (gen, _) => do
+    createParentDirs file
+    proc {cmd := gen.toString, args := #[file.toString]}) (text := true)
+
+lean_lib GeneratedSynthetic where
+  srcDir := ".lake/build/generated"
+  needs := #[syntheticSource]
+
+lean_exe specializedSynthetic where
+  srcDir := "Nix"
+  root := `SpecializedSynthetic
   moreLinkObjs := #[benchNativeO]

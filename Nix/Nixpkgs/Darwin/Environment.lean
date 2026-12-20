@@ -97,7 +97,7 @@ stripDebugFlags="-S" # llvm-strip does not support "-p" for Mach-O
     ("defaultBuildInputs", join " " build), ("defaultNativeBuildInputs", join " " native)] : Env))
 
 def nativeHooks (src : Sources) : List TemplateString :=
-  src.hooks.map (fun (p : StorePath) => (p : TemplateString))
+  src.hooks.map (fun (p : SourceRef) => (p : TemplateString))
 
 def environment (src : Sources) (tools : Ref) (name : String)
     (next : Option Toolchain := none) (noCC := false) : Define Ref :=

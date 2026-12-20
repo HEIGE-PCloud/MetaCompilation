@@ -16,7 +16,7 @@ structure Intermediate where
   cc : Ref
   bin : Ref
 
-def xclang (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
+def xclang (dir : TemplateString) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
     (p : Native.Packages) : Define Intermediate := do
   let first := p.transition
   let bash := first.shell
@@ -57,7 +57,7 @@ structure Packages where
 
 /-- Rebuild the SDK's dependencies with the new Clang. Some tools use the
 full previous SDK, others require the minimal one to avoid a cycle. -/
-def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
+def define (dir : TemplateString) (src : Sources) (files : BootstrapFiles) (boot : BootRefs)
     (p : Native.Packages) (x : Intermediate) : Define Packages := do
   let stage := x.transition
   let regular ← stage.make src boot.tools "stage2" (some (x.cc, p.sdk)) true
