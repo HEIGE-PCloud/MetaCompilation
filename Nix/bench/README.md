@@ -66,6 +66,26 @@ and links templates on demand. `--packages libpng` uses the same initial
 113 declarations as the full graph and schedules all 32 producers together.
 The measurements above predate this change.
 
+### Generating store paths with proofs
+
+The [paired measurements](results/apple-m1-pro-stdenv-paths.json) compare the
+lazy graph at `1f59982` with the proof-based path constructors at `5a3a4e5`.
+Each run used a fresh Lean process with the same pinned source, empty
+`PATH`, dummy store and `--stdenv`. The order alternated each pair. After
+three warmup pairs we measured 24 pairs on an Apple M1 Pro. Every run
+returned the same root. A separate comparison verified all 503 derivation
+files byte for byte.
+
+| Revision | Median wall (ms) | Median CPU (ms) | Median peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| `1f59982` | 182.85 | 180.17 | 45.55 |
+| `5a3a4e5` | 159.53 | 156.46 | 45.94 |
+
+The new executable took less wall time in every pair. The median within-pair
+reduction was 24.53 ms, with a median relative reduction of 13.3%. This
+comparison includes changes to encoding and output handling alongside
+removing redundant validation. It measures the full evaluation.
+
 ## Stage-1 packages
 
 ```sh
