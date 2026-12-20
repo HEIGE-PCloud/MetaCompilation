@@ -16,18 +16,32 @@ public def FinalFiles.collect {m : Type → Type} [Monad m] (add : String → m 
     (text : String → String → m StorePath) : m FinalFiles := do
   return ⟨← BootstrapFiles.collect add text, ← Stage4.Files.collect add⟩
 
-/-- A single declaration pass from the seeds to the final environment.
-Stage boundaries supply namespaces and typed references, never schedules. -/
-public def finalGraph (dir : StoreDir) (src : Sources) (files : FinalFiles) : Except String Graph :=
+private def base (dir : StoreDir) (src : Sources) (files : Stage1.Files) :
+    Define (BootRefs × Stage1.Tools) := do
+  let boot ← initial src
+  let tools ← Define.inScope "stage1" (Stage1.define {src, files, boot} dir)
+  return (boot, tools)
+
+/-- The same graph prefix is usable with just the initial source files. -/
+public def stage1Graph (dir : StoreDir) (src : Sources) (files : Stage1.Files) :
+    Except String Graph :=
+  ((base dir src files).run {}).2.graph
+
+/-- The native tools and later definitions extend the same name and fetch
+tables on demand. All keys still participate in one dependency traversal. -/
+public def finalGraph (dir : StoreDir) (src : Sources) (files : FinalFiles) : Except String Graph := do
   let ⟨f, fourth⟩ := files
+  let ((b, tools), first) := (base dir src f.shared).run {}
   let definitions : Define Ref := do
-    let b ← initial src
-    let native ← Define.inScope "stage1" (Native.define dir src f fourth.pkgWrapper b)
+    let native ← Define.inScope "stage1" (Native.define dir src f fourth.pkgWrapper b tools)
     let x ← Define.inScope "xclang" (Stage2.xclang dir src f b native)
     let second ← Define.inScope "stage2" (Stage2.define dir src f b native x)
     let third ← Define.inScope "stage3" (Stage3.define dir src f b native x second)
     Define.inScope "stage4" (Stage4.define dir src f.shared fourth b third)
-  (definitions.run {}).2.graph
+  -- Allocate this once here. Inside a curried lookup Lean can move the
+  -- allocation under the key argument and rebuild the index on every miss.
+  let rest := Thunk.mk fun _ => (definitions.run first).2.graph
+  return (← first.graph).fallback rest
 
 /-- The final environment is the only root. Retrieve its shell from the
 same schedule, so replacing Bash also changes the returned environment. -/

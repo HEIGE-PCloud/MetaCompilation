@@ -8,6 +8,11 @@ namespace Nixpkgs.Darwin.BuildEnv
 public def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Hash)
     (recursive := false) (postFetch := "") (downloadToTemp := false)
     (extraTools : List Ref := []) (extra : Attrs := []) (legacyHash := false) : Define Ref :=
+  let request := TemplateAttr.array [
+    .str e.tools, .str e.stdenv, .str e.src.sourceEnv, .str e.src.fetchBuilder, .str e.src.mirrors,
+    strings urls, .str hash.sri, flag recursive, .str postFetch, flag downloadToTemp,
+    paths extraTools, .obj extra, flag legacyHash]
+  Define.fetch name request fun _ =>
   let vars := ["http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy"]
   let impure := vars ++ vars.map String.toUpper ++ ["NIX_SSL_CERT_FILE", "NIX_CURL_FLAGS",
     "NIX_HASHED_MIRRORS", "NIX_CONNECT_TIMEOUT"] ++ mirrorNames.map ("NIX_MIRRORS_" ++ ·)
@@ -26,7 +31,7 @@ public def fetch (e : BuildEnv) (name : String) (urls : List String) (hash : Has
     ("preferHashedMirrors", flag false), ("preferLocalBuild", flag true), ("showURLs", flag false)]
   let mode := if recursive then [("recursiveHash", flag true)] else []
   let fields := fields.filter fun field => !(extra.map Prod.fst).contains field.1
-  e.structured name (fields ++ mode ++ extra) [("SSL_CERT_FILE", .str "/no-cert-file.crt")]
+  e.structuredRecipe name (fields ++ mode ++ extra) [("SSL_CERT_FILE", .str "/no-cert-file.crt")]
     (script := e.src.fetchBuilder) (fixed := some (if recursive then .nar else .flat, hash))
 
 /-- The pinned bootstrap uses both the original and the full-index patch utilities. -/

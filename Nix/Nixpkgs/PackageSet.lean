@@ -31,7 +31,7 @@ private def recipe (tools : StdEnv) (deps : List Target)
 
 /-- The default collection uses the same recipe interface as user packages. -/
 public def packages (tools : StdEnv) : Graph := fun key =>
-  match (⟨key⟩ : Target) with
+  .ok <| match (⟨key⟩ : Target) with
   | .hello => some (recipe tools [] hello)
   | .zlib => some (recipe tools [] zlib)
   | .pigz => some (recipe tools [.zlib] pigz)
@@ -128,7 +128,7 @@ private def selection (p : PackageSet) (names : List String)
     let cache ← getThe Cache
     let graph : Graph := fun name =>
       match cache[name]? with
-      | some out => some (.imported out)
+      | some out => .ok (some (.imported out))
       | none => base name
     let program ← ofExcept (compile graph)
     let project ← ofExcept (pick program)

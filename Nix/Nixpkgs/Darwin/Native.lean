@@ -80,9 +80,8 @@ def ncurses (c : Stage1.Context) (update pkg : Ref) : Define Ref := do
     ("postInstall", .str install)]) ["out", "dev", "man"]
 
 def define (dir : StoreDir) (src : Sources) (files : BootstrapFiles) (wrapperFiles : PkgConfig.Files)
-    (boot : BootRefs) : Define Packages := do
+    (boot : BootRefs) (t : Stage1.Tools) : Define Packages := do
   let c : Stage1.Context := {src, files := files.shared, boot}
-  let t ← Stage1.define c dir
   let e : BuildEnv := ⟨src, boot.tools, t.env⟩
   let f := files.native
   let expand ← c.env.expandParams

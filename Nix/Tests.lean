@@ -294,14 +294,19 @@ private def testGraph (dir : StoreDir) : IO Unit := do
   -- Link without Darwin stages. Resolution of preferred outputs happens
   -- after the caller supplies the producer, including in nested attributes.
   let templates : Nixpkgs.Define Nixpkgs.Ref := do
-    let lib ← Nixpkgs.Define.named "lib" <| Nixpkgs.Define.recipe {
+    let lib ← Nixpkgs.Define.named "lib" <| Nixpkgs.Define.recipe "library" fun _ => {
       name := "library", system := tools.system, builder := "builder" }
-    Nixpkgs.Define.recipe {
+    Nixpkgs.Define.recipe "app" fun _ => {
       name := "app", system := tools.system, builder := pkg!"{lib}/bin/tool"
       structuredAttrs := some [("nested", .obj [("paths", .array [.str (lib.prefer "dev")])])] }
   let (_, defs) := templates.run {}
   let g ← IO.ofExcept defs.graph
-  let some app := g "app" | throw (IO.userError "missing linked template")
+  let partialGraph := g.fallback (Thunk.mk fun _ => .error "unavailable definitions")
+  let localOnly ← IO.ofExcept ((partialGraph.schedule ["app", "lib", "app"]).mapError toString)
+  check (localOnly.schedule.order == ["lib", "app"]) "repeated local dependency"
+  reject (partialGraph.insert "lib" (.one "external" pure)) ["app"]
+    (.invalid ["app", "lib", "external"] "unavailable definitions")
+  let some app ← IO.ofExcept (g "app") | throw (IO.userError "missing linked template")
   check (app.deps == ["lib"]) "multiple outputs should use one slot"
   let lib : Output := {dev with name := "out", out := ← path "library"}
   for supplied in [lib, {lib with siblings := [("dev", dev.out)]}] do
@@ -542,13 +547,17 @@ private def testFinal (dir : StoreDir) : IO Unit := do
     output s!"{index}-{job.name}" job.extraOutputs
   let graph ← IO.ofExcept (Nixpkgs.Darwin.finalGraph dir src files)
   let root := "stage4.stdenv"
+  let early ← IO.ofExcept ((graph.schedule ["stage1.libpng"]).mapError toString)
+  check (early.size == 32 && early.schedule.order.contains "stage1.zlib" &&
+    !early.schedule.order.contains "stage2.zlib") "stage-1 selection pulled in later stages"
+  let cut ← IO.ofExcept (((graph.insert "stage1.zlib" (.imported (← output "zlib" []))).schedule
+    ["stage1.libpng", "stage1.libpng"]).mapError toString)
+  check (cut.size == 31 && cut.targets.map Fin.val == [30, 30])
+    "overriding zlib should cut its source and preserve sharing"
   let all ← IO.ofExcept ((graph.schedule [root]).mapError toString)
   let order := all.schedule.order
   check (all.size == 503 && order.eraseDups.length == 503 && order.getLast? == some root)
     "one stdenv root must schedule 503 distinct producers"
-  let early ← IO.ofExcept ((graph.schedule ["stage1.libpng"]).mapError toString)
-  check (early.size == 32 && early.schedule.order.contains "stage1.zlib" &&
-    !early.schedule.order.contains "stage2.zlib") "stage-1 selection pulled in later stages"
   let cyclic := graph.insert "stage1.zlib" (.one root pure)
   let .error (.cycle _) := cyclic.schedule [root]
     | throw (IO.userError "cross-stage cycle escaped graph validation")
@@ -561,7 +570,7 @@ private def testFinal (dir : StoreDir) : IO Unit := do
   -- A nested plan or a dependency captured outside the graph would fail here.
   let mut producers : Std.HashMap String DrvPath := {}
   for key in order, job in jobs.reverse, index in [:jobs.length] do
-    let some node := graph key | throw (IO.userError s!"unknown node {key}")
+    let some node ← IO.ofExcept (graph key) | throw (IO.userError s!"unknown node {key}")
     let expected ← node.deps.mapM fun k => do
       let some drv := producers[k]? | throw (IO.userError s!"unscheduled dependency {k} of {key}")
       pure drv

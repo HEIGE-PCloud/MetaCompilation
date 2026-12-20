@@ -41,8 +41,8 @@ by Lean matched the local reference files byte for byte.
 | Lix 2.95.4 | 461.30 | 452.00 | 150.8 | 1.02× |
 | Nix 2.35.6 | 470.03 | 464.39 | 123.5 | 1.00× |
 
-The Nix expression selects just `stdenv.drvPath`. Lean constructs and links
-all 503 templates, then schedules the final environment. All 503 nodes are
+The Nix expression selects just `stdenv.drvPath`. In this run Lean constructed and linked
+all 503 templates before scheduling the final environment. All 503 nodes are
 reachable, so the timer includes producing, serializing and hashing every
 derivation. The byte comparison runs separately.
 
@@ -60,10 +60,11 @@ executable took longer in all 20 pairs, with a median within-pair increase
 of 11.31 ms (6.5%). Median peak RSS rose from 40.8 to 46.2 MiB. These figures
 compare the complete executables. They do not isolate the scheduler.
 
-Selecting `stage1.libpng` from `Darwin.finalGraph` still constructs all 503
-templates but schedules only 32. The standalone `--packages libpng` command
-constructs the 27 bootstrap templates and the 86 stage-1 templates. It runs
-the 27 bootstrap recipes plus five more for libpng and zlib.
+At `3b9ddf5`, selecting `stage1.libpng` from `Darwin.finalGraph` constructed
+all 503 templates and scheduled 32. The current implementation constructs
+and links templates on demand. `--packages libpng` uses the same initial
+113 declarations as the full graph and schedules all 32 producers together.
+The measurements above predate this change.
 
 ## Stage-1 packages
 

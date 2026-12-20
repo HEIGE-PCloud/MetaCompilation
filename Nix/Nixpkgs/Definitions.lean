@@ -7,12 +7,12 @@ open Nix
 namespace Nixpkgs
 public section
 
-/-- Entries are recipe templates, never evaluated outputs. Separate namespaces
-allow the same package to be instantiated against different toolchains. -/
+/-- An index of producers. Declaring a name does not construct its template,
+discover its edges or link it to argument slots. -/
 structure Definitions where
   scope : String := ""
-  jobs : Std.HashMap String RecipeTemplate := {}
-  fetches : Std.HashMap String (List (RecipeTemplate × Ref)) := {}
+  jobs : Std.HashMap String (Unit → RecipeTemplate) := {}
+  fetches : Std.HashMap String (List (TemplateAttr × Ref)) := {}
   counts : Std.HashMap String Nat := {}
   names : Std.HashMap String String := {}
 
@@ -36,22 +36,24 @@ def named (name : String) (body : Define Ref) : Define Ref := do
     modify fun s => {s with names := s.names.insertIfNew key (scope ++ name)}
   return ref
 
-/-- Intern identical fixed-output recipes across scopes. Matching only the
-content hash would conflate fetches made by different toolchains. -/
-def recipe (job : RecipeTemplate) : Define Ref := do
-  let state ← get
-  let fixed := job.fixed.isSome
-  let bucket := if fixed then state.fetches.getD job.name [] else []
-  if let some (_, r) := bucket.find? (·.1 == job) then return r
-  let stem := (if fixed then "fetch." else state.scope) ++ job.name
-  let i := state.counts.getD stem 0 + 1
+private def declare (stem : String) (make : Unit → RecipeTemplate) : Define Ref := do
+  let i := (← get).counts.getD stem 0 + 1
   let key := if i == 1 then stem else s!"{stem}#{i}"
-  let ref := Ref.node key
-  modify fun s => {s with jobs := s.jobs.insert key job
-                          counts := s.counts.insert stem i
-                          fetches := if fixed then s.fetches.insert job.name ((job, ref) :: bucket)
-                                     else s.fetches}
-  return ref
+  modify fun s => {s with jobs := s.jobs.insert key make, counts := s.counts.insert stem i}
+  return .node key
+
+/-- Allocate a reference now. Only a graph lookup may run the producer. -/
+def recipe (name : String) (make : Unit → RecipeTemplate) : Define Ref := do
+  declare ((← get).scope ++ name) make
+
+/-- Intern the fetch request before building its template. A content hash
+alone cannot distinguish fetchers with different tools or options. -/
+def fetch (name : String) (request : TemplateAttr) (make : Unit → RecipeTemplate) : Define Ref := do
+  let bucket := (← get).fetches.getD name []
+  if let some (_, r) := bucket.find? (·.1 == request) then return r
+  let r ← declare ("fetch." ++ name) make
+  modify fun s => {s with fetches := s.fetches.insert name ((request, r) :: bucket)}
+  return r
 
 end Define
 
@@ -59,13 +61,17 @@ namespace Definitions
 
 def name (s : Definitions) (key : String) := s.names.getD key key
 
+/-- Validate public names independently of the recipe bodies. -/
 def graph (s : Definitions) : Except String Graph := do
-  let mut nodes : Std.HashMap String Node := {}
-  for (key, job) in s.jobs do
+  let mut index : Std.HashMap String (Unit → RecipeTemplate) := {}
+  for (key, make) in s.jobs do
     let name := s.name key
-    if nodes.contains name then throw s!"duplicate package definition '{name}'"
-    nodes := nodes.insert name (← job.node s.name)
-  return fun k => nodes[k]?
+    if index.contains name then throw s!"duplicate package definition '{name}'"
+    index := index.insert name make
+  let names := s.names
+  return fun key => do
+    let some make := index[key]? | return none
+    return some (← (make ()).node fun k => names.getD k k)
 
 end Definitions
 

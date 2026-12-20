@@ -51,13 +51,14 @@ public def main (args : List String) : IO Unit := do
     let [.built drv "out"] := (← IO.ofExcept env).stdenv.inputs | throw (IO.userError "missing stdenv")
     unless state.size == 503 do throw (IO.userError s!"unexpected stdenv closure size {state.size}")
     return ← IO.println (drv.val.path ctx.dir)
-  let jobs ← IO.ofExcept (plan src)
-  let (result, state) ← (jobs.run handle).run {}
-  let b ← IO.ofExcept result
-  unless state.size == 27 do throw (IO.userError s!"unexpected closure size {state.size}")
-  if targets.isEmpty then return ← IO.println (b.stage1.drv.val.path ctx.dir)
+  if targets.isEmpty then
+    let jobs ← IO.ofExcept (plan src)
+    let (result, state) ← (jobs.run handle).run {}
+    let b ← IO.ofExcept result
+    unless state.size == 27 do throw (IO.userError s!"unexpected closure size {state.size}")
+    return ← IO.println (b.stage1.drv.val.path ctx.dir)
   let files ← Stage1.Files.collect (addFile ctx pkgs)
-  let packages := Stage1.packages ctx.dir src files b
-  let selection ← IO.ofExcept (packages.select (targets.map Nixpkgs.Target.mk)).plan
-  let (outputs, _) ← (selection.run handle).run state
+  let graph ← IO.ofExcept (stage1Graph ctx.dir src files)
+  let selection ← IO.ofExcept ((graph.compile (targets.map ("stage1." ++ ·))).mapError toString)
+  let (outputs, _) ← (selection.run handle).run {}
   IO.println (String.intercalate "," (outputs.map (·.drv.val.path ctx.dir)))

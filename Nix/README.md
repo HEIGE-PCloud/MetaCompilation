@@ -94,11 +94,15 @@ The optional `--source` lookup on the executable uses Nix to prefetch the pinned
 
 #### One graph for the entire bootstrap
 
-Darwin package functions take symbolic references (`Nixpkgs.Ref`) and declare recipes with `Define`. Each declaration contributes one node. A package function can contribute several nodes, including source fetches. Identical fixed-output recipes share one node across all stages. Fetches using different tools can have the same content hash and still need separate nodes.
+Darwin package functions take symbolic references (`Nixpkgs.Ref`) and declare recipes with `Define`. Each declaration records a name and a function that can construct its template. A package function can contribute several nodes, including source fetches. Identical fetch requests share one node across all stages. Fetches using different tools can have the same content hash and still need separate nodes.
 
 [Templates](Nixpkgs/Template.lean) keep references inside `pkg!` strings and nested attributes. [Definitions](Nixpkgs/Definitions.lean) link each referenced producer to one argument slot. When the scheduler supplies concrete outputs, the node builds a regular `Nix.Recipe`. The Nix library only sees concrete inputs. In particular, `zlib.dev` and `zlib.out` take one graph slot and retain their distinct output names in the resulting recipe.
 
-`Darwin.finalGraph` declares and links the templates up front. Only reachable nodes emit recipes. `Darwin.compileFinal` schedules one root, `stage4.stdenv`, and retrieves the rebuilt Bash from the same schedule. The names `stage1.zlib` and `stage2.zlib` distinguish two uses of the same function. The scheduler treats them as ordinary keys and follows the dependencies between them and their consumers. There are no stage barriers.
+`Darwin.finalGraph` starts with a table of 113 names and producer functions for the seeds and first package collection. Building this table still runs declaration code, including preparation of some recipe fields. The first lookup outside the table adds the remaining declarations once, sharing the same fetches. Source collection is separate and still eager.
+
+The scheduler calls a producer on its first visit to a key. That constructs the template, discovers its dependencies and links a node. For `stage1.libpng` this happens 32 times, including the 27 bootstrap derivations. A second reference reuses the scheduled slot. A separate call to `schedule` starts a fresh traversal.
+
+`Darwin.compileFinal` schedules one root, `stage4.stdenv`, and retrieves the rebuilt Bash from the same schedule. The names `stage1.zlib` and `stage2.zlib` distinguish two uses of the same function. The scheduler treats them as ordinary keys and follows the dependencies between them and their consumers. There are no stage barriers.
 
 For example, inspect a selection or replace one producer before compiling the final environment.
 
@@ -337,7 +341,7 @@ Pass several targets to share dependencies. The CLI prints one derivation path p
 .lake/build/bin/metacompilation pigz optipng zlib pigz --impure --expr '(import <nixpkgs> {}).stdenv'
 ```
 
-[The default package set](Nixpkgs/PackageSet.lean) connects ordinary Lean functions by name. A [graph](Nixpkgs/Graph.lean) is a lookup function `String → Option Node`. A node contains its ordered dependency names and a builder that takes their outputs. The `leaf`, `one` and `two` helpers cover common arities. For example, `.two "zlib" "libpng" (optipng tools)` passes the zlib output first. For arbitrary arity, `Fin deps.length` restricts the builder to valid argument positions.
+[The default package set](Nixpkgs/PackageSet.lean) connects ordinary Lean functions by name. A [graph](Nixpkgs/Graph.lean) is a pure lookup function `String → Except String (Option Node)`. A missing key returns `.ok none`. A failure to construct or link a definition returns `.error` with a diagnostic. A node contains its ordered dependency names and a builder that takes their outputs. The `leaf`, `one` and `two` helpers cover common arities. For example, `.two "zlib" "libpng" (optipng tools)` passes the zlib output first. For arbitrary arity, `Fin deps.length` restricts the builder to valid argument positions.
 
 ```text
 zlib ──┬──▶ pigz
@@ -363,7 +367,7 @@ def inspect (tools : StdEnv) : Except Graph.Error (List String) := do
 
 The graph describes dependencies between package functions. Dependencies within a function, such as the source fetch, remain in its plan. An optional Nix evaluation to obtain the environment precedes graph compilation.
 
-Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. Reachability, absence of duplicate scheduling and correctness of graph lookup are not yet formally proved. The caller remains responsible for selecting compatible outputs.
+Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. `Graph.reachable_congr` proves that two graphs agreeing on every reachable key in the first graph have the same reachable set. The connection between this relation and the scheduler, including exactly-once traversal, still relies on tests. The caller remains responsible for selecting compatible outputs.
 
 ## Representation and validation
 

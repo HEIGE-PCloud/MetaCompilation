@@ -36,6 +36,7 @@ private def plain (name platform : String) (builder : TemplateString) (args : Li
     env := [("name", (name : TemplateString)), ("system", (platform : TemplateString)), ("builder", builder)] ++ env }
 
 def seed (name : String) (hash : Hash) (unpack : Bool) : Define Ref :=
+  Define.fetch name (.array [.str hash.sri, .literal (.bool unpack)]) fun _ =>
   let base := "http://tarballs.nixos.org/stdenv/aarch64-apple-darwin/d8657587c0c1ce2191b4b489299c386b5b7148c6/"
   let url := base ++ (if unpack then "unpack.nar.xz" else name)
   let job := plain name "builtin" "builtin:fetchurl" [] [
@@ -43,12 +44,13 @@ def seed (name : String) (hash : Hash) (unpack : Bool) : Define Ref :=
     ("impureEnvVars", "http_proxy https_proxy ftp_proxy all_proxy no_proxy"),
     ("unpack", if unpack then "1" else ""), ("outputHash", hash.sri), ("outputHashAlgo", ""),
     ("outputHashMode", if unpack then "recursive" else "flat")]
-  Define.recipe { job with fixed := some (if unpack then .nar else .flat, hash) }
+  { job with fixed := some (if unpack then .nar else .flat, hash) }
 
 def bootstrapTools (unpack archive : Ref) : Define Ref :=
+  Define.recipe "bootstrap-tools" fun _ =>
   -- Nix's placeholder for the output named "out", independent of the store directory.
   let placeholder : TemplateString := "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9"
-  Define.recipe <| plain "bootstrap-tools" system (pkg!"{unpack}/bin/bash")
+  plain "bootstrap-tools" system (pkg!"{unpack}/bin/bash")
     [pkg!"{unpack}/bootstrap-tools-unpack.sh", archive]
     [("PATH", pkg!"{placeholder}/bin:{unpack}/bin"), ("__impureHostDeps", String.intercalate " " hostDeps)]
 
@@ -69,6 +71,7 @@ def mkEnvironment (src : Sources) (name : String) (bash : Ref)
     (initial native build : List TemplateString) (locale : Option Ref)
     (bootstrapShell : Bool) (allowed : Option (List TemplateString) := none)
     (disallowed : List TemplateString := []) (stageHook := true) : Define Ref :=
+  Define.recipe name fun _ =>
   let bootstrap : TemplateString := if bootstrapShell then
     "# Don't patch #!/interpreter because it leads to retained\n# dependencies on the bootstrapTools in the final stdenv.\ndontPatchShebangs=1\n"
     else ""
@@ -86,7 +89,7 @@ stripDebugFlags="-S" # llvm-strip does not support "-p" for Mach-O
   let tail : TemplateString := "export NIX_DONT_SET_RPATH_FOR_BUILD=1\nexport NIX_DONT_SET_RPATH=1\nexport NIX_NO_SELF_RPATH=1\nexport MACOSX_DEPLOYMENT_TARGET=14.0\n"
   let limits : Env := allowed.toList.map fun paths =>
     ("allowedRequisites", join " " (paths ++ native ++ build))
-  Define.recipe <| plain name system (shell bash) ["-e", src.builder] (limits ++ ([
+  plain name system (shell bash) ["-e", src.builder] (limits ++ ([
     ("__impureHostDeps", String.intercalate " " hostDeps), ("__sandboxProfile", ""),
     ("pname", name), ("version", envVersion), ("disallowedRequisites", join " " disallowed),
     ("setup", src.setup), ("shell", shell bash), ("initialPath", join " " initial),
@@ -141,6 +144,7 @@ receive shell strings, while structured builds receive typed JSON. -/
 def BuildEnv.legacy (e : BuildEnv) (name : String) (fields : Env)
     (extra : List String := []) (script := e.src.defaultBuilder) (strict := false)
     (outputs := "out" :: extra) : Define Ref :=
+  Define.recipe name fun _ =>
   let env : Env := [
     ("stdenv", e.stdenv), ("__impureHostDeps", String.intercalate " " buildDeps),
     ("__darwinAllowLocalNetworking", ""), ("__propagatedImpureHostDeps", ""),
@@ -150,17 +154,17 @@ def BuildEnv.legacy (e : BuildEnv) (name : String) (fields : Env)
   let env := env.filter fun field => !(fields.map Prod.fst).contains field.1
   let job := plain name system (shell e.tools) ["-e", e.src.sourceEnv, script]
     (env ++ defaults fields "" ++ fields)
-  Define.recipe { job with extraOutputs := outputs.filter (· != "out") }
+  { job with extraOutputs := outputs.filter (· != "out") }
 
 def flag (b : Bool) : TemplateAttr := .literal (.bool b)
 def strings (xs : List String) : TemplateAttr := .array (xs.map fun (x : String) => .str x)
 def paths (xs : List Ref) : TemplateAttr := .array (xs.map fun (x : Ref) => .str x)
 def package (pname version : String) : Attrs := [("pname", .str pname), ("version", .str version)]
 
-def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
+def BuildEnv.structuredRecipe (e : BuildEnv) (name : String) (fields : Attrs)
     (env : Attrs := []) (parallel := false) (script := e.src.defaultBuilder)
     (fixed : Option (Method × Hash) := none) (outputs := ["out"])
-    (outChecks : Attrs := []) : Define Ref :=
+    (outChecks : Attrs := []) : RecipeTemplate :=
   let builder := shell e.tools
   let base : Attrs := [
     ("name", .str name), ("system", .str system), ("builder", .str builder),
@@ -173,11 +177,16 @@ def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
   let jobs := if parallel then ["enableParallelBuilding", "enableParallelChecking",
     "enableParallelInstalling"].map (·, flag true) else []
   let base := (base ++ jobs).filter fun x => !(fields.map Prod.fst).contains x.1
-  Define.recipe {
+  {
     name, system, builder, fixed, extraOutputs := outputs.filter (· != "out")
     args := ["-e", e.src.sourceEnv, script]
     structuredAttrs := some (base ++ defaults fields (.array []) ++ fields ++ env)
   }
+
+def BuildEnv.structured (e : BuildEnv) (name : String) (fields : Attrs)
+    (env : Attrs := []) (parallel := false) (script := e.src.defaultBuilder)
+    (outputs := ["out"]) (outChecks : Attrs := []) : Define Ref :=
+  Define.recipe name fun _ => e.structuredRecipe name fields env parallel script none outputs outChecks
 
 end
 end Nixpkgs.Darwin

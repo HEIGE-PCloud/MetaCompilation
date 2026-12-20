@@ -41,20 +41,56 @@ def imported (out : Output) : Node := leaf fun _ => pure out
 end Node
 
 /-- Only the part reachable from the selected roots needs to be finite. -/
-abbrev Graph := String → Option Node
+abbrev Graph := String → Except String (Option Node)
 
 namespace Graph
 
 def insert (g : Graph) (name : String) (node : Node) : Graph :=
-  fun key => if key == name then some node else g key
+  fun key => if key == name then .ok (some node) else g key
+
+/-- Look up a second collection on a miss. Cache its index once per graph.
+The cache has no role in the lookup equation or the reachability proofs. -/
+def fallback (g : Graph) (rest : Thunk (Except String Graph)) : Graph :=
+  fun key => do
+    if let some node ← g key then return some node
+    (← rest.get) key
+
+theorem fallback_apply (g : Graph) (later : Unit → Except String Graph) (key : String) :
+    g.fallback (Thunk.mk later) key = (do
+      if let some node ← g key then return some node
+      (← later ()) key) := by rfl
+
+/-- A key is reachable if requested directly or referenced by a reachable node.
+This relation also includes missing keys, cycles and failed lookups. -/
+inductive Reachable (g : Graph) (roots : List String) : String → Prop where
+  | root {key} : key ∈ roots → Reachable g roots key
+  | dep {key child node} : Reachable g roots key → g key = .ok (some node) →
+      child ∈ node.deps → Reachable g roots child
+
+/-- Changing definitions outside the requested closure preserves reachability.
+Agreement is required only on the original graph's reachable keys. -/
+theorem reachable_congr {g h : Graph} {roots : List String}
+    (agree : ∀ k, Reachable g roots k → g k = h k) (k : String) :
+    Reachable g roots k ↔ Reachable h roots k := by
+  constructor
+  · intro hk
+    induction hk with
+    | root mem => exact .root mem
+    | dep parent found mem ih => exact .dep ih ((agree _ parent).symm.trans found) mem
+  · intro hk
+    induction hk with
+    | root mem => exact .root mem
+    | dep _ found mem ih => exact .dep ih ((agree _ ih).trans found) mem
 
 inductive Error where
+  | invalid (path : List String) (message : String)
   | missing (path : List String)
   | cycle (path : List String)
   deriving Repr, DecidableEq
 
 instance : ToString Error where
   toString
+    | .invalid path msg => String.intercalate " → " path ++ ": " ++ msg
     | .missing path => "missing package on dependency path " ++ String.intercalate " → " path
     | .cycle path => "package dependency cycle " ++ String.intercalate " → " path
 
@@ -169,8 +205,9 @@ private def walk (g : Graph) (todo : List Task) (s : State) : Except Error State
     | none =>
       let path := name :: ancestors
       match g name with
-      | none => .error (.missing path.reverse)
-      | some node =>
+      | .error msg => .error (.invalid path.reverse msg)
+      | .ok none => .error (.missing path.reverse)
+      | .ok (some node) =>
         let deps := node.deps.map (Task.visit · path)
         walk g (deps ++ .finish name node :: rest)
           { s with marks := s.marks.insert name .visiting }
