@@ -20,6 +20,11 @@ let
   };
 in
 pkgs.writeShellScript "run-bootstrap-benchmark" ''
-  exec ${pkgs.python3}/bin/python3 Nix/bench/compare.py \
+  driver=compare.py
+  if [ "$1" = "--synthetic" ]; then
+    driver=synthetic.py
+    shift
+  fi
+  exec ${pkgs.python3}/bin/python3 -B Nix/bench/"$driver" \
     '${builtins.toJSON tools}' "${source}" "$@"
 ''

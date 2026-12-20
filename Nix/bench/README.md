@@ -1,5 +1,8 @@
 # Read-only Darwin bootstrap benchmark
 
+For controlled experiments on graph shape, laziness, serialization and incremental
+evaluation, see the [synthetic suite](synthetic.md).
+
 How long does it take a fresh process to compute a Darwin derivation path?
 The default workload selects `bootstrap-stage1-stdenv-darwin.drv`, the first
 Darwin environment with a compiler. Its closure includes all 27 derivations

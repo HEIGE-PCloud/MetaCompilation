@@ -30,3 +30,8 @@ lean_exe bootstrapBench where
   srcDir := "Nix"
   root := `Benchmark
   moreLinkObjs := #[benchNativeO]
+
+lean_exe syntheticBench where
+  srcDir := "Nix"
+  root := `Synthetic
+  moreLinkObjs := #[benchNativeO]
