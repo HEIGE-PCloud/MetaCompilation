@@ -2,6 +2,8 @@ module
 
 public import MLIR.SmallStep
 
+open MetaCompilation.Runtime
+
 namespace MLIR
 @[expose] public section
 

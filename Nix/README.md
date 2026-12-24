@@ -9,7 +9,7 @@ The [general evaluator](#how-the-package-compiler-works) resolves dependencies o
 - [`import Nix`](Nix.lean) provides the eDSL and the store backend. [`Nix.Plan`](Nix/Plan.lean) describes a sequence of recipe requests. Each step receives an `Output` that later recipes can reference.
 - [`import Nixpkgs`](Nixpkgs.lean) provides the package set. [Package.lean](Nixpkgs/Package.lean) uses `Nix.Plan` to define `fetchurl`, `Package`, and `StdEnv.mkDerivation`. The choice of Bash, the `stdenv` setup script, and the build phases belongs here.
 
-[Main.lean](Main.lean) compiles the requested package names into one plan and runs it with `Nix.register`. [Tests.lean](Tests.lean) runs it with deterministic store responses. Both libraries can be built separately from the repository root.
+[Main.lean](Main.lean) compiles the requested package names into one plan and runs it with `Nix.register`. [Tests.lean](Nix/Tests.lean) runs it with deterministic store responses. Both libraries can be built separately from the repository root.
 
 ```sh
 lake build Nix
@@ -202,7 +202,7 @@ The declarations follow the Darwin bootstrap stages.
 3. [Stage 3](Nixpkgs/Darwin/Stage3.lean) rebuilds the compiler and tools against the second SDK and retains the earlier runtimes.
 4. [Stage 4](Nixpkgs/Darwin/Stage4.lean) assembles the GNU tools, pkg-config, LLD and wrappers. [The final recipe](Nixpkgs/Darwin/Stage4/Environment.lean) specifies command search order, allowed outputs and exclusion of the original bootstrap tools.
 
-[`lake test`](Tests.lean) runs the plan at three logical store roots with synthetic source paths and fresh producer identities. It compares the edges of every scheduled node with the emitted recipe, checks reachability and ordering, rejects a cross-stage cycle, and verifies that a Bash override reaches later consumers. A downstream GNU Hello recipe uses the resulting Bash and `stdenv`. The byte comparison is a separate test for the pinned configuration.
+[`lake test`](Nix/Tests.lean) runs the plan at three logical store roots with synthetic source paths and fresh producer identities. It compares the edges of every scheduled node with the emitted recipe, checks reachability and ordering, rejects a cross-stage cycle, and verifies that a Bash override reaches later consumers. A downstream GNU Hello recipe uses the resulting Bash and `stdenv`. The byte comparison is a separate test for the pinned configuration.
 
 ### Measuring the port
 
@@ -442,7 +442,7 @@ def inspect (tools : StdEnv) : Except Graph.Error (List String) := do
 
 The graph describes dependencies between package functions. Dependencies within a function, such as the source fetch, remain in its plan. An optional Nix evaluation to obtain the environment precedes graph compilation.
 
-Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. `Graph.reachable_congr` proves that two graphs agreeing on every reachable key in the first graph have the same reachable set. The connection between this relation and the scheduler, including exactly-once traversal, still relies on tests. The caller remains responsible for selecting compatible outputs.
+Lean checks that all argument slots precede their consumer. `Program.run_toPlan` proves that interpreting the emitted plan agrees with direct execution of the schedule for any lawful handler monad. [Tests](Nix/Tests.lean) compare the full sequence of registration JSON values and the selected results with hand-written plans. The earlier [Compression](Nixpkgs/Compression.lean) record remains available for direct composition. `Graph.reachable_congr` proves that two graphs agreeing on every reachable key in the first graph have the same reachable set. The connection between this relation and the scheduler, including exactly-once traversal, still relies on tests. The caller remains responsible for selecting compatible outputs.
 
 ## Representation and validation
 

@@ -2,6 +2,8 @@ module
 
 public import MLIR
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Examples
 @[expose] public section
 

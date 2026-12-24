@@ -1,8 +1,11 @@
 module
-public import MLIR.Bytes
+public import MLIR.Semantics
+public import MetaCompilation.Runtime.Bytes
 
 /-! Logical contracts for nonvolatile transfers. Source programs use byte
 regions and natural lengths, independently of target pointer and index types. -/
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Bytes
 @[expose] public section
 

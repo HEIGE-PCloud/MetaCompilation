@@ -5,10 +5,17 @@ open System Lake DSL
 package MetaCompilation where version := v!"0.1.0"
 
 @[default_target] lean_lib MetaCompilation where
-  roots := #[`MetaCompilation.Program]
+  roots := #[`MetaCompilation.Program, `MetaCompilation.Runtime]
 
 @[default_target] lean_lib MLIR where
   srcDir := "MLIR"
+
+@[default_target] lean_lib Sys where
+  srcDir := "Sys"
+
+@[default_target] lean_lib SysMLIR where
+  srcDir := "Sys"
+  roots := #[`Sys.Target.MLIR]
 
 @[default_target] lean_lib Nix where
   srcDir := "Nix"
@@ -21,7 +28,6 @@ package MetaCompilation where version := v!"0.1.0"
   root := `Main
 
 @[test_driver] lean_exe tests where
-  srcDir := "Nix"
   root := `Tests
 
 -- Only the opt-in Darwin benchmark links against CommonCrypto.
@@ -100,3 +106,7 @@ lean_exe specializedSynthetic where
 lean_exe mlirExample where
   srcDir := "MLIR"
   root := `EmitExample
+
+lean_exe sysExample where
+  srcDir := "Sys"
+  root := `EmitSysExample

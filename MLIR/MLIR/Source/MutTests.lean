@@ -2,6 +2,8 @@ module
 import MLIR.Source.MutCompile
 import MLIR.Source.Reverse
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Mut.Tests
 open SSA
 

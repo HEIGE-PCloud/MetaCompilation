@@ -4,6 +4,8 @@ public import MLIR.SSA.ByteOps
 public import MLIR.SSA.Func
 public import MLIR.SSA.Syntax
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Bytes
 open SSA
 @[expose] public section

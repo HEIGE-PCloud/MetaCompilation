@@ -2,6 +2,8 @@ module
 public import MLIR.SSA.Core
 
 /-! A dialect extension using only the public SSA interface. -/
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Math
 @[expose] public section
 

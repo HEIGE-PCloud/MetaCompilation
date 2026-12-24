@@ -1,6 +1,8 @@
 module
 public import MLIR.SSA.Core
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Arith
 @[expose] public section
 

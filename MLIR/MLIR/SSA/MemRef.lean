@@ -1,9 +1,17 @@
 module
 public import MLIR.SSA.Core
-public import MLIR.Atomic
+public import MLIR.Semantics
+public import MetaCompilation.Runtime.Atomic
+
+open MetaCompilation.Runtime
 
 namespace MLIR.SSA
 @[expose] public section
+
+def atomicMnemonic : Atomic → String
+  | .fetchOr => "ori"
+  | .exchange => "assign"
+
 
 def View.vector (base : Ref) (n : Nat) : View := ⟨base, [n], 0, []⟩
 
@@ -120,7 +128,7 @@ def rmw (kind : Atomic) : Op t [word, vector, .index] [word] :=
     let (ᵖ[old], mid) ← (load (t := t) [none]).eval ᵖ[s, i] (fun k => k.elim0) h
     let (_, after) ← (store (t := t) [none]).eval ᵖ[kind.update old arg, s, i] (fun k => k.elim0) mid
     return (ᵖ[old], after))
-    fun ᵖ[arg, s, i] => s!"memref.atomic_rmw {kind.mnemonic} {arg}, {s}[{i}] : (i32, memref<?xi32>) -> i32"
+    fun ᵖ[arg, s, i] => s!"memref.atomic_rmw {atomicMnemonic kind} {arg}, {s}[{i}] : (i32, memref<?xi32>) -> i32"
 
 def alloc : Op t [.index] [vector] :=
   .simple (fun ᵖ[n] h => do

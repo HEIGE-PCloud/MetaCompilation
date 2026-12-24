@@ -4,6 +4,8 @@ public import MLIR.Source.Mutation
 public import MLIR.SSA.Store
 public import MLIR.SSA.Syntax
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Mut
 open SSA Var
 @[expose] public section

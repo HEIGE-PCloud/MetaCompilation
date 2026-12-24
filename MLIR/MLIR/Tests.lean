@@ -5,20 +5,9 @@ import MLIR.SSA.Tests
 import MLIR.Source.Tests
 import MLIR.Source.MutTests
 import MLIR.Source.ByteTests
-import MLIR.Sys.Tests
-import MLIR.Sys.DataTests
-import MLIR.Sys.BuilderTests
-import MLIR.Sys.HashTests
-import MLIR.Sys.ArenaTests
-import MLIR.Sys.FlowTests
-import MLIR.Sys.ArrayTests
-import MLIR.Sys.LinkTests
-import MLIR.Sys.OptimizeTests
-import MLIR.Sys.MatrixTests
-import MLIR.Sys.ByteTests
-import MLIR.Sys.StoredTests
-import MLIR.Sys.LoanTests
 meta import MLIR.Examples
+
+open MetaCompilation.Runtime
 
 namespace MLIR.Tests
 open Examples Var

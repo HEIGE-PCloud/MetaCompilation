@@ -2,6 +2,8 @@ module
 public import MLIR.SSA.Sum
 public import MLIR.SSA.Math
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Examples
 open Var
 @[expose] public section

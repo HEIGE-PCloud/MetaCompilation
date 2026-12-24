@@ -1,6 +1,8 @@
 module
 public import MLIR.SSA.MemRef
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA
 @[expose] public section
 

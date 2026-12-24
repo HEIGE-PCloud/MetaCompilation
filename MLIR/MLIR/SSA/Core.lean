@@ -1,21 +1,17 @@
 module
 
-public import MLIR.Quad
+public import MLIR.Semantics
+public import MetaCompilation.Runtime.Quad
+public import MetaCompilation.Runtime.IndexWidth
 
 /-! Extensible, typed SSA. A dialect owns its operation semantics and assembly.
 The core binds its results and supplies lexically scoped region evaluators. -/
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA
 @[expose] public section
 
-inductive Target where
-  | p32 | p64
-  deriving DecidableEq
-
-def Target.bits : Target → Nat
-  | .p32 => 32
-  | .p64 => 64
-
-def Target.limit (t : Target) := 2 ^ (t.bits - 1)
+abbrev Target := IndexWidth
 
 abbrev Shape := List (Option UInt32)
 inductive Layout where
@@ -112,6 +108,7 @@ structure Signature where
 structure Printer where
   next : Nat := 0
   functions : List String := []
+  /-- Complete external declarations supplied by the calling dialect. -/
   imports : List String := []
 
 abbrev Print := StateM Printer

@@ -2,6 +2,8 @@ module
 public import MLIR.SSA.Core
 public import MLIR.Emit
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA
 @[expose] public section
 
@@ -116,17 +118,15 @@ structure Verified (P : Pre t I σ) (O : Ctx) where
 /-- The exported entry is certified for P. Internal functions are only
 reachable through calls whose evaluation is included in that proof. -/
 def Verified.emitDefs {P : Pre t I σ} (f : Verified P O) (name : String)
-    (_valid : (validName name && !("sys_import_".toList.isPrefixOf name.toList)) = true := by decide) : String :=
+    (_valid : (validName name && !(importPrefix.toList.isPrefixOf name.toList)) = true := by decide) : String :=
   let (entry, state) := (f.code.render name false).run {}
-  let decls := state.imports.reverse.map fun name =>
-    "  func.func private @" ++ name ++ "(i32, i32) -> i32\n"
-  String.join decls ++ String.join state.functions.reverse ++ entry
+  String.join state.imports.reverse ++ String.join state.functions.reverse ++ entry
 
 def emitModule (t : Target) (defs : String) : String :=
   s!"// Required index width: {t.bits}\n" ++ "module {\n" ++ defs ++ "}\n"
 
 def Verified.emit {P : Pre t I σ} (f : Verified P O) (name : String)
-    (valid : (validName name && !("sys_import_".toList.isPrefixOf name.toList)) = true := by decide) : String :=
+    (valid : (validName name && !(importPrefix.toList.isPrefixOf name.toList)) = true := by decide) : String :=
   emitModule t (f.emitDefs name valid)
 
 end

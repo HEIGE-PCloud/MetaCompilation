@@ -1,7 +1,10 @@
 module
+public import MetaCompilation.Runtime.Basic
 
 /-! A single-block, structured fragment of MLIR. An `if` in tail position
 yields the function's result on either path. All memrefs have identity layout. -/
+open MetaCompilation.Runtime
+
 namespace MLIR
 @[expose] public section
 
@@ -11,11 +14,6 @@ inductive Ty where
   deriving DecidableEq, Repr
 
 abbrev Context := List Ty
-
-/-- The newest SSA value is at the head of the context. -/
-inductive Var {α : Type} : List α → α → Type where
-  | here : Var (t :: Γ) t
-  | there : Var Γ t → Var (u :: Γ) t
 
 /-- Operations with one result. No overflow flags on integer addition. -/
 inductive Op (Γ : Context) : Ty → Type where

@@ -1,6 +1,8 @@
 module
 public import MLIR.Source.PairLower
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Mut
 open SSA
 @[expose] public section

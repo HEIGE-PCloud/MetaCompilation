@@ -2,6 +2,8 @@ module
 public import MLIR.SSA.SCF
 meta import Lean
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA
 
 /-- Check the number of binders even when the continuation ignores them. -/
@@ -32,8 +34,8 @@ private meta def extend (vars : List Name) (ids : Array Ident) : MacroM (List Na
 
 private meta def resolve (vars : List Name) (id : Ident) : MacroM Term := do
   let some i := vars.idxOf? id.getId | Macro.throwErrorAt id "unknown SSA value"
-  let mut v ← `(MLIR.Var.here)
-  for _ in [:i] do v ← `(MLIR.Var.there $v)
+  let mut v ← `(MetaCompilation.Runtime.Var.here)
+  for _ in [:i] do v ← `(MetaCompilation.Runtime.Var.there $v)
   return v
 
 private meta def pack (vars : List Name) (ids : Array Ident) : MacroM Term := do

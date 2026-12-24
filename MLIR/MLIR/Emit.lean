@@ -2,6 +2,8 @@ module
 
 public import MLIR.Safety
 
+open MetaCompilation.Runtime
+
 namespace MLIR
 
 private def typeName : Ty → String
@@ -50,12 +52,6 @@ private def block (p : Block Γ) (names : Names Γ) (indent term : String) : Sta
     let rhs ← block no names (indent ++ "  ") "scf.yield"
     return s!"{indent}{x} = scf.if {names c} -> (i32) " ++ "{\n" ++ lhs ++
       indent ++ "} else {\n" ++ rhs ++ indent ++ "}\n" ++ finish x
-
-/-- Restrict exported function names to a simple subset of bare MLIR symbols. -/
-@[expose] public def validName (s : String) : Bool :=
-  match s.toList with
-  | [] => false
-  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun x => x.isAlphanum || x == '_')
 
 /-- Emit one function. Its precondition is a caller obligation, erased from the text. -/
 public def Verified.emit {Γ : Context} {P : Pre Γ} (p : Verified P) (name : String)

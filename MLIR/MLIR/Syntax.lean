@@ -5,6 +5,8 @@ meta import Lean
 
 /-! Named SSA syntax elaborates into the same intrinsically typed blocks as the
 constructor API. There is no separate untyped IR to validate or serialize. -/
+open MetaCompilation.Runtime
+
 namespace MLIR
 open Lean
 

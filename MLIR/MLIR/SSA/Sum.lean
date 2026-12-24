@@ -4,6 +4,8 @@ public import MLIR.SSA.Arith
 public import MLIR.SSA.Vector
 public import MLIR.SSA.Syntax
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Sum
 open Var
 @[expose] public section

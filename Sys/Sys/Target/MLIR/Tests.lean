@@ -1,0 +1,138 @@
+module
+
+import MLIR.Examples
+import Sys.Target.MLIR
+meta import Sys.Target.MLIR.Compile
+import Sys.ArrayExample
+import Sys.LinkExample
+import Sys.Validate
+import all Sys.CoreTests
+import all Sys.FlowTests
+import all Sys.DataTests
+import all Sys.ArrayTests
+import all Sys.BuilderTests
+import all Sys.LoanTests
+import all Sys.LinkTests
+import all Sys.OptimizeTests
+
+open MetaCompilation.Runtime MLIR Sys.Target.MLIR
+
+namespace Sys.Tests
+example := Sys.Target.MLIR.compile .p32 selectSpec.certify
+example := Sys.Target.MLIR.compile .p64 selectSpec.certify
+
+example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] #[] =
+    .ok (ᵖ[7], #[]) := rfl
+
+example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 1] #[] =
+    .error .invalidRef := rfl
+
+private def writeResult (x : Word) := do
+  let (_, h) ← (chooseCell.function .p32).eval
+    ᵖ[SSA.View.vector ⟨0⟩ 1, SSA.View.vector ⟨1⟩ 1, x] twoCells
+  let (a, _) ← Heap.load 1 ⟨0⟩ 0 h
+  let (b, _) ← Heap.load 1 ⟨1⟩ 0 h
+  return (a, b)
+
+example : writeResult 0 = .ok (4294967295, 9) := rfl
+example : writeResult 3 = .ok (7, 2) := rfl
+
+example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 2] twoCells =
+    .error .outOfBounds := rfl
+
+example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] twoCells =
+    .ok (ᵖ[], twoCells) := rfl
+
+-- Shifts follow UInt32 semantics, even where a raw MLIR shift is poison.
+def shift := sys% (n : UInt32) do return 1 <<< n
+example : (shift.function .p32).eval ᵖ[32] #[] = .ok (ᵖ[1], #[]) := rfl
+example : (shift.function .p64).eval ᵖ[63] #[] = .ok (ᵖ[2147483648], #[]) := rfl
+
+-- The same semantic domain includes the infinite counter from Phase 1.
+example (x : Word) (h : Heap) :
+    (ofMachine MLIR.Examples.counter (MLIR.Examples.increment x)).Safe Policy.reliable h :=
+  (safe_ofMachine ..).mpr (MLIR.Examples.counter_safe x h)
+
+example (x : Word) (h : Heap) :
+    ¬ (ofMachine MLIR.Examples.counter (MLIR.Examples.increment x)).Terminates Policy.reliable h := by
+  intro terminates
+  obtain ⟨n, a, heap, done⟩ := terminates Policy.reliable.fallback
+  rw [run_ofMachine, (MLIR.Examples.counter.diverges_iff _).mp (MLIR.Examples.counter_diverges x h) n] at done
+  contradiction
+
+end Sys.Tests
+
+namespace Sys.FlowTests
+-- Stop recognition checks both the tested variable and the returned state.
+-- A similar-looking flag or a different payload must not end a loop.
+abbrev Control := Ty.prod .bool .u32
+abbrev LoopBody := Program [.u32, Control, Control] Control
+def state : Expr [.u32, Control, Control] Control := .var (.there .here)
+def other : Expr [.u32, Control, Control] Control := .var (.there (.there .here))
+def stopped (body : LoopBody) : Bool :=
+  body.stop.test (t := .p64) (encode .p64 (a := Control) (true, 7))
+
+#guard stopped (.branch (.fst state) (.ret state) (.ret other))
+#guard !stopped (.branch (.fst other) (.ret state) (.ret other))
+#guard !stopped (.branch (.fst state) (.ret other) (.ret state))
+
+-- An inert branch permits stopping even when the skipped body would fault.
+#guard match SSA.Range.iterate (a := .prod SSA.flag SSA.word) (t := .p32)
+    .first (fun _ _ => .error .divisionByZero) (2^32 - 1) 0 ᵖ[(1, 7)] #[] with
+  | .ok (ᵖ[(_, v)], _) => v == 7
+  | .error _ => false
+
+end Sys.FlowTests
+
+namespace Sys.DataTests
+example : (reprTy Message).lower.leaves =
+    [SSA.word, SSA.flag, SSA.word, SSA.word, SSA.word, SSA.word] := by rfl
+
+end Sys.DataTests
+
+namespace Sys.ArrayTests
+example : (reprTy (WordArray 4)).lower = SSA.MemRef.vector := rfl
+
+example := Sys.Target.MLIR.compile .p32 (Tables.spec 4 ⟨0, by decide⟩).certify
+example := Sys.Target.MLIR.compile .p64 (WordArray.tabulateSpec 0 Tables.element false Policy.unrestricted).certify
+
+end Sys.ArrayTests
+
+namespace Sys.Builder.Tests
+example := Sys.Target.MLIR.compile .p32 divide.contract.certify
+
+example := Sys.Target.MLIR.compile .p64 scaledSum.contract.certify
+
+example := Sys.Target.MLIR.compile .p32 countUp.contract.certify
+
+end Sys.Builder.Tests
+
+namespace Sys.Loan.Tests
+example := Sys.Target.MLIR.compile .p64 checked.certify
+
+end Sys.Loan.Tests
+
+namespace Sys.LinkTests
+open LinkExample
+example := Sys.Target.MLIR.compile .p32 (remainder.spec Policy.unrestricted remainder.link
+  (remainder.agrees_link _)).certify
+
+example : True := by
+  fail_if_success have _ := (Sys.Target.MLIR.compile .p64 spec.certify).target.emit "sys_import_remainder"
+  trivial
+
+end Sys.LinkTests
+
+namespace Sys.OptimizeTests
+example : Compiled .p32 LinkExample.spec.certify :=
+  compileOptimized .p32 LinkExample.spec.certify (optimize.thenP optimize)
+
+example : Compiled .p32 originalSpec.certify :=
+  compileReplacement .p32 originalSpec.certify (Validate.accept _ candidate)
+
+example : True := by
+  fail_if_success
+    have _ := compileReplacement .p64 originalSpec.certify (Validate.accept _ x)
+  trivial
+
+end Sys.OptimizeTests

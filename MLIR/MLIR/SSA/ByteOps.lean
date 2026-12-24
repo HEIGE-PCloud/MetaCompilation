@@ -1,9 +1,12 @@
 module
 public import MLIR.SSA.Core
-public import MLIR.Transfer
+public import MLIR.ByteRefinement
+public import MetaCompilation.Runtime.Transfer
 
 /-! LLVM dialect operations for allocation-relative byte pointers. Only
 nonnegative, signed-representable offsets are supported. -/
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.LLVM
 @[expose] public section
 

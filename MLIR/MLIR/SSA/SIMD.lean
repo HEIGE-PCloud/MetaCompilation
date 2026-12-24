@@ -3,6 +3,8 @@ public import MLIR.SSA.MemRef
 public import MLIR.SSA.Arith
 public import MLIR.SSA.Func
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.SIMD
 open Var
 @[expose] public section

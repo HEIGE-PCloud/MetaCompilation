@@ -3,6 +3,8 @@ import MLIR.Source.Compile
 import MLIR.Source.Examples
 import MLIR.SSA.Sum
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Tests
 open SSA
 

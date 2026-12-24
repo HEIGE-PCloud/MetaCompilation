@@ -2,6 +2,8 @@ module
 import MLIR.Source.ByteCompile
 import MLIR.SSA.MemRef
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source.Bytes.Tests
 open SSA
 

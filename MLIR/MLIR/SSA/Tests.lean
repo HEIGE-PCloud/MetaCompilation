@@ -1,6 +1,8 @@
 module
 import MLIR.SSA.Examples
 
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Tests
 open Var
 

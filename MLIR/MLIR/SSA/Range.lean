@@ -3,6 +3,8 @@ public import MLIR.SSA.Arith
 
 /-! An unsigned word count is widened before the signed scf.for comparison.
 The induction variable always fits back into i32 in the loop body. -/
+open MetaCompilation.Runtime
+
 namespace MLIR.SSA.Range
 open Var
 @[expose] public section

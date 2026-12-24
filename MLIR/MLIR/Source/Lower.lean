@@ -3,6 +3,8 @@ public import MLIR.Source.Fold
 public import MLIR.SSA.Arith
 public import MLIR.SSA.SCF
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source
 open SSA Var
 @[expose] public section

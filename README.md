@@ -8,7 +8,7 @@ For the same reason a mathematician introduces a definition halfway through a pr
 
 MetaCompilation is a research project in Lean 4 about giving people and agents that freedom. Its premise is that **the abstractions we use to reason about a program and the bits we want the machine to execute are independent design choices.**
 
-The goal is a library of reusable parts for building languages, compilers, and proofs of their correctness. The first working application is a [frontend for the Nix store](Nix/README.md). A second library embeds a [small fragment of MLIR](MLIR/README.md) in Lean and requires a safety proof to emit a function. The higher-level systems language, GPU compiler, and agent experiments below are research directions.
+The goal is a library of reusable parts for building languages, compilers, and proofs of their correctness. The first working application is a [frontend for the Nix store](Nix/README.md). A second library embeds a [small fragment of MLIR](MLIR/README.md) in Lean and requires a safety proof to emit a function. The [Sys language](Sys/README.md) has its own semantics, optimizer and proof automation. Its [first compilation target](Sys/Sys/Target/MLIR.lean) consumes a source certificate and produces verified MLIR.
 
 ## What does a path mean?
 
@@ -76,7 +76,7 @@ The human sets the contract, the assumptions, and the performance objective. The
 
 ## How far does a proof reach?
 
-One direction we want to explore is a systems language embedded in Lean with formal semantics and a compiler targeting selected MLIR dialects. For the transpose kernel, we would want to follow a claim through several representations.
+The [Sys compiler](Sys/Sys/Target/MLIR/Compile.lean) proves that typed MLIR implements its source contract. The frontend and the IR share [memory and execution models](MetaCompilation/Runtime.lean). Both build independently. The experimental transpose kernel illustrates how the proof obligations change across representations.
 
 ```text
 Mathematical transpose
@@ -123,11 +123,14 @@ Run these commands from the repository root with the [pinned Lean toolchain](lea
 ```sh
 lake build Nix
 lake build Nixpkgs
-lake build MLIR
+lake build MLIR MLIR.Tests
+lake build Sys Sys.Tests
+lake build SysMLIR Sys.Target.MLIR.Tests
+./Sys/Example/run Gcd 1071 462
 lake build
 lake test
 ```
 
-The first three commands build the [Nix eDSL](Nix/Nix.lean), [Nixpkgs package set](Nix/Nixpkgs.lean), and [MLIR eDSL](MLIR/MLIR.lean) independently. The last two build the default targets and run tests without a Nix daemon. Run `lake exe mlirExample` to print the guarded load as MLIR.
+The [Nix eDSL](Nix/Nix.lean), [Nixpkgs package set](Nix/Nixpkgs.lean), [MLIR library](MLIR/README.md) and [Sys frontend](Sys/README.md) build independently. `SysMLIR` builds the compiler that connects Sys to MLIR. Run `lake exe mlirExample` to print a guarded load or `lake exe sysExample sysSearch` to print the output of the Sys compiler. The [standalone examples](Sys/Example/README.md) require MLIR and Clang. The GCD example prints `21`.
 
 To [select and customize packages in Lean](Nix/README.md#use-the-package-set), use the package set API. For an end-to-end example, read the [GNU Hello package definition](Nix/Nixpkgs/Hello.lean) and follow the [Nix build instructions](Nix/README.md). Lean constructs the fetch and build recipes directly. Nix computes the store paths, writes the `.drv` files, and runs the build. The current proofs cover specific properties of plans, dependency tracking, and local validation. JSON encoding and build execution remain outside those proofs.

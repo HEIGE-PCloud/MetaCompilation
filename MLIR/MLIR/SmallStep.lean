@@ -1,6 +1,9 @@
 module
 
-public import MLIR.Execution
+public import MLIR.Semantics
+public import MetaCompilation.Runtime.Execution
+
+open MetaCompilation.Runtime
 
 namespace MLIR
 @[expose] public section

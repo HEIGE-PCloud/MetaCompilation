@@ -3,6 +3,8 @@ public import MLIR.Source.Lower
 public import MLIR.SSA.Vector
 public import MLIR.SSA.Func
 
+open MetaCompilation.Runtime
+
 namespace MLIR.Source
 open SSA Var
 @[expose] public section
