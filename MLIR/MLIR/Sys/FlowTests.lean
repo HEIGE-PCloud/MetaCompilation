@@ -180,6 +180,20 @@ def localReturn := sys% () do
 
 #guard word firstLarge (Env.push Env.empty 0) == some 99
 #guard word firstLarge (Env.push Env.empty 7) == some 6
+#guard word firstLarge (Env.push Env.empty 4294967295) == some 6
+
+-- Data-dependent loops should take time proportional to the number
+-- of live steps, even for a large initial measure.
+def halve := sys% (n : UInt32) do
+  let mut x := n
+  let mut count := 0
+  while 0 < x decreasing x do
+    count := count + 1
+    x := x >>> 1
+  return count
+
+#guard word halve (Env.push Env.empty 4294967295) == some 32
+
 #guard word nestedReturn (Env.push Env.empty 4) == some 4
 #guard word nestedReturn (Env.push Env.empty 3) == some 14
 #guard word branchReturn (Env.push Env.empty 1) == some 4

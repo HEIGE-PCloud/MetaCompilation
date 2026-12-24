@@ -20,6 +20,29 @@ def evalFold (body : Nat → α → Heap → History → Result α) :
   | 0, _, x, h, hist => (hist, .ok (x, h))
   | n + 1, i, x, h, hist => Result.bind (body i x h hist) (evalFold body n (i + 1))
 
+/-- A syntactic witness that a stopped body can only return its incoming
+state. The evaluator, loan analysis and compiler share this one test. -/
+inductive LoopGuard : {a : Ty} → Program (.u32 :: a :: Γ) a → Type where
+  | never {a : Ty} {body : Program (.u32 :: a :: Γ) a} : LoopGuard body
+  | first {b : Ty} {rest : Program (.u32 :: .prod .bool b :: Γ) (.prod .bool b)} :
+    LoopGuard (.branch (.fst (.var (.there .here))) (.ret (.var (.there .here))) rest)
+
+def Program.loopGuard : {a : Ty} → (body : Program (.u32 :: a :: Γ) a) → LoopGuard body
+  | .prod .bool _, .branch (.fst (.var (.there .here))) (.ret (.var (.there .here))) _ => .first
+  | _, _ => .never
+
+def LoopGuard.test {a : Ty} {body : Program (.u32 :: a :: Γ) a} :
+    LoopGuard body → Value a → Bool
+  | .never, _ => false
+  | .first, x => x.1
+
+def evalUntil (stop : α → Bool) (body : Nat → α → Heap → History → Result α) :
+    Nat → Nat → α → Heap → History → Result α
+  | 0, _, x, h, hist => (hist, .ok (x, h))
+  | n + 1, i, x, h, hist =>
+    if stop x then (hist, .ok (x, h))
+    else Result.bind (body i x h hist) (evalUntil stop body n (i + 1))
+
 def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hist : History) :
     Program Γ t → Result (Value t)
   | .ret x => (hist, .ok (x.eval ρ, h))
@@ -27,7 +50,7 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
     b.eval handler (Env.push ρ x) h' hist'
   | .call callee args => callee.eval handler (args.eval ρ) h hist
   | .fold count init body =>
-    evalFold (fun i x h' hist' => body.eval handler (Env.iter ρ i x) h' hist')
+    evalUntil body.loopGuard.test (fun i x h' hist' => body.eval handler (Env.iter ρ i x) h' hist')
       (count.eval ρ).toNat 0 (init.eval ρ) h hist
   | .switch tag left right =>
     if tag.eval ρ = 0 then left.eval handler ρ h hist else
@@ -69,6 +92,30 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
     (hist, if test.eval ρ = expected then .ok ((), h) else .error .assertionFailed)
   | .checkedDiv x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
     else .ok (x.eval ρ / y.eval ρ, h))
+
+theorem LoopGuard.inert {a : Ty} {body : Program (.u32 :: a :: Γ) a}
+    (guard : LoopGuard body) (x : Value a) (stopped : guard.test x = true)
+    {p : Policy} (handler : p.Handler) (ρ : Env Γ) (i : Nat) (h : Heap) (hist : History) :
+    body.eval handler (Env.iter ρ i x) h hist = (hist, .ok (x, h)) := by
+  cases guard with
+  | never => contradiction
+  | first =>
+    simp [test] at stopped
+    simp [Program.eval, Expr.eval, Env.iter, Env.push, stopped]
+
+theorem evalUntil_eq {stop : α → Bool} {step : Nat → α → Heap → History → Result α}
+    (inert : ∀ x, stop x = true → ∀ i h hist, step i x h hist = (hist, .ok (x,h)))
+    (n i : Nat) (x : α) (h : Heap) (hist : History) :
+    evalUntil stop step n i x h hist = evalFold step n i x h hist := by
+  induction n generalizing i x h hist with
+  | zero => rfl
+  | succ n ih =>
+    rw [evalUntil, evalFold]
+    split
+    · rename_i done
+      rw [inert x done, Result.bind, ← ih]
+      cases n <;> simp [evalUntil, done]
+    · exact congrArg (Result.bind _) (funext fun y => funext fun heap => funext fun log => ih _ y heap log)
 
 /-- The budget spent before reaching the continuation is independent of it.
 A fault short-circuits the continuation and preserves the request history. -/
@@ -136,6 +183,7 @@ theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler
   | call callee args ih => exact ih (args.eval ρ) h hist
   | fold count init body ih =>
     rw [denote, eval]
+    rw [evalUntil_eq (fun x stop i heap events => body.loopGuard.inert x stop handler ρ i heap events)]
     exact Finishes.fold (fun i x => ih (Env.iter ρ i x)) _ _ _ _ _
   | switch tag l r il ir =>
     rw [denote, eval]

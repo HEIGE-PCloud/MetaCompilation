@@ -18,21 +18,23 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
         .ok (ᵖ[encode t (a := a) y], h'))
     (remaining i : Nat) (bound : i + remaining ≤ 2^32) {x y : Value a}
     (initial : Fits t (a := a) x)
-    (ok : evalFold (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
+    (ok : evalUntil body.loopGuard.test (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
       remaining i x h hist = (hist', .ok (y, h'))) :
     Range.iterate body.stop (Range.region (body.lower (Locals.iter env) yieldValue) (Range.bounds n vs))
       remaining i ᵖ[encode t (a := a) x] h = .ok (ᵖ[encode t (a := a) y], h') := by
   induction remaining generalizing i x h hist with
-  | zero => rw [evalFold] at ok; cases ok; rfl
+  | zero => rw [evalUntil] at ok; cases ok; rfl
   | succ rest ih =>
     rw [Range.iterate]
-    by_cases stopped : body.stop.test (t := t) (encode t (a := a) x) = true
-    · rw [body.stop_rest x stopped] at ok
+    simp only [Pack.get, Program.stop, LoopGuard.lower_test]
+    rw [evalUntil] at ok
+    split at ok
+    · rename_i stopped
       cases ok
-      simp only [Pack.get, stopped, ite_true]
+      simp only [stopped, ite_true]
       rfl
-    simp only [Pack.get, stopped]
-    rw [evalFold] at ok
+    rename_i live
+    simp only [live]
     cases e : body.eval handler (Env.iter ρ i x) h hist with
     | mk mid result =>
       rw [e] at ok

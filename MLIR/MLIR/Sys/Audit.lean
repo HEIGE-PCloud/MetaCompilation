@@ -98,15 +98,18 @@ theorem erase_bind {r : Result (α × State)}
   · rfl
   · exact next pair h hist
 
-theorem erase_fold {f : Nat → α × State → Heap → History → Result (α × State)}
+theorem erase_fold {stop : α → Bool} {f : Nat → α × State → Heap → History → Result (α × State)}
     {g : Nat → α → Heap → History → Result α}
     (step : ∀ i pair h hist, erase (f i pair h hist) = g i pair.1 h hist)
     (n i : Nat) (pair : α × State) (h : Heap) (hist : History) :
-    erase (evalFold f n i pair h hist) = evalFold g n i pair.1 h hist := by
+    erase (evalUntil (fun x => stop x.1) f n i pair h hist) = evalUntil stop g n i pair.1 h hist := by
   induction n generalizing i pair h hist with
   | zero => rfl
   | succ n ih =>
-    rw [evalFold, evalFold, erase_bind (ih (i + 1)), step]
+    rw [evalUntil, evalUntil]
+    split
+    · rfl
+    · rw [erase_bind (ih (i + 1)), step]
 
 end Loan
 open Loan
@@ -149,7 +152,7 @@ def Program.audit {p : Policy} (handler : p.Handler) (ρ : Env Γ) (names : Name
   | .branch test yes no => if test.eval ρ then yes.audit handler ρ names h hist log
     else no.audit handler ρ names h hist log
   | .fold n init body =>
-    evalFold (fun i pair mid events =>
+    evalUntil (fun pair => body.loopGuard.test pair.1) (fun i pair mid events =>
       body.audit handler (Env.iter ρ i pair.1) (Names.push (Names.push names pair.2.origin) (.leaf []))
         mid events pair.2.log)
       (n.eval ρ).toNat 0 (init.eval ρ, ⟨names.expr init, log⟩) h hist

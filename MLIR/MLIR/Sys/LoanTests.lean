@@ -62,6 +62,19 @@ private def conflict (code : Program [] t) : Report :=
 #guard conflict early == .conflict 1 2
 #guard conflict late == .clear
 
+-- A stopped loop preserves the live loan and precisely the accesses
+-- before the break, even if billions of iterations were available.
+def loopConflict := sys% () do
+  let s ← allocSlice 1
+  set s 0 2
+  let w ← borrow s 0 1
+  for i in [:4294967295] do
+    set s 0 i
+    break
+  peek w 0
+
+#guard conflict loopConflict == .conflict 1 2
+
 example : ¬ Checked early Policy.reliable (fun _ _ => True) (fun _ _ _ _ _ => True) := by
   intro ok
   obtain ⟨_, _, _, _, seen, _, clean, _⟩ := ok.trace (ρ := Env.empty) (h := #[])

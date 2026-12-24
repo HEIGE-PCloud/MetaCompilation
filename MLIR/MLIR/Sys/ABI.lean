@@ -58,15 +58,17 @@ theorem Env.Fits.iter (ctx : Env.Fits t ρ) (i : Nat) (fit : Sys.Fits t (a := a)
     Env.Fits t (Env.iter (a := a) ρ i x) :=
   Env.Fits.push (a := .u32) (x := UInt32.ofNat i) (Env.Fits.push ctx fit) trivial
 
-theorem evalFold_fits {body : Nat → Value a → Heap → History → Result (Value a)}
+theorem evalUntil_fits {stop : Value a → Bool} {body : Nat → Value a → Heap → History → Result (Value a)}
     (step : ∀ i x h hist y h' hist', Fits t (a := a) x →
       body i x h hist = (hist', .ok (y, h')) → Fits t (a := a) y)
-    (init : Fits t (a := a) x) (ok : evalFold body n i x h hist = (hist', .ok (y, h'))) :
+    (init : Fits t (a := a) x) (ok : evalUntil stop body n i x h hist = (hist', .ok (y, h'))) :
     Fits t (a := a) y := by
   induction n generalizing i x h hist with
-  | zero => rw [evalFold] at ok; cases ok; exact init
+  | zero => rw [evalUntil] at ok; cases ok; exact init
   | succ n ih =>
-    rw [evalFold] at ok
+    rw [evalUntil] at ok
+    split at ok
+    · cases ok; exact init
     cases e : body i x h hist with
     | mk mid result =>
       rw [e] at ok
@@ -145,7 +147,7 @@ theorem Program.fits (code : Program Γ a) {p : Policy} {handler : p.Handler}
   | call callee args ih => exact ih support (args.fits ctx) ok
   | fold count init body ih =>
     rw [eval] at ok
-    apply evalFold_fits _ (init.fits ctx) ok
+    apply evalUntil_fits _ (init.fits ctx) ok
     intro i x h hist y h' hist' fit run
     exact ih support (Env.Fits.iter ctx i fit) run
   | switch tag l r il ir =>

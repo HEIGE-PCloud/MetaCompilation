@@ -169,11 +169,12 @@ rest of the current iteration or `break` to leave the innermost loop.
 [Decimal](Example/Decimal.lean) demonstrates both. Assignments before a
 jump survive. A loop containing `break` carries a stop flag and bypasses
 the entire body, including the implicit slice load, on subsequent iterations.
-The source fold still advances its counter. The [verified lowering](MLIR/Sys/Lower.lean)
+The source denotation still advances its counter. The [evaluator](MLIR/Sys/Eval.lean)
 recognizes the branch that returns the unchanged loop state when the stop
-flag is set. A [simulation proof](MLIR/Sys/Compile.lean) shows that all
-remaining source iterations preserve the state, heap and history. This
-allows the [native loop](MLIR/SSA/Range.lean) to use `scf.while` and exit
+flag is set. It proves that the remaining iterations preserve the state,
+heap and history. The [loan checker](MLIR/Sys/Audit.lean) uses the same
+test. A [simulation proof](MLIR/Sys/Compile.lean) connects it to the
+[native loop](MLIR/SSA/Range.lean), which uses `scf.while` to exit
 immediately. Ordinary counted loops keep `scf.for`.
 
 A `return` leaves the enclosing program even from nested loops. A separate
@@ -216,8 +217,7 @@ The [`sys_while` tactic](MLIR/Sys/VCGen.lean) accepts a value invariant
 and a natural-number measure for loops preserving the heap and history.
 Its invariant takes a stop flag followed by the carried state. Mutable
 locals are bundled newest first. Use `while_rule` directly for an invariant
-that tracks memory or events. Native loops stop early. The reference
-interpreter still traverses the remaining fold count after a stop.
+that tracks memory or events. The executable interpreter and native loops both stop early.
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
 program with arguments `x` and `y`. Primitives such as `s.set i v` use
@@ -1538,6 +1538,13 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### Early exit in the interpreter and loan checker
+
+- The [flow tests](MLIR/Sys/FlowTests.lean) halve UINT32_MAX to zero in
+  32 iterations and return at index 6 from a UINT32_MAX range.
+  A [loan test](MLIR/Sys/LoanTests.lean) detects a conflicting write
+  on the first iteration even when a break skips all further iterations.
 
 ### Decreasing while loops
 
