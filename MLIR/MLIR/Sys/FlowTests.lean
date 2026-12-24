@@ -69,6 +69,75 @@ def word (prog : Program Γ .u32) (ρ : Env Γ) : Option UInt32 :=
   x := 3
   return x
 
+def remainder := sys% (a : UInt32, b : UInt32) do
+  checkedRem (a + 1) (b - 1)
+
+#guard word remainder (Env.push (Env.push Env.empty 6) 12) == some 3
+#guard word remainder (Env.push (Env.push Env.empty 1) 12) == none
+
+def countdown := sys% (n : UInt32) do
+  let mut i := n
+  while 0 < i decreasing i do
+    i := i - 1
+    if i == 3 then continue
+    -- A shadowing declaration must not replace the outer measure.
+    let i := n
+    assert i == n
+  return i
+
+def mixed := sys% (n : UInt32) do
+  let mut i := n
+  for j in [:2] do
+    while 0 < i decreasing i do
+      if i == 7 then return i + j
+      if i == 4 then break
+      i := i - 1
+      continue
+    i := i + 1
+  return i
+
+def zeroMeasure := sys% (n : UInt32) do
+  while 0 < n decreasing 0 do
+    break
+  return n
+
+def stalled := sys% (n : UInt32) do
+  let mut i := n
+  while 0 < i decreasing i do
+    if i == 1 then continue
+    i := i - 1
+  return i
+
+def exhausted := sys% () do
+  let mut i := 1
+  while true decreasing i do
+    i := i - 1
+  return i
+
+def failedCheck := sys% () do
+  assert 2 < 1
+  return 9
+
+def assertionFailed (prog : Program Γ .u32) (ρ : Env Γ) : Bool :=
+  match (prog.eval Policy.reliable.fallback ρ #[] []).2 with
+  | .error .assertionFailed => true
+  | _ => false
+
+#guard word countdown (Env.push Env.empty 0) == some 0
+#guard word countdown (Env.push Env.empty 10) == some 0
+#guard word mixed (Env.push Env.empty 9) == some 7
+#guard word mixed (Env.push Env.empty 6) == some 5
+#guard word zeroMeasure (Env.push Env.empty 0) == some 0
+#guard assertionFailed zeroMeasure (Env.push Env.empty 1)
+#guard assertionFailed stalled (Env.push Env.empty 3)
+#guard assertionFailed exhausted Env.empty
+#guard assertionFailed failedCheck Env.empty
+
+/-- error: sys while needs a decreasing UInt32 measure -/
+#guard_msgs in
+#check sys% () do
+  while true do break
+
 def firstLarge := sys% (n : UInt32) do
   for i in [:n] do
     if 5 < i then return i
@@ -186,11 +255,11 @@ def skipFault := sys% () do
 #guard word firstOnly Env.empty == some 19
 #guard word skipFault Env.empty == some 21
 
-/-- error: expected a sys for loop -/
+/-- error: expected a sys loop -/
 #guard_msgs in
 #check sys% () do break
 
-/-- error: expected a sys for loop -/
+/-- error: expected a sys loop -/
 #guard_msgs in
 #check sys% () do continue
 

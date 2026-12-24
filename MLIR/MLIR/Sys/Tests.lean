@@ -41,6 +41,30 @@ example (p : Policy) (h : Heap) (hist : History) (n : Nat) (x : UInt32) :
     exact triple_pure eq
   · grind
 
+def checkBound := sys% (n : UInt32) do
+  assert n < 100
+  return n + 1
+
+example (ρ : Env [.u32]) (h : Heap) (hist : History) (bound : ρ .here < 100) :
+    (checkBound.denote ρ).Triple Policy.unrestricted h hist
+      (fun r after events => r = ρ .here + 1 ∧ after = h ∧ events = hist) := by
+  unfold checkBound
+  fail_if_success (clear bound; sys_vcgen <;> grind)
+  sys_vcgen <;> grind
+
+def drain := sys% (n : UInt32) do
+  let mut i := n
+  while 0 < i decreasing i do
+    i := i - 1
+  return i
+
+example (ρ : Env [.u32]) (h : Heap) (hist : History) :
+    (drain.denote ρ).Triple Policy.unrestricted h hist
+      (fun r after events => r = 0 ∧ after = h ∧ events = hist) := by
+  unfold drain
+  fail_if_success (solve | sys_while (fun _ _ => True) decreasing (fun _ => 0) <;> grind)
+  sys_while (fun stop i => stop → i = 0) decreasing (fun i => i.toNat) <;> grind
+
 def findSmall := sys% (xs : Slice) do
   let n ← length xs
   for i in [:n] do

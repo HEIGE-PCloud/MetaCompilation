@@ -36,6 +36,13 @@ instance : WPMonad Sys Assertions EStack⟨⟩ where
   intro p h hist ok
   exact triple_ask ok
 
+@[spec] theorem check_spec (expected test : Bool) (Q : Unit → Assertions) :
+    ⦃fun p h hist => test = expected ∧ Q () p h hist⦄ check expected test ⦃Q⦄ := by
+  constructor
+  intro p h hist ok
+  rw [check, ite_eq_left ok.1]
+  exact triple_pure ok.2
+
 @[spec] theorem checkedDiv_spec (x y : UInt32) (Q : UInt32 → Assertions) :
     ⦃fun p h hist => y ≠ 0 ∧ Q (x / y) p h hist⦄ checkedDiv x y ⦃Q⦄ := by
   constructor
@@ -75,6 +82,48 @@ provided list model. Other obligations stay available to the caller. -/
 macro "sys_vcgen" " using " rep:term : tactic => `(tactic|
   (sys_vcgen
    all_goals try (sys_slice $rep <;> try sys_vcgen)))
+
+/-- Reduce a loop with a decreasing measure to a local progress obligation.
+The measure has to decrease on every back edge, including a continue.
+Breaking and returning allow arbitrary final state. -/
+theorem while_rule {α : Type} {n : Nat} {x : α} {h : Heap} {hist : History}
+    {body : Nat → Bool × α → Sys (Bool × α)} {p : Policy} {Q : Post (Bool × α)}
+    (I : Bool → α → Heap → History → Prop) (measure : α → Nat)
+    (init : I false x h hist ∧ measure x ≤ n)
+    (step : ∀ i, i < n → ∀ stop y heap events, I stop y heap events →
+      (body i (stop, y)).Triple p heap events fun z after log =>
+        I z.1 z.2 after log ∧ (z.1 = false → stop = false ∧ measure z.2 < measure y))
+    (done : ∀ stop y heap events, I stop y heap events →
+      (stop = false → measure y = 0) → Q (stop, y) heap events) :
+    ∃ inv, LoopVC body p n (false, x) h hist Q inv := by
+  refine ⟨fun i z heap events =>
+    I z.1 z.2 heap events ∧ (z.1 = false → measure z.2 + i ≤ n),
+    ⟨⟨init.1, fun _ => init.2⟩, ?_, ?_⟩⟩
+  · rintro i hi ⟨stop, y⟩ heap events ⟨inv, bound⟩
+    apply (step i hi stop y heap events inv).mono
+    rintro z _ _ ⟨inv', progress⟩
+    refine ⟨inv', fun live => ?_⟩
+    have ⟨before, lt⟩ := progress live
+    have := bound before
+    change measure y + i ≤ n at this
+    omega
+  · rintro ⟨stop, y⟩ heap events ⟨inv, bound⟩
+    apply done stop y heap events inv
+    intro live
+    have := bound live
+    change measure y + n ≤ n at this
+    omega
+
+/-- For loops preserving the heap and request history, supply just a
+value invariant and a natural-number measure. -/
+macro "sys_while " inv:term " decreasing " measure:term : tactic => `(tactic|
+  (sys_vcgen
+   refine MLIR.Sys.while_rule (fun stop y heap events =>
+     heap = _ ∧ events = _ ∧ ($inv : Bool → _ → Prop) stop y) $measure ⟨⟨rfl, rfl, ?_⟩, ?_⟩ ?_ ?_
+   all_goals first
+     | (rintro i hi stop y heap events ⟨he, ev, hI⟩; subst heap events; sys_vcgen)
+     | (rintro stop y heap events ⟨he, ev, hI⟩ hzero; subst heap events; sys_vcgen)
+     | skip))
 
 /-- Read-only left folds preserve the heap and history. The programmer
 supplies the mathematical prefix function, which determines the invariant. -/

@@ -303,6 +303,13 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
         Foreign.op, UInt32.ofBitVec_toBitVec, agree, Bind.bind, Except.bind]
       exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
     · cases ok
+  | check expected test =>
+    rw [eval] at ok
+    split at ok
+    · cases ok
+      rw [lower]
+      exact Expr.unit.lower_correct env k ρ vs h rep next
+    · cases ok
   | checkedDiv l r =>
     rw [eval] at ok
     split at ok

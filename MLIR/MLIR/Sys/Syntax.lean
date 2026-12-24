@@ -84,7 +84,7 @@ private meta def methodTerm (ctx : List Name) (e : Term) : MacroM Term := do
   let name := id.getId.replacePrefix root .anonymous
   let op := mkIdentFrom id name (canonical := true)
   match name with
-  | `width | `length | `read | `release | `free | `peek | `get | `write | `checkedDiv
+  | `width | `length | `read | `release | `free | `peek | `get | `write | `checkedDiv | `checkedRem
   | `set | `poke | `borrow | `borrowMut | `reborrow | `narrow => `($op $recv $args*)
   | _ => `($(mkIdent `call) $op $recv $args*)
 
@@ -120,6 +120,11 @@ private meta def actionTerm (ctx : List Name) (e : Term) : MacroM Term := do
     | `peek => return ← `(Program.peek $(← expression ctx x) $(← expression ctx y))
     | `get => return ← `(Program.get $(← expression ctx x) $(← expression ctx y))
     | `write => return ← `(Program.write $(← expression ctx x) $(← expression ctx y))
+    | `checkedRem =>
+      let dividend ← expression (.anonymous :: ctx) x
+      let divisor ← expression (.anonymous :: ctx) y
+      return ← `(Program.bind (Program.checkedDiv $(← expression ctx x) $(← expression ctx y))
+        (Program.ret (Expr.sub $dividend (Expr.mul (Expr.var Var.here) $divisor))))
     | `checkedDiv => return ← `(Program.checkedDiv $(← expression ctx x) $(← expression ctx y))
     | _ => pure ()
   | `($f:ident $s:term $i:term $x:term) =>
@@ -195,7 +200,7 @@ private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (de
   for e in projections.reverse do code ← `(Program.bind (Program.ret $e) $code)
   return code
 
--- A nested for intercepts break and continue. Return escapes every for
+-- A nested loop intercepts break and continue. Return escapes every loop
 -- up to the enclosing program, unless it belongs to a separate let RHS.
 private meta inductive Jump where
   | ret | stop | skip
@@ -204,7 +209,8 @@ private meta inductive Jump where
 private meta partial def exits (allPaths : Bool) (kind : Option Jump) (seq : DoSeq) : Bool :=
   (Parser.Term.getDoElems seq).any fun stmt =>
     match stmt with
-    | `(doElem| for $_:ident in $_:term do $body:doSeq) =>
+    | `(doElem| for $_:ident in $_:term do $body:doSeq)
+    | `(doElem| while $_:doIfProp decreasing $_:term do $body:doSeq) =>
       !allPaths && (kind.isNone || kind == some .ret) && exits false (some .ret) body
     | `(doElem| return $_:term) => kind.isNone || kind == some .ret
     | `(doElem| break) => kind.isNone || kind == some .stop
@@ -235,6 +241,23 @@ private meta def joinPlan (s : Scope) (next : Option Fallthrough) (arms : Array 
   return (some yieldVars, fun branch => do
     `(Program.bind $branch $(← unpack (s.push .anonymous) vars k)))
 
+private meta inductive LoopSource where
+  | range (id : Name) (count : Term)
+  | slice (id : Name) (value : Term)
+  | guarded (test measure : Term)
+
+private meta def loopSource (stmt : DoElem) : MacroM LoopSource := do
+  match stmt with
+  | `(doElem| for $id:ident in $range:term do $_:doSeq) =>
+    match range with
+    | `([:$n]) | `([0:$n]) => return .range id.getId n
+    | `($_:ident) => return .slice id.getId range
+    | _ => Macro.throwErrorAt range "expected a sys slice or a zero-based range"
+  | `(doElem| while $cond:doIfProp decreasing $m:term do $_:doSeq) =>
+    unless cond.raw[0].isNone do Macro.throwErrorAt cond "named sys conditions are unsupported"
+    return .guarded ⟨cond.raw[1]⟩ m
+  | _ => Macro.throwErrorAt stmt "expected a sys loop"
+
 private meta structure LoopExit where
   leave : Bool → Fallthrough
   answer : Scope → Term → MacroM Term
@@ -262,19 +285,25 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       let scope ← s.assign id
       `(Program.assign $(← variableRef ctx id) $rhs $(← bodyTerm scope flow loopExit rest))
     match stmt with
+    | `(doElem| assert $test:term) =>
+      sequence (← `(Program.check true $(← expression ctx test)))
     | `(doElem| do $inner:doSeq) =>
       sequence (← bodyTerm s.freeze none none (Parser.Term.getDoElems inner).toList)
-    | `(doElem| for $id:ident in $range:term do $body:doSeq) =>
-      let hasBreak := exits false (some .stop) body
+    | `(doElem| while $_:doIfProp do $_:doSeq) =>
+      Macro.throwErrorAt stmt "sys while needs a decreasing UInt32 measure"
+    | `(doElem| for $_:ident in $_:term do $body:doSeq)
+    | `(doElem| while $_:doIfProp decreasing $_:term do $body:doSeq) =>
+      let src ← loopSource stmt
+      let guarded := match src with | .guarded .. => true | _ => false
+      let hasBreak := guarded || exits false (some .stop) body
       let hasReturn := exits false (some .ret) body
       let withStop := hasBreak || hasReturn
       -- Only loops with both kinds of exit need a separate return tag.
       let tagged := hasReturn && hasBreak
       let headers := withStop.toNat + hasReturn.toNat + tagged.toNat
-      let bound? ← match range with
-        | `([:$n]) | `([0:$n]) => pure (some (← expression ctx n))
-        | `($_:ident) => pure none
-        | _ => Macro.throwErrorAt range "expected a sys slice or a zero-based range"
+      let bound? ← match src with
+        | .range _ n | .guarded _ n => pure (some (← expression ctx n))
+        | .slice .. => pure none
       let vars := s.mutableNames
       let outer := if bound?.isSome then s else s.push .anonymous
       let iter := (outer.push .anonymous).push .anonymous
@@ -291,16 +320,28 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       }
       let inside ← unpack iter vars (fun inner => do
         let stmts := (Parser.Term.getDoElems body).toList
-        if bound?.isSome then
+        match src with
+        | .guarded test measure =>
+          -- On fallthrough and continue, compare the updated locals to
+          -- their values at body entry. Ignore any shadowing declarations.
+          let progress := fun (stop : Bool) (out : Scope) => do
+            if stop then return ← exit.leave true out
+            let old ← expression (List.replicate (out.length - inner.length) .anonymous ++ inner.names) measure
+            let new ← expression (out.leave s).names measure
+            let check ← `(Program.check true (Expr.lt $new $old))
+            `(Program.bind $check $(← exit.leave false (out.push .anonymous)))
+          let code ← bodyTerm inner (some (progress false)) (some {exit with leave := progress}) stmts
+          `(Program.branch $(← expression inner.names test) $code $(← exit.leave true inner))
+        | .range id _ =>
           let locals := inner.map fun x =>
-            if x.slot == outer.length + 1 then {x with name := id.getId} else x
+            if x.slot == outer.length + 1 then {x with name := id} else x
           bodyTerm locals (some (exit.leave false)) (some exit) stmts
-        else
+        | .slice id range =>
           let mut v ← `(Var.here)
           for _ in vars do v ← `(Var.there $v)
           -- Slice iteration snapshots the descriptor at loop entry.
           let src ← expression (List.replicate (vars.length + 2) .anonymous ++ outer.names) range
-          let code ← bodyTerm (inner.push id.getId) (some (exit.leave false)) (some exit) stmts
+          let code ← bodyTerm (inner.push id) (some (exit.leave false)) (some exit) stmts
           `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1 headers
       -- A stopped iteration preserves the bundle and performs no further
       -- body effects, including the implicit load in slice iteration.
@@ -310,9 +351,20 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       else pure inside
       let count := bound?.getD (← `(Expr.var Var.here))
       let init ← carry false none outer
-      let after ← match next with
-        | none => `(Program.ret Expr.unit)
-        | some k => unpack (outer.push .anonymous) vars k 0 headers
+      let resume : Fallthrough := next.getD (fun _ => `(Program.ret Expr.unit))
+      let after ← match src with
+        | .guarded test _ =>
+          -- Reaching the initial measure is not permission to truncate
+          -- a loop. Unless we broke, the guard must now be false.
+          unpack (outer.push .anonymous) vars (fun out => do
+            let mut state ← `(Var.here)
+            for _ in vars do state ← `(Var.there $state)
+            let check ← `(Program.branch (Expr.fst (Expr.var $state)) (Program.ret Expr.unit)
+              (Program.check false $(← expression out.names test)))
+            `(Program.bind $check $(← resume (out.push .anonymous)))) 0 headers
+        | _ =>
+          if next.isNone then `(Program.ret Expr.unit)
+          else unpack (outer.push .anonymous) vars resume 0 headers
       let after ← if hasReturn then do
         let state ← `(Expr.var Var.here)
         let state ← if tagged then `(Expr.snd $state) else pure state
@@ -322,8 +374,9 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
         `(Program.branch (Expr.fst $state) $done $after)
       else pure after
       let loop ← `(Program.bind (Program.fold $count $init $inside) $after)
-      if bound?.isSome then return loop
-      `(Program.bind (Program.length $(← expression ctx range)) $loop)
+      if let .slice _ range := src then
+        return ← `(Program.bind (Program.length $(← expression ctx range)) $loop)
+      return loop
     | `(doElem| $f:ident $count:term $init:term fun $i:ident $acc:ident => do $body:doSeq) =>
       unless f.getId == `fold do Macro.throwErrorAt f "unsupported sys action"
       if i.getId == acc.getId then Macro.throwErrorAt acc "duplicate sys loop binder"
@@ -381,7 +434,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
         | none, none => `(Program.ret Expr.unit)
       finish (← `(Program.branch $test $left $right))
     | `(doElem| break) | `(doElem| continue) =>
-      let some exit := loopExit | Macro.throwErrorAt stmt "expected a sys for loop"
+      let some exit := loopExit | Macro.throwErrorAt stmt "expected a sys loop"
       unless rest.isEmpty do Macro.throwErrorAt stmt "unreachable statement after loop jump"
       let stop := match stmt with | `(doElem| break) => true | _ => false
       exit.leave stop s

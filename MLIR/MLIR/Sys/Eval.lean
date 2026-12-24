@@ -65,6 +65,8 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
     let reply := (handler hist req).val
     (⟨req, reply⟩ :: hist, if decl.model a b = some reply then .ok (reply, h)
       else .error .foreignContract)
+  | .check expected test =>
+    (hist, if test.eval ρ = expected then .ok ((), h) else .error .assertionFailed)
   | .checkedDiv x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
     else .ok (x.eval ρ / y.eval ρ, h))
 
@@ -160,6 +162,11 @@ theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler
     change (((if decl.model (x.eval ρ) (y.eval ρ) = some reply then _ else _) >>= k).observe
       (n + 1) h).run handler _ = _
     split <;> rfl
+  | check expected test =>
+    rw [denote, eval, Sys.check]
+    split
+    · exact Finishes.pure _
+    · exact Finishes.atomic _
   | checkedDiv x y =>
     rw [denote, eval, Sys.checkedDiv]
     split

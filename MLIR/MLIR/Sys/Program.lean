@@ -61,6 +61,11 @@ def Slice.release (s : Slice) : Sys Unit := atomic (Heap.dealloc s.size s.base)
 
 def Cell.free (p : Cell) : Sys Unit := atomic (Heap.dealloc 1 p.base)
 
+/-- Source assertions are obligations for every permitted execution.
+The compiler can erase them once it has the safety certificate. -/
+def check (expected test : Bool) : Sys Unit :=
+  if test = expected then pure () else atomic fun _ => .error .assertionFailed
+
 def checkedDiv (x y : UInt32) : Sys UInt32 :=
   if y = 0 then atomic fun _ => .error .divisionByZero else pure (x / y)
 
@@ -220,6 +225,7 @@ inductive Program : List Ty → Ty → Type where
   | rmw (kind : Atomic) (s : Expr Γ .slice) (i arg : Expr Γ .u32) : Program Γ .u32
   | dot4 (args : Args Γ DotArgs) : Program Γ .u32
   | foreign (decl : Foreign) (x y : Expr Γ .u32) : Program Γ .u32
+  | check (expected : Bool) (test : Expr Γ .bool) : Program Γ .unit
   | checkedDiv (x y : Expr Γ .u32) : Program Γ .u32
 
 def Program.free (c : Expr Γ .cell) : Program Γ .unit := .release (.singleton c)
@@ -259,6 +265,7 @@ def Program.denote (ρ : Env Γ) : Program Γ t → Sys (Value t)
   | .rmw kind s i x => atomic ((s.eval ρ).rmw kind (i.eval ρ) (x.eval ρ))
   | .dot4 args => atomic (Sys.dot4 (args.eval ρ))
   | .foreign decl x y => decl.invoke (x.eval ρ) (y.eval ρ)
+  | .check expected test => Sys.check expected (test.eval ρ)
   | .checkedDiv x y => Sys.checkedDiv (x.eval ρ) (y.eval ρ)
 
 end

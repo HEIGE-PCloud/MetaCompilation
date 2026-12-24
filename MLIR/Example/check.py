@@ -1,5 +1,6 @@
 """Compile and run the standalone examples, including boundary inputs."""
 
+from math import gcd
 from pathlib import Path
 import subprocess
 
@@ -22,7 +23,7 @@ def reject(binary, *args):
 
 
 def check(binary, args, expected, stdin=None):
-    result = subprocess.run([binary, *map(str, args)], input=stdin, stdout=subprocess.PIPE, check=True)
+    result = subprocess.run([binary, *map(str, args)], input=stdin, stdout=subprocess.PIPE, check=True, timeout=10)
     if result.stdout != f"{expected}\n".encode():
         raise AssertionError((binary.name, args, expected, result.stdout))
 
@@ -37,6 +38,14 @@ def main():
                  [2**32, 1], [0, 2**32], [1, "9" * 100]):
         reject(pages, *args)
     print("Pages passed")
+
+    euclid = build("Gcd")
+    if "scf.while" not in euclid.with_suffix(".mlir").read_text():
+        raise AssertionError("Euclid must stop as soon as the divisor reaches zero")
+    for x in (0, 1, 2, 1071, 1836311903, 2**32 - 1):
+        for y in (0, 1, 2, 462, 2971215073, 2**32 - 1):
+            check(euclid, [x, y], gcd(x, y))
+    print("Gcd passed")
 
     words = build("WordCount")
     check(words, ["one   two\tthree"], 3)

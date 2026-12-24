@@ -31,6 +31,24 @@ theorem mod_word {a : Nat} (h : a < 4294967296) : a % 4294967296 = a :=
   Nat.mod_eq_of_lt h
 
 scoped grind_pattern mod_word => a % 4294967296
+
+/-- Division followed by multiplication cannot overflow. This also
+identifies the unsigned remainder computed by Sys's checkedRem. -/
+theorem remainder_nat (a b : UInt32) :
+    (a - a / b * b).toNat = a.toNat % b.toNat := by
+  have le := Nat.div_mul_le_self a.toNat b.toNat
+  have prod : (a / b * b).toNat = a.toNat / b.toNat * b.toNat := by
+    rw [UInt32.toNat_mul, UInt32.toNat_div, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt le a.toNat_lt)]
+  rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (prod ▸ le)),
+    prod, Nat.mod_eq_sub_div_mul]
+
+theorem remainder_lt (a b : UInt32) (pos : 0 < b) :
+    a - a / b * b < b ∧ (a - a / b * b).toNat < b.toNat := by
+  rw [UInt32.lt_iff_toNat_lt, remainder_nat]
+  exact ⟨Nat.mod_lt _ (UInt32.lt_iff_toNat_lt.mp pos), Nat.mod_lt _ (UInt32.lt_iff_toNat_lt.mp pos)⟩
+
+scoped grind_pattern remainder_nat => (a - a / b * b).toNat
+scoped grind_pattern remainder_lt => a - a / b * b
 end WordBounds
 end
 

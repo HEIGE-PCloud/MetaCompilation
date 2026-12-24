@@ -184,6 +184,7 @@ def Program.wp (p : Policy) (ρ : Env Γ) (h : Heap) (hist : History) :
     let req := Request.foreign decl.symbol a b
     ∀ reply : UInt32, p.permits hist req reply →
       decl.model a b = some reply ∧ Q reply h (⟨req, reply⟩ :: hist)
+  | .check expected test, Q => test.eval ρ = expected ∧ Q () h hist
   | .checkedDiv x y, Q => y.eval ρ ≠ 0 ∧ Q (x.eval ρ / y.eval ρ) h hist
 
 private theorem Program.wp_consequence (code : Program Γ t) (p : Policy) (ρ : Env Γ) (h : Heap)
@@ -241,6 +242,9 @@ private theorem Program.wp_consequence (code : Program Γ t) (p : Policy) (ρ : 
     obtain ⟨agree, post⟩ := ok reply permitted
     rw [ite_eq_left agree]
     exact triple_pure (implies _ _ _ post)
+  case check expected test =>
+    rw [denote, Sys.check, ite_eq_left ok.1]
+    exact triple_pure (implies _ _ _ ok.2)
   case checkedDiv x y =>
     obtain ⟨nz, post⟩ := ok
     simp only [denote, Sys.checkedDiv, ite_eq_right nz]

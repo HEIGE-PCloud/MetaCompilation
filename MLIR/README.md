@@ -21,6 +21,7 @@ invocation. The [typed CLI](MLIR/Sys/CLI.lean) adds a trusted native MLIR
 
 ```sh
 ./MLIR/Example/run Pages 4097 4096
+./MLIR/Example/run Gcd 1071 462
 ./MLIR/Example/run WordCount "one  two three"
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
 ./MLIR/Example/run Decimal "1_024KiB"
@@ -96,10 +97,10 @@ The macro only looks up source variables and recognizes these forms.
 | Types | `Cell` (one word), `Slice` (contiguous words), `Window`, `WindowMut`, `UInt32`, `Bool`, `Unit`, products, `Sum`, `Option` and types with `Representation` |
 | Data | `make T.ctor args`, `field T.name x`, pairs, `fst`, `snd`, `some x`, `none T`, `inl`, `inr`, exhaustive `match` |
 | Expressions | Variables, 32-bit unsigned literals, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, unsigned `<`, word equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo 32 |
-| Statements | `let x := e`, `let x ← action`, sequenced actions, `if ... then ... else ...`, final action or `return e` |
-| Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `break`, `continue`, one-sided `if` and early returns |
+| Statements | `let x := e`, `let x ← action`, sequenced actions, `assert test`, `if ... then ... else ...`, final action or `return e` |
+| Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `while test decreasing measure do`, `break`, `continue`, one-sided `if` and early returns |
 | Calls | `call f x y`, `x.f y`, `foreign decl x y` |
-| Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `atomicOr s i x`, `atomicSwap s i x`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
+| Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `checkedRem x y`, `atomicOr s i x`, `atomicSwap s i x`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
 | Borrows | `borrow s start count`, `borrowMut s start count`, `narrow w start count`, `reborrow w start count`, `width w`, `peek w i`, `poke w i x` |
 
 For example, `return x * x` builds a multiplication node. Writing
@@ -187,6 +188,37 @@ inside a loop. General recursion remains open.
 preservation of the heap and history. Its invariant records whether the first
 match precedes the current index and, if so, where it occurred.
 
+A `while` takes a pure boolean guard and an unsigned word measure.
+[Euclid's algorithm](Example/Gcd.lean) uses the divisor as its measure.
+
+```lean
+def euclid := sys% (x : UInt32, y : UInt32) do
+  let mut a := x
+  let mut b := y
+  while 0 < b decreasing b do
+    let r ← checkedRem a b
+    a := b
+    b := r
+  return a
+```
+
+The initial measure bounds the number of body executions. Each fallthrough
+or `continue` must strictly decrease the measure. A `break` or `return`
+exits without this obligation. If the bound runs out without a jump,
+the guard must be false, including when the initial measure is zero.
+Violating either condition causes an `assertionFailed` fault in the
+source model. An explicit `assert test` has the same fault when its
+boolean is false. A source certificate rules these faults out, so the
+[lowering proof](MLIR/Sys/Compile.lean) permits erasing the checks.
+Use ordinary branching to handle invalid runtime input.
+
+The [`sys_while` tactic](MLIR/Sys/VCGen.lean) accepts a value invariant
+and a natural-number measure for loops preserving the heap and history.
+Its invariant takes a stop flag followed by the carried state. Mutable
+locals are bundled newest first. Use `while_rule` directly for an invariant
+that tracks memory or events. Native loops stop early. The reference
+interpreter still traverses the remaining fold count after a stop.
+
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
 program with arguments `x` and `y`. Primitives such as `s.set i v` use
 the same spelling. [PureFn](MLIR/Sys/Function.lean) packages a typed
@@ -262,7 +294,7 @@ slice with `@[grind →]`. A multi-pattern equates two lists only when both
 describe the same slice in the same heap. A prefix fold advances when its
 successor occurs and the index is in bounds. For arithmetic proofs,
 `open scoped MLIR.Sys.WordBounds` enables rules for guarded subtraction,
-zero tests, division bounds and reduction modulo 2^32. [Pages](Example/Pages.lean)
+zero tests, division bounds, unsigned remainders and reduction modulo 2^32. [Pages](Example/Pages.lean)
 uses `sys_vcgen` and `grind [needed]` to prove its natural-number specification.
 [WordCount](Example/WordCount.lean) and [Decimal](Example/Decimal.lean)
 use `sys_scan rep with scan` for read-only loops. This rule uses the
@@ -1212,6 +1244,7 @@ compilation guarantees.
 
 ### Phase 5 — Systems programming eDSL
 
+- [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
 - [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
 - [x] Provide a [proof-guided builder](MLIR/Sys/Builder.lean) alongside the separate program and proof interface.
@@ -1505,6 +1538,16 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### Decreasing while loops
+
+- [Interpreter tests](MLIR/Sys/FlowTests.lean) cover shadowed measures,
+  nested jumps, empty loops, stalled progress, exhaustion and failed assertions.
+  [Proof tests](MLIR/Sys/Tests.lean) reject a missing assertion precondition
+  and a constant progress measure.
+- [Gcd](Example/Gcd.lean) proves agreement with `Nat.gcd` and preservation
+  of the heap and history. The native checks compare 36 input pairs with
+  Python's `math.gcd`, including consecutive Fibonacci numbers and UINT32_MAX.
 
 ### First match and early return
 

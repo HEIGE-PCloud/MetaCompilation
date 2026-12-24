@@ -5,6 +5,8 @@ From the repository root, compile and run one file at a time.
 ```sh
 ./MLIR/Example/run Pages 4097 4096
 # 2
+./MLIR/Example/run Gcd 1071 462
+# 21
 ./MLIR/Example/run WordCount "one  two three"
 # 3
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
@@ -34,6 +36,7 @@ binary directly requires neither Lean nor MLIR.
 | File | Input and behavior |
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
+| [Gcd.lean](Gcd.lean) | Computes the greatest common divisor of two unsigned words in a verified decreasing while loop. |
 | [FirstLine.lean](FirstLine.lean) | Returns the byte index of the first line feed or the full length. The loop exits on a match. |
 | [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |

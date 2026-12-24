@@ -89,6 +89,7 @@ def Program.remap (σ : Renaming Γ Δ) : Program Γ t → Option (Program Δ t)
   | .rmw kind s i x => do return .rmw kind (← s.remap σ) (← i.remap σ) (← x.remap σ)
   | .dot4 args => do return .dot4 (← args.remap σ)
   | .foreign decl x y => do return .foreign decl (← x.remap σ) (← y.remap σ)
+  | .check expected test => do return .check expected (← test.remap σ)
   | .checkedDiv x y => do return .checkedDiv (← x.remap σ) (← y.remap σ)
 
 theorem Program.remap_supported {σ : Renaming Γ Δ} {x : Program Γ a} {y : Program Δ a}

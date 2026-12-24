@@ -371,6 +371,7 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
   | .foreign decl l r => l.lower env fun σ u =>
     r.lower (env.rename σ) fun τ v =>
       .letE decl.op ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
+  | .check _ _ => Expr.unit.lower env k
   | .checkedDiv l r => l.lower env fun σ u =>
     r.lower (env.rename σ) fun τ v =>
       .letE (Arith.binary .divu 32) ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
