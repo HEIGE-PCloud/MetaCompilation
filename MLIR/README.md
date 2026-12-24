@@ -13,7 +13,8 @@ It uses the repository's Lean toolchain and has no external Lean dependencies.
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
-invocation. The runner leaves a native binary, MLIR and LLVM IR under
+invocation. The [typed CLI](MLIR/Sys/CLI.lean) adds a trusted native MLIR
+`@main` that uses platform routines for I/O. The runner leaves a native binary, MLIR and LLVM IR under
 `.lake/build/Example/`.
 
 ```sh
@@ -1378,6 +1379,16 @@ all four measured sizes. The vector version remains opt-in.
   order and run independent threaded producer and consumer tests.
 
 ## Verification log
+
+### 2026-12-24 — Source proof automation and native entry points
+
+- The [VCGen adapter](MLIR/Sys/VCGen.lean) and `grind` prove `Pages`.
+  Regression tests cover a missing nonzero premise, unequal heaps, policy
+  replies, the loop rule and successful atomic operations.
+- `python3 MLIR/Example/check.py` confirmed `@main` in each MLIR and LLVM
+  module and ran the binaries without a C driver. Cases include invalid
+  numbers and arities, byte lengths around 4096, embedded NUL, high bytes,
+  a stream over 1 MiB, empty slices and wrapping arithmetic.
 
 ### 2026-12-24 — Standalone native examples
 

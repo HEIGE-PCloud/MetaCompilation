@@ -7,7 +7,18 @@ import subprocess
 def build(name):
     source = Path(__file__).resolve().parent / (name + ".lean")
     path = subprocess.check_output([source.parent / "run", "--build-only", source], text=True)
-    return Path(path.strip())
+    binary = Path(path.strip())
+    if "func.func @main(" not in binary.with_suffix(".mlir").read_text():
+        raise AssertionError(f"{name} did not emit a native entry point")
+    if "define i32 @main(" not in binary.with_suffix(".ll").read_text():
+        raise AssertionError(f"{name} lost main during lowering")
+    return binary
+
+
+def reject(binary, *args):
+    result = subprocess.run([binary, *map(str, args)], capture_output=True)
+    if result.returncode != 2 or result.stdout or not result.stderr:
+        raise AssertionError((binary.name, args, result))
 
 
 def check(binary, args, expected, stdin=None):
@@ -21,9 +32,10 @@ def main():
     for n in (0, 1, 4095, 4096, 4097, 2**32 - 1):
         for size in (0, 1, 2, 4096, 2**32 - 1):
             check(pages, [n, size], (n + size - 1) // size if size else 0)
-    for args in ([], ["-1", 4], ["3.5", 4], [2**32, 1]):
-        if subprocess.run([pages, *map(str, args)], capture_output=True).returncode != 2:
-            raise AssertionError(("Pages should reject", args))
+    check(pages, ["0000000000000000000017", "008"], 3)
+    for args in ([], [1], [1, 2, 3], ["", 1], ["-1", 4], ["3.5", 4], [" 1", 1],
+                 [2**32, 1], [0, 2**32], [1, "9" * 100]):
+        reject(pages, *args)
     print("Pages passed")
 
     words = build("WordCount")
@@ -32,9 +44,14 @@ def main():
     check(words, [], 0, b"")
     check(words, [], 4, "café\t世界\none\0two".encode())
     check(words, [], 5000, b"  x\n" * 5000)
+    for n in (4095, 4096, 4097, 8192, 2**20 + 1):
+        check(words, [], 2, b"x" * (n - 2) + b"\0\xff")
+    reject(words, "one", "two")
     print("WordCount passed")
 
     scan = build("PrefixSum")
+    reject(scan, 1, 2, "3x")
+    reject(scan, 2**32)
     for xs in ([], [7], [3, 1, 4, 1, 5], [2**32 - 1, 1, 42], list(range(300))):
         total = 0
         expected = []

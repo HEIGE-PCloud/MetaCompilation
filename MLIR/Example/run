@@ -3,7 +3,6 @@
 
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -30,23 +29,13 @@ def toolchain():
 
 def build(source):
     # Build only the support modules used by these examples.
-    subprocess.run(["lake", "-q", "build", "MLIR.Sys.Syntax", "MLIR.Sys.Compile",
+    subprocess.run(["lake", "-q", "build", "MLIR.Sys.Syntax", "MLIR.Sys.CLI",
                     "MLIR.Sys.Automation", "MLIR.Sys.VCGen"], cwd=root, stdout=sys.stderr, check=True)
     emit = subprocess.run(["lake", "env", "lean", "-DwarningAsError=true", "--run", source],
                           cwd=root, stdout=subprocess.PIPE)
     if emit.returncode:
         sys.stderr.buffer.write(emit.stdout)
         sys.exit(emit.returncode)
-    # The C driver implements exactly these three native calling conventions.
-    signatures = {
-        b"sys_pair": rb"\(%v\d+: i32, %v\d+: i32\) -> i32",
-        b"sys_text": rb"\(%v\d+: memref<\?xi32>\) -> i32",
-        b"sys_inplace": rb"\(%v\d+: memref<\?xi32>\)",
-    }
-    entry = re.search(rb"^  func\.func @(\w+)(.*) \{$", emit.stdout, re.MULTILINE)
-    if (not entry or entry[1] not in signatures or not re.fullmatch(signatures[entry[1]], entry[2])
-            or not emit.stdout.startswith(b"// Required index width: 64\n")):
-        sys.exit("Expected a 64-bit sys_pair, sys_text or sys_inplace entry point. See README.md.")
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         directory = Path(tmp)
@@ -57,8 +46,8 @@ def build(source):
         lowered = subprocess.check_output(["mlir-opt", "--convert-scf-to-cf", "--convert-to-llvm",
                                            "--reconcile-unrealized-casts", mlir])
         subprocess.run(["mlir-translate", "--mlir-to-llvmir", "-o", llvm], input=lowered, check=True)
-        subprocess.run(["clang", "-O2", "-Wno-override-module", "-D" + entry[1].decode().upper(),
-                        llvm, here / "driver.c", "-o", executable], check=True)
+        subprocess.run(["clang", "-O2", "-Wno-override-module", llvm,
+                        "-o", executable], check=True)
         for artifact in (mlir, llvm, executable):
             artifact.replace(out / artifact.name)
     return out / executable.name

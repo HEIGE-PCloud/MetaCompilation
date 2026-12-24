@@ -1,5 +1,5 @@
 import MLIR.Sys.Syntax
-import MLIR.Sys.Compile
+import MLIR.Sys.CLI
 import MLIR.Sys.Automation
 
 /-! Run with `./MLIR/Example/run WordCount "one  two three"` or pipe text to the binary.
@@ -46,4 +46,4 @@ def spec : Contract wordCount Policy.unrestricted where
       grind
 
 def main : IO Unit :=
-  IO.println ((Sys.compile .p64 spec.certify).target.emit "sys_text")
+  IO.println (CLI.text (Sys.compile .p64 spec.certify))

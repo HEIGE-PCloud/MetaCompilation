@@ -1,5 +1,5 @@
 import MLIR.Sys.Syntax
-import MLIR.Sys.Compile
+import MLIR.Sys.CLI
 import MLIR.Sys.Automation
 import MLIR.Sys.VCGen
 
@@ -30,4 +30,4 @@ def spec : Contract pages Policy.unrestricted where
     sys_vcgen <;> grind [needed]
 
 def main : IO Unit :=
-  IO.println ((Sys.compile .p64 spec.certify).target.emit "sys_pair")
+  IO.println (CLI.pair (Sys.compile .p64 spec.certify))

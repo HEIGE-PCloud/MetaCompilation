@@ -115,12 +115,19 @@ structure Verified (P : Pre t I σ) (O : Ctx) where
 
 /-- The exported entry is certified for P. Internal functions are only
 reachable through calls whose evaluation is included in that proof. -/
-def Verified.emit {P : Pre t I σ} (f : Verified P O) (name : String)
+def Verified.emitDefs {P : Pre t I σ} (f : Verified P O) (name : String)
     (_valid : (validName name && !("sys_import_".toList.isPrefixOf name.toList)) = true := by decide) : String :=
   let (entry, state) := (f.code.render name false).run {}
   let decls := state.imports.reverse.map fun name =>
     "  func.func private @" ++ name ++ "(i32, i32) -> i32\n"
-  s!"// Required index width: {t.bits}\n" ++ "module {\n" ++ String.join decls ++ String.join state.functions.reverse ++ entry ++ "}\n"
+  String.join decls ++ String.join state.functions.reverse ++ entry
+
+def emitModule (t : Target) (defs : String) : String :=
+  s!"// Required index width: {t.bits}\n" ++ "module {\n" ++ defs ++ "}\n"
+
+def Verified.emit {P : Pre t I σ} (f : Verified P O) (name : String)
+    (valid : (validName name && !("sys_import_".toList.isPrefixOf name.toList)) = true := by decide) : String :=
+  emitModule t (f.emitDefs name valid)
 
 end
 end MLIR.SSA

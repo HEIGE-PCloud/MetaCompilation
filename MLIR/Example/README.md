@@ -40,18 +40,29 @@ overflow check try `./MLIR/Example/run PrefixSum 4294967295 1 42`.
 
 The [launcher](run) uses Lake to build the Sys dependencies. It asks Lean
 to check the selected file with warnings treated as errors. Its `main`
-emits a certified entry point. The launcher lowers MLIR with `mlir-opt`,
+emits one module containing the certified function and a native `@main`.
+The launcher lowers MLIR with `mlir-opt`,
 translates to LLVM IR with `mlir-translate`, and links a native executable
-using Clang. The [C driver](driver.c) handles argument parsing, buffer
-allocation and printing. The algorithm runs in the compiled Sys function.
+using Clang. The [MLIR entry points](../MLIR/Sys/CLI/Runtime.lean) handle
+argument parsing, buffers and printing. No C driver or Lean runtime is linked.
+They call platform routines for I/O, allocation, string length and exit.
+Invalid input exits with status 2. A failed stdin read exits with status 1.
 
 The source contract covers the algorithm under its input assumptions.
-The driver, printer and downstream toolchain remain trusted. These examples
-use a 64-bit host and 64-bit indices. You need Python 3, Lake and Clang.
+The native adapter, platform routines, printer and downstream toolchain
+remain trusted. These examples use a 64-bit POSIX host and 64-bit indices.
+You need Python 3, Lake and Clang.
 Install MLIR 21 on PATH, set `MLIR_BIN` to its bin directory, or let the
 launcher use `nix shell nixpkgs#llvmPackages.mlir` when Nix is available.
 
-To add another example, copy a Lean file, keep the same argument and
-result types for its exported symbol, and replace the program and its proof.
-The launcher checks the exported signature against the driver before linking.
+To add an example, choose a [typed entry point](../MLIR/Sys/CLI.lean).
+`CLI.pair` accepts two words and returns a word. `CLI.text` takes a slice of
+zero-extended bytes and returns a word. `CLI.inplace` takes a slice of
+words and returns unit. Lean checks the signature and precondition at the
+call site. Pair functions must accept every input and slice functions must
+accept every initialized slice. Each program supplies its own postcondition.
+
+[Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
+`grind [needed]` to solve them. The loop examples give invariants to
+`sys_loop` and use `grind` for the arithmetic and list reasoning.
 Run `python3 MLIR/Example/check.py` to rebuild and test all three examples.

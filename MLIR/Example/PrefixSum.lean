@@ -1,5 +1,5 @@
 import MLIR.Sys.Syntax
-import MLIR.Sys.Compile
+import MLIR.Sys.CLI
 import MLIR.Sys.Automation
 
 /-! Run with `./MLIR/Example/run PrefixSum 3 1 4 1 5` to get `3 4 8 9 14`. -/
@@ -43,4 +43,4 @@ def spec : Contract prefixSum Policy.unrestricted where
       grind
 
 def main : IO Unit :=
-  IO.println ((Sys.compile .p64 spec.certify).target.emit "sys_inplace")
+  IO.println (CLI.inplace (Sys.compile .p64 spec.certify))
