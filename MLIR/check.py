@@ -108,6 +108,44 @@ def check_matrix(fn, example):
         check(list(dst), [sentinel, *expected, sentinel])
 
 
+def check_transpose(root, emitter, tmp):
+    # Device verification and code generation do not need a GPU driver.
+    ir = subprocess.check_output([emitter, "gpuTranspose"])
+    check(ir.count(b"gpu.barrier"), 1)
+    check(ir.count(b"known_block_size = array<i32: 16, 16, 1>"), 1)
+    pipeline = ("builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-nvvm,"
+                "reconcile-unrealized-casts),nvvm-attach-target{chip=sm_80},"
+                "gpu-module-to-binary{format=assembly})")
+    ptx = subprocess.check_output(["mlir-opt", "--pass-pipeline=" + pipeline], input=ir)
+    check(b".entry transpose(" in ptx, True)
+    # Check the instruction sequence, independent of PTX register names.
+    position = 0
+    for op in (b"ld.global.", b"st.shared.", b"bar.sync", b"ld.shared.", b"st.global."):
+        position = ptx.index(op, position) + len(op)
+
+    fn = build_native(root, emitter, tmp, "sysTranspose", "sys_transpose").sys_transpose
+    scalar = build_native(root, emitter, tmp, "sysTransposeScalar",
+                          "sys_transpose_scalar").sys_transpose_scalar
+    word, index = c.c_uint32, c.c_uint64
+    fn.argtypes = ([c.POINTER(word)] * 2 + [index] * 3) * 2 + [index, index]
+    fn.restype = None
+    scalar.argtypes = fn.argtypes[:-2] + [word, word]
+    scalar.restype = None
+    for rows in (0, 1, 2, 15, 16, 17, 31, 32, 35):
+        for cols in (0, 1, 3, 15, 16, 17, 32, 49):
+            n = rows * cols
+            raw = [(i * 2654435761 + 7) % 2**32 for i in range(n)]
+            src = (word * n)(*raw)
+            for transpose in (scalar, fn):
+                dst = (word * (n + 2))(*([0xDEADBEEF] * (n + 2)))
+                ptr = c.cast(c.byref(dst, c.sizeof(word)), c.POINTER(word))
+                transpose(src, src, 0, n, 1, ptr, ptr, 0, n, 1, rows, cols)
+                expected = [raw[i * cols + j] for j in range(cols) for i in range(rows)]
+                check(list(dst), [0xDEADBEEF, *expected, 0xDEADBEEF])
+                check(list(src), raw)
+    print("transpose (PTX generation and 72 CPU shapes) passed")
+
+
 def check_queue(root, emitter, tmp, suffix):
     """Exercise two separate native callers. ctypes.CDLL releases the GIL on each call."""
     word = c.c_uint32
@@ -191,6 +229,7 @@ def main():
     updates = [tuple(map(int, row.split())) for row in rows]
     check(len(updates), 1192)
     with tempfile.TemporaryDirectory() as tmp:
+        check_transpose(root, emitter, tmp)
         for suffix in ("", "32"):
             check_queue(root, emitter, tmp, suffix)
         for example, name in [

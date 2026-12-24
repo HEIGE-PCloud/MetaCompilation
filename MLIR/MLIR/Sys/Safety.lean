@@ -106,6 +106,16 @@ theorem Contract.use (spec : Contract code p) (pre : spec.pre ρ h hist)
     (code.denote ρ).Triple p h hist Q :=
   (spec.correct ρ h hist pre).mono next
 
+/-- Hide input snapshots at the ABI while retaining the exact relation
+between the initial heap, return value and final heap. -/
+def Contract.snapshots {code : Program Γ a} (spec : α → Contract code p) : Contract code p where
+  pre := fun ρ h hist => ∃ x, (spec x).pre ρ h hist
+  post := fun ρ h hist y h' hist' =>
+    ∃ x, (spec x).pre ρ h hist ∧ (spec x).post ρ h hist y h' hist'
+  correct := by
+    rintro ρ h hist ⟨x, pre⟩
+    exact ((spec x).correct ρ h hist pre).mono fun _ _ _ post => ⟨x, pre, post⟩
+
 /-- A loop invariant relates the next index, carried value, heap and
 history. The remaining iteration count decreases at every step. -/
 structure LoopVC (body : Nat → α → Sys α) (p : Policy) (n : Nat) (x : α)

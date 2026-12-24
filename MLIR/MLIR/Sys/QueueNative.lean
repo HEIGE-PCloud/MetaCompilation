@@ -127,21 +127,11 @@ the unbounded protocol counter, including the wrap back to slot zero. -/
 theorem advance_cursor (k n : Nat) :
     (k % n + 1) % n = (k + 1) % n := Nat.mod_add_mod _ _ _
 
-/-- Hide input snapshots at the ABI while retaining the exact relation
-between the initial heap, return value and final heap. -/
-def snapshots {code : Program Γ a} (spec : α → Contract code p) : Contract code p where
-  pre := fun ρ h hist => ∃ x, (spec x).pre ρ h hist
-  post := fun ρ h hist y h' hist' =>
-    ∃ x, (spec x).pre ρ h hist ∧ (spec x).post ρ h hist y h' hist'
-  correct := by
-    rintro ρ h hist ⟨x, pre⟩
-    exact ((spec x).correct ρ h hist pre).mono fun _ _ _ post => ⟨x, pre, post⟩
-
 def pushCompiled (t : SSA.Target) :=
-  Sys.compile t (snapshots (fun pair : List UInt32 × List UInt32 => pushSpec pair.1 pair.2)).certify
+  Sys.compile t (Contract.snapshots (fun pair : List UInt32 × List UInt32 => pushSpec pair.1 pair.2)).certify
 
 def popCompiled (t : SSA.Target) :=
-  Sys.compile t (snapshots (fun triple : List UInt32 × List UInt32 × UInt32 =>
+  Sys.compile t (Contract.snapshots (fun triple : List UInt32 × List UInt32 × UInt32 =>
     popSpec triple.1 triple.2.1 triple.2.2)).certify
 
 def advanceCompiled (t : SSA.Target) := Sys.compile t advanceSpec.certify

@@ -9,7 +9,7 @@ The verified compiler supports [typed Sys programs](#the-sys-language), folds ov
 [in-place pair updates](#in-place-reversal) and [byte transfers](#byte-transfers).
 It uses the repository's Lean toolchain and has no external Lean dependencies.
 
-**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue complete for the SPSC protocol · M12 GPU transpose in progress.**
+**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue complete for the SPSC protocol · M12 tiled transpose implemented.**
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
@@ -1185,7 +1185,7 @@ compilation guarantees.
 ### Phase 8 — Further research
 
 - [x] **Concurrency, first protocol.** Model acquire-release flag handoff and prove bounded single-producer/single-consumer attempts. General weak memory and multi-producer queues remain future work.
-- [ ] **GPU programming.** Verify indexing, shared memory, barriers, tiling and parallel transformations.
+- [x] **GPU programming, tiled transpose.** Verify indexing, shared memory, barrier placement, tiling and equivalence to the scalar result.
 - [ ] **Operating systems.** Explore virtual memory, interrupts, device access, privileged instructions and long-running services.
 - [ ] **Agent-generated compilers.** Let agents propose representations, compilers and optimizations. Check proofs against the original specification before benchmarking candidates.
 
@@ -1209,7 +1209,7 @@ baseline. A milestone can draw on more than one phase.
 | M9 | Complete | [Stack allocator](MLIR/Sys/Arena.lean) | Raw storage and abstraction boundaries |
 | M10 | Complete | [Matrix multiplication](MLIR/Sys/Matrix.lean) | Specialization, optimization and vectorization |
 | M11 | Complete | [Concurrent queue](MLIR/Sys/QueueNative.lean) | Atomics and concurrent ownership |
-| M12 | In progress | GPU matrix transpose | Parallel indexing, race freedom and synchronization |
+| M12 | Complete | [GPU matrix transpose](MLIR/Sys/Transpose.lean) | Parallel indexing, race freedom and synchronization |
 
 ### M1 acceptance criteria
 
@@ -1398,12 +1398,39 @@ A general concurrent compiler refinement and LLVM weak-memory proof are open.
 
 ### M12 acceptance criteria
 
-- [ ] Specify a rectangular transpose and a tiled implementation with edge tiles.
-- [ ] Prove input and output bounds, unique writers, shared-memory initialization,
+- [x] Specify a rectangular transpose and a tiled implementation with edge tiles.
+- [x] Prove input and output bounds, unique writers, shared-memory initialization,
   uniform barrier participation and agreement with the sequential result.
-- [ ] Emit and check a GPU kernel and independently execute the tiled algorithm.
+- [x] Emit and check a GPU kernel and independently execute the tiled algorithm.
+
+[Transpose](MLIR/Sys/Transpose.lean) specifies the scalar Sys program and
+proves agreement of any certified tile with its output matrix. The [tile
+model](MLIR/Sys/GPU.lean) fixes two passes separated by one unconditional
+barrier. Each active writer reads a location initialized by the corresponding
+lane in the first pass. Both the input and output may have partial edge
+tiles. The [emitter](MLIR/Sys/GPUEmit.lean) renders the same axis selections
+to GPU workgroups or a serial schedule. Rendering is trusted.
+
+For an m by n matrix, provide two separate contiguous buffers of m*n words
+and 64-bit indices. Require m, n and m*n to fit in 32 bits. Skip an empty
+launch. Otherwise dispatch 16 by 16 threads per block with grid dimensions
+ceil(n/16) by ceil(m/16), subject to device limits. The caller manages
+device memory and launching. Generate the kernel with
+
+```sh
+lake build mlirExample
+.lake/build/bin/mlirExample gpuTranspose | mlir-opt
+```
 
 ## Verification log
+
+### 2026-12-24 — Tiled transpose
+
+- `python3 MLIR/check.py` generated PTX for sm_80 and checked its global
+  load, shared store, barrier, shared load and global store. It ran both
+  the scalar Sys function and the serial tile schedule against independent
+  expected results for 72 rectangular shapes. Input preservation and output
+  guards passed. No NVIDIA hardware was used.
 
 ### 2026-12-24 — SPSC queue
 
