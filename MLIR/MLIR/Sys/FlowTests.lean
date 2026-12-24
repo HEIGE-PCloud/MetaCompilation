@@ -151,4 +151,23 @@ def skipFault := sys% () do
     break
     let x := 1
 
+-- Stop recognition checks both the tested variable and the returned state.
+-- A similar-looking flag or a different payload must not end a loop.
+abbrev Control := Ty.prod .bool .u32
+abbrev LoopBody := Program [.u32, Control, Control] Control
+def state : Expr [.u32, Control, Control] Control := .var (.there .here)
+def other : Expr [.u32, Control, Control] Control := .var (.there (.there .here))
+def stopped (body : LoopBody) : Bool :=
+  body.stop.test (t := .p64) (encode .p64 (a := Control) (true, 7))
+
+#guard stopped (.branch (.fst state) (.ret state) (.ret other))
+#guard !stopped (.branch (.fst other) (.ret state) (.ret other))
+#guard !stopped (.branch (.fst state) (.ret other) (.ret state))
+
+-- An inert branch permits stopping even when the skipped body would fault.
+#guard match SSA.Range.iterate (a := .prod SSA.flag SSA.word) (t := .p32)
+    .first (fun _ _ => .error .divisionByZero) (2^32 - 1) 0 ᵖ[(1, 7)] #[] with
+  | .ok (ᵖ[(_, v)], _) => v == 7
+  | .error _ => false
+
 end MLIR.Sys.FlowTests

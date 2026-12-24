@@ -50,6 +50,8 @@ def main():
     print("WordCount passed")
 
     decimal = build("Decimal")
+    if "scf.while" not in decimal.with_suffix(".mlir").read_text():
+        raise AssertionError("Decimal must stop the native loop at the first non-digit")
     for value, expected in [("", 0), ("___", 0), ("1_024KiB", 1024), ("_12__3_4", 1234),
                             ("/123", 0), ("9:87", 9), ("4294967296", 0), ("4294967297", 1)]:
         check(decimal, [value], expected)

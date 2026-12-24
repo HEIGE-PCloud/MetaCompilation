@@ -20,11 +20,18 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
     (initial : Fits t (a := a) x)
     (ok : evalFold (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
       remaining i x h hist = (hist', .ok (y, h'))) :
-    Range.iterate (Range.region (body.lower (Locals.iter env) yieldValue) (Range.bounds n vs))
+    Range.iterate body.stop (Range.region (body.lower (Locals.iter env) yieldValue) (Range.bounds n vs))
       remaining i ᵖ[encode t (a := a) x] h = .ok (ᵖ[encode t (a := a) y], h') := by
   induction remaining generalizing i x h hist with
   | zero => rw [evalFold] at ok; cases ok; rfl
   | succ rest ih =>
+    rw [Range.iterate]
+    by_cases stopped : body.stop.test (t := t) (encode t (a := a) x) = true
+    · rw [body.stop_rest x stopped] at ok
+      cases ok
+      simp only [Pack.get, stopped, ite_true]
+      rfl
+    simp only [Pack.get, stopped]
     rw [evalFold] at ok
     cases e : body.eval handler (Env.iter ρ i x) h hist with
     | mk mid result =>
@@ -34,7 +41,6 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
       have done := step i x h hist z heap mid initial e
       have exact64 : (BitVec.ofNat 64 i).toNat = i := by
         rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-      rw [Range.iterate]
       simp only [Range.region, SSA.Block.letE, SSA.Block.eval, Range.narrow, SSA.Op.simple,
         Pack.select, Pack.append, Pack.get, exact64, Bind.bind, Except.bind, done]
       exact ih (i + 1) (by omega) (body.fits support (Env.Fits.iter fit i initial) e) ok
@@ -89,7 +95,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     have len : (zs.get (τ n)).toNat = (count.eval ρ).toNat := by
       rw [keep' n, countVal]; rfl
     rw [← len, ← initVal] at run
-    rw [Range.eval_loop _ _ _ _ _ _ run]
+    rw [Range.eval_loop _ _ _ _ _ _ _ run]
     exact next (fun j => there (there (there (there (τ (σ j)))))) here _
       (fun j => (keep' (σ j)).trans (keep j)) rfl
   | switch tag l r il ir =>

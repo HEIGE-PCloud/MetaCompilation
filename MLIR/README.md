@@ -167,7 +167,12 @@ rest of the current iteration or `break` to leave the innermost loop.
 [Decimal](Example/Decimal.lean) demonstrates both. Assignments before a
 jump survive. A loop containing `break` carries a stop flag and bypasses
 the entire body, including the implicit slice load, on subsequent iterations.
-The bounded fold still advances its counter. An early function return
+The source fold still advances its counter. The [verified lowering](MLIR/Sys/Lower.lean)
+recognizes the branch that returns the unchanged loop state when the stop
+flag is set. A [simulation proof](MLIR/Sys/Compile.lean) shows that all
+remaining source iterations preserve the state, heap and history. This
+allows the [native loop](MLIR/SSA/Range.lean) to use `scf.while` and exit
+immediately. Ordinary counted loops keep `scf.for`. An early function return
 from inside a loop and general recursion remain open.
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
@@ -1488,6 +1493,13 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### Verified early loop termination
+
+- The Decimal native test checks for `scf.while`. The [flow tests](MLIR/Sys/FlowTests.lean)
+  check that a different condition or a different returned value prevents
+  early termination. They also exercise a stopped loop with a UINT32_MAX
+  bound and a body that would fault if reached.
 
 ### 2026-12-24 — Read-only scan proofs
 

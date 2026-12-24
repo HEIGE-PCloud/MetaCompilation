@@ -272,6 +272,36 @@ def Foreign.op (f : Foreign) : SSA.Op t [word, word] [word] 0 where
       modify fun st => {st with imports := f.symbol :: st.imports}
     return "func.call @" ++ f.symbol ++ "(" ++ x ++ ", " ++ y ++ ") : (i32, i32) -> i32"
 
+structure Program.StopInfo {a : Ty} (body : Program (.u32 :: a :: Γ) a) where
+  test : Range.Stop a.lower
+  inert : ∀ {t : SSA.Target} (x : Value a),
+    test.test (t := t) (encode t (a := a) x) = true →
+    ∀ {p : Policy} (handler : p.Handler) (ρ : Env Γ) (i : Nat) (h : Heap) (hist : History),
+      body.eval handler (Env.iter ρ i x) h hist = (hist, .ok (x,h))
+
+/-- Short circuit exactly the guarded identity used by loop exits. Returning
+the previous state alone is insufficient if doing so also has effects. -/
+def Program.stopInfo : {a : Ty} → (body : Program (.u32 :: a :: Γ) a) → StopInfo body
+  | .prod .bool _, .branch (.fst (.var (.there .here))) (.ret (.var (.there .here))) _ =>
+    ⟨.first, by
+      intro t x stopped p handler ρ i h hist
+      simp [Range.Stop.test, encode] at stopped
+      simp [eval, Expr.eval, Env.iter, Env.push, stopped]⟩
+  | _, _ => ⟨.never, by intro t x stopped; contradiction⟩
+
+abbrev Program.stop (body : Program (.u32 :: a :: Γ) a) := body.stopInfo.test
+
+theorem Program.stop_rest {a : Ty} (body : Program (.u32 :: a :: Γ) a)
+    (x : Value a) (stopped : body.stop.test (t := t) (encode t (a := a) x) = true)
+    {p : Policy} (handler : p.Handler) (ρ : Env Γ) (n i : Nat) (h : Heap) (hist : History) :
+    evalFold (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
+      n i x h hist = (hist, .ok (x, h)) := by
+  induction n generalizing i with
+  | zero => rfl
+  | succ n ih =>
+    rw [evalFold, body.stopInfo.inert x stopped]
+    exact ih _
+
 def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) :
     SSA.Block t Δ O :=
   match code with
@@ -284,7 +314,7 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
       (k there here)
   | .fold count init body => count.lower env fun σ n =>
     init.lower (env.rename σ) fun τ x =>
-      Range.loop (τ n) x
+      Range.loop body.stop (τ n) x
         (body.lower (Locals.iter (Locals.rename (env.rename σ) τ)) yieldValue)
         (k (fun v => there (there (there (there (τ (σ v)))))) here)
   | .switch tag left right => (Expr.eq tag (.const 0)).lower env fun σ v =>
