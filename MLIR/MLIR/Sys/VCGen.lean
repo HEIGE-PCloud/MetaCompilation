@@ -1,6 +1,6 @@
 module
 
-public import MLIR.Sys.Safety
+public import MLIR.Sys.Automation
 public import Std.WP
 public import Std.Tactic.Do
 
@@ -69,6 +69,36 @@ macro "sys_vcgen" : tactic => `(tactic|
        vcgen
    all_goals try cases ‹AtState _ _ _ _ _ _›
    all_goals simp (config := {failIfUnchanged := false})))
+
+/-- Resume VC generation after resolving a length or load with the
+provided list model. Other obligations stay available to the caller. -/
+macro "sys_vcgen" " using " rep:term : tactic => `(tactic|
+  (sys_vcgen
+   all_goals try (sys_slice $rep <;> try sys_vcgen)))
+
+/-- Read-only left folds preserve the heap and history. The programmer
+supplies the mathematical prefix function, which determines the invariant. -/
+theorem scan_rule {s : Slice} {h : Heap} {xs : List UInt32}
+    (rep : s.Models h xs) (scan : List UInt32 → α)
+    {body : Nat → α → Sys α} {p : Policy} {x : α} {hist : History} {Q : Post α}
+    (init : x = scan [])
+    (step : ∀ i, i < s.size.toNat →
+      (body i (scan (xs.take i))).Triple p h hist
+        (fun y heap events => heap = h ∧ events = hist ∧ y = scan (xs.take (i + 1))))
+    (done : Q (scan xs) h hist) :
+    ∃ inv, LoopVC body p s.size.toNat x h hist Q inv := by
+  refine ⟨fun i y heap events =>
+    heap = h ∧ events = hist ∧ y = scan (xs.take i), ⟨⟨rfl, rfl, init⟩, ?_, ?_⟩⟩
+  · rintro i hi _ _ _ ⟨rfl, rfl, rfl⟩
+    exact step i hi
+  · rintro _ _ _ ⟨rfl, rfl, rfl⟩
+    rwa [rep.1, List.take_length]
+
+macro "sys_scan " rep:term " with " f:term : tactic => `(tactic|
+  (sys_vcgen using $rep
+   refine MLIR.Sys.scan_rule $rep $f rfl ?_ (by grind)
+   intro i hi
+   sys_vcgen using $rep))
 
 end
 end MLIR.Sys

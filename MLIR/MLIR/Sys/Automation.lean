@@ -52,6 +52,7 @@ macro "sys_slice " rep:term : tactic => `(tactic|
    | refine ⟨_, _, ($rep).length, ?_⟩
    | refine ⟨_, _, ($rep).loadAt _ (by grind), ?_⟩
    | refine ($rep).storeAt_wp _ _ (by grind) ?_
+   | (refine ⟨(), ?_⟩; refine ($rep).storeAt_wp _ _ (by grind) ?_)
    | refine ⟨_, _, ($rep).load _ ?_, ?_⟩
    | refine ⟨_, ($rep).load _ ?_⟩
    | refine ⟨_, _, ($rep).load _ ?_⟩

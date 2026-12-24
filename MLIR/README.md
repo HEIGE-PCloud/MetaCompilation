@@ -247,8 +247,21 @@ successor occurs and the index is in bounds. For arithmetic proofs,
 `open scoped MLIR.Sys.WordBounds` enables rules for guarded subtraction,
 zero tests, division bounds and reduction modulo 2^32. [Pages](Example/Pages.lean)
 uses `sys_vcgen` and `grind [needed]` to prove its natural-number specification.
-[WordCount](Example/WordCount.lean) and [PrefixSum](Example/PrefixSum.lean)
-provide loop invariants and use `grind` to prove preservation and exit.
+[WordCount](Example/WordCount.lean) and [Decimal](Example/Decimal.lean)
+use `sys_scan rep with scan` for read-only loops. This rule uses the
+mathematical scan of the prefix as the running state and preserves the
+heap and event history. For instance, the entire WordCount proof is
+
+```lean
+  correct := by
+    rintro ρ h hist ⟨xs, rep⟩
+    unfold wordCount Program.assign
+    sys_scan rep with scan <;> grind [scan, step]
+```
+
+[PrefixSum](Example/PrefixSum.lean) needs an explicit invariant for its
+updated buffer. `sys_vcgen using rep` supplies a model to the first slice
+access and resumes verification on its continuation.
 See [the tests](MLIR/Sys/Tests.lean) for examples and counterexamples.
 
 The optional [VCGen adapter](MLIR/Sys/VCGen.lean) interprets Lean's
@@ -259,6 +272,16 @@ and folds starting at zero. They preserve the existing fault and history
 semantics. Use `sys_wp` for structured programs where the continuation
 needs to stay visible under a heap witness. Both tactics produce proofs
 for the same source contract. The compiler still takes only typed Sys code.
+
+When extending the library, put effect rules on the semantic operation
+with [`@[spec]`](https://lean-lang.org/doc/reference/latest/The--vcgen--tactic/).
+Use [`grind` annotations](https://lean-lang.org/doc/reference/latest/The--grind--tactic/Annotating-Libraries-for--grind/)
+for consequences of those rules. Prefer a forward rule for cheap facts
+such as a model's length, a multi-pattern when two facts must meet, and
+a scope for arithmetic that would otherwise trigger on unrelated programs.
+Keep the invariant or a source lemma explicit when it expresses the
+algorithm's intended behavior. Include a test that drops a premise or
+substitutes a wrong invariant to check the automation boundary.
 
 To start from a specification, use [`Builder.Task`](MLIR/Sys/Builder.lean).
 Each refinement builds typed syntax and leaves local safety goals.
@@ -1465,6 +1488,14 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### 2026-12-24 — Read-only scan proofs
+
+- The four examples now use Lean's VC generator. A separate regression
+  checks that a subtraction model fails for an addition loop, then proves
+  the correct model with `sys_scan` and `grind`. All four example contracts
+  used only `propext`, `Classical.choice` and `Quot.sound` when checked
+  with `#print axioms spec`. The Nix fallback also built and ran Decimal.
 
 ### 2026-12-24 — Loop control
 

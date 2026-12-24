@@ -66,6 +66,8 @@ call site. Pair functions must accept every input and slice functions must
 accept every initialized slice. Each program supplies its own postcondition.
 
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
-`grind [needed]` to solve them. The loop examples give invariants to
-`sys_loop` and use `grind` for the arithmetic and list reasoning.
+`grind [needed]` to solve them. For read-only loops, `sys_scan`
+builds the invariant from the prefix function. See [WordCount](WordCount.lean)
+and [Decimal](Decimal.lean). [PrefixSum](PrefixSum.lean) updates its input,
+so its proof gives a heap invariant to `sys_loop`.
 Run `python3 MLIR/Example/check.py` to rebuild and test all examples.

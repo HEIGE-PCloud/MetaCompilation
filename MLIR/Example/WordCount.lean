@@ -1,6 +1,6 @@
 import MLIR.Sys.Syntax
 import MLIR.Sys.CLI
-import MLIR.Sys.Automation
+import MLIR.Sys.VCGen
 
 /-! Run with `./MLIR/Example/run WordCount "one  two three"` or pipe text to the binary.
 A word is a maximal run of bytes above ASCII space. -/
@@ -32,18 +32,7 @@ def spec : Contract wordCount Policy.unrestricted where
   correct := by
     rintro ρ h hist ⟨xs, rep⟩
     unfold wordCount Program.assign
-    sys_wp
-    sys_slice rep
-    sys_loop (fun i state heap trace =>
-      heap = h ∧ trace = hist ∧ state = scan (xs.take i))
-    · exact ⟨rfl, rfl, rfl⟩
-    · rintro i hi _ _ _ ⟨rfl, rfl, rfl⟩
-      sys_wp
-      sys_slice rep
-      grind [scan, step]
-    · rintro state _ _ ⟨rfl, rfl, rfl⟩
-      rw [rep.1, List.take_length]
-      grind
+    sys_scan rep with scan <;> grind [scan, step]
 
 def main : IO Unit :=
   IO.println (CLI.text (Sys.compile .p64 spec.certify))

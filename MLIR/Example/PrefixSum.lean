@@ -1,6 +1,6 @@
 import MLIR.Sys.Syntax
 import MLIR.Sys.CLI
-import MLIR.Sys.Automation
+import MLIR.Sys.VCGen
 
 /-! Run with `./MLIR/Example/run PrefixSum 3 1 4 1 5` to get `3 4 8 9 14`. -/
 open MLIR MLIR.Sys
@@ -28,14 +28,12 @@ def spec : Contract prefixSum Policy.unrestricted where
   correct := by
     rintro ρ h hist ⟨xs, input⟩
     unfold prefixSum Program.assign
-    sys_wp
-    sys_slice input
+    sys_vcgen using input
     sys_loop (fun i total heap trace =>
       total = sumFirst xs i ∧ trace = hist ∧ progress (ρ .here) xs i heap)
     · exact ⟨rfl, rfl, xs, input, by simp⟩
     · rintro i hi _ heap _ ⟨rfl, rfl, ys, current, entries⟩
-      sys_wp
-      sys_slice current
+      sys_vcgen using current
       sys_slice current
       intro after updated
       refine ⟨?_, _, updated, ?_⟩ <;> grind [sumFirst]

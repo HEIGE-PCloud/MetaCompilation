@@ -1,6 +1,6 @@
 import MLIR.Sys.Syntax
 import MLIR.Sys.CLI
-import MLIR.Sys.Automation
+import MLIR.Sys.VCGen
 
 /-! Run with `./MLIR/Example/run Decimal "1_024KiB"` to get 1024.
 Skip underscores, stop at the first other non-digit and wrap at 2^32. -/
@@ -29,22 +29,7 @@ def spec : Contract decimal Policy.unrestricted where
   correct := by
     rintro ρ h hist ⟨xs, rep⟩
     unfold decimal Program.assign
-    sys_wp
-    sys_slice rep
-    sys_loop (fun i state heap trace =>
-      heap = h ∧ trace = hist ∧ state = parse (xs.take i))
-    · exact ⟨rfl, rfl, rfl⟩
-    · rintro i hi _ _ _ ⟨rfl, rfl, rfl⟩
-      sys_wp
-      constructor
-      · intro stopped
-        grind [parse, digit]
-      · intro active
-        sys_slice rep
-        grind [parse, digit]
-    · rintro _ _ _ ⟨rfl, rfl, rfl⟩
-      rw [rep.1, List.take_length]
-      grind
+    sys_scan rep with parse <;> grind [parse, digit]
 
 def main : IO Unit :=
   IO.println (CLI.text (Sys.compile .p64 spec.certify))

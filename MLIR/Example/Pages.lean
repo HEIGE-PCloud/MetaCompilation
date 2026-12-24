@@ -1,6 +1,5 @@
 import MLIR.Sys.Syntax
 import MLIR.Sys.CLI
-import MLIR.Sys.Automation
 import MLIR.Sys.VCGen
 
 /-! Run with `./MLIR/Example/run Pages 4097 4096`. The answer is 2. -/
