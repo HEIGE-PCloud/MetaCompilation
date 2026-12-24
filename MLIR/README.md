@@ -236,10 +236,19 @@ describe the same slice in the same heap. A prefix fold advances when its
 successor occurs and the index is in bounds. For arithmetic proofs,
 `open scoped MLIR.Sys.WordBounds` enables rules for guarded subtraction,
 zero tests, division bounds and reduction modulo 2^32. [Pages](Example/Pages.lean)
-uses `sys_wp` and `grind [needed]` to prove its natural-number specification.
+uses `sys_vcgen` and `grind [needed]` to prove its natural-number specification.
 [WordCount](Example/WordCount.lean) and [PrefixSum](Example/PrefixSum.lean)
 provide loop invariants and use `grind` to prove preservation and exit.
 See [the tests](MLIR/Sys/Tests.lean) for examples and counterexamples.
+
+The optional [VCGen adapter](MLIR/Sys/VCGen.lean) interprets Lean's
+`Std.WP` directly through `Sys.Triple`. `sys_vcgen` expands the program's
+denotation, runs Lean's experimental `vcgen` and simplifies the obligations.
+The `@[spec]` rules cover atomic steps, policy requests, checked division
+and folds starting at zero. They preserve the existing fault and history
+semantics. Use `sys_wp` for structured programs where the continuation
+needs to stay visible under a heap witness. Both tactics produce proofs
+for the same source contract. The compiler still takes only typed Sys code.
 
 To start from a specification, use [`Builder.Task`](MLIR/Sys/Builder.lean).
 Each refinement builds typed syntax and leaves local safety goals.

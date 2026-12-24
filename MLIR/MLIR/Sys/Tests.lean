@@ -1,5 +1,6 @@
 module
 
+import MLIR.Sys.VCGen
 import MLIR.Sys.Examples
 import MLIR.Sys.Parity
 import MLIR.Sys.VectorExample
@@ -12,6 +13,33 @@ import MLIR.Examples
 
 namespace MLIR.Sys.Tests
 open MLIR.Sys.Examples
+
+example (p : Policy) (h : Heap) (hist : History) (q : Request) :
+    (ask q).Triple p h hist (fun r h' hist' =>
+      p.permits hist q r ∧ h' = h ∧ hist' = ⟨q, r⟩ :: hist) := by
+  sys_vcgen <;> grind
+
+example (x y : UInt32) (p : Policy) (h : Heap) (hist : History) (safe : y ≠ 0) :
+    (checkedDiv x y).Triple p h hist (fun z h' hist' =>
+      z = x / y ∧ h' = h ∧ hist' = hist) := by
+  fail_if_success (clear safe; sys_vcgen <;> grind)
+  sys_vcgen <;> grind
+
+example (p : Policy) (h : Heap) (hist : History) (s : Slice) (xs : List UInt32)
+    (input : s.Models h xs) :
+    (atomic s.length).Triple p h hist (fun n h' hist' =>
+      n.toNat = xs.length ∧ h' = h ∧ hist' = hist) := by
+  sys_vcgen
+  exact ⟨_, input.length, input.size_eq⟩
+
+example (p : Policy) (h : Heap) (hist : History) (n : Nat) (x : UInt32) :
+    (foldFrom (fun _ a => pure a) n 0 x).Triple p h hist (fun a _ _ => a = x) := by
+  sys_vcgen
+  sys_loop (fun _ a _ _ => a = x)
+  · rfl
+  · intro i hi a _ _ eq
+    exact triple_pure eq
+  · grind
 
 -- Regression tests for the library patterns. Unrelated heaps must stay distinct.
 example (s : Slice) (h : Heap) (xs ys : List UInt32) (hx : s.Models h xs)

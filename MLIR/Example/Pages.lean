@@ -1,6 +1,7 @@
 import MLIR.Sys.Syntax
 import MLIR.Sys.Compile
 import MLIR.Sys.Automation
+import MLIR.Sys.VCGen
 
 /-! Run with `./MLIR/Example/run Pages 4097 4096`. The answer is 2. -/
 open MLIR MLIR.Sys
@@ -26,8 +27,7 @@ def spec : Contract pages Policy.unrestricted where
   correct := by
     intro ρ h hist _
     unfold pages
-    sys_wp
-    grind [needed]
+    sys_vcgen <;> grind [needed]
 
 def main : IO Unit :=
   IO.println ((Sys.compile .p64 spec.certify).target.emit "sys_pair")
