@@ -42,6 +42,21 @@ example : True := by
 
 private def data : Heap := #[some ⟨4, false, fun i => if i = 3 then none else some 7⟩]
 
+example : (Arith.shift .arithmetic 8 (t := .p64)).eval ᵖ[128, 7] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[255], data) := rfl
+example : (Arith.shift .logical 8 (t := .p64)).eval ᵖ[128, 7] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[1], data) := rfl
+example : (Arith.shift .left 8 (t := .p64)).eval ᵖ[1, 8] (fun i => Fin.elim0 i) data =
+    .error .poison := rfl
+example : (Arith.remu 16 (t := .p64)).eval ᵖ[23, 0] (fun i => Fin.elim0 i) data =
+    .error .divisionByZero := rfl
+example : (Arith.resize 8 16 true (t := .p64)).eval ᵖ[255] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[65535], data) := rfl
+example : (Arith.resize 8 16 false (t := .p64)).eval ᵖ[255] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[255], data) := rfl
+example : (Arith.resize 16 8 true (t := .p64)).eval ᵖ[511] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[255], data) := rfl
+
 example : (Sum.function .p32).eval ᵖ[View.vector ⟨0⟩ 3] data = .ok (ᵖ[21], data) := rfl
 example : (Sum.function .p64).eval ᵖ[View.vector ⟨0⟩ 0] data = .ok (ᵖ[0], data) := rfl
 example : (Sum.function .p64).eval ᵖ[View.vector ⟨0⟩ 4] data = .error .uninitialized := rfl

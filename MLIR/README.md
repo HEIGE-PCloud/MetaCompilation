@@ -200,6 +200,12 @@ An operation is an ordinary Lean term, so adding one needs no parser change.
 | `read2d` | A load from a rank-two dynamic memref with a runtime offset and strides |
 | `popcount` | The [math dialect extension](MLIR/SSA/Math.lean) defining `math.ctpop`, its semantics, printing and correctness lemma |
 
+[Integer arithmetic](MLIR/SSA/Arith.lean) includes signed and unsigned
+extension, truncation, unsigned remainder and logical and arithmetic shifts.
+An excessive shift count produces poison. `Arith.shift_mod` proves that
+reducing the count modulo the width first avoids this fault when the width
+fits in the register. Remainder by zero is a separate fault.
+
 [Functions](MLIR/SSA/Func.lean) support forward `cf` branches, ordinary calls
 and bounded self-recursion. An ordinary call carries its definition, which
 is emitted as a fresh private function. `SSA.recursiveCall depth build` gives

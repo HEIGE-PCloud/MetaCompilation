@@ -461,6 +461,7 @@ def results : Ty → Ctx
 def output (t : Target) : {a : Ty} → Value a → Vals t (results a)
   | .unit, _ => .nil
   | .prod a b, x => ᵖ[encode t (a := .prod a b) x]
+  | .int k, x => ᵖ[encode t (a := .int k) x]
   | .u32, x => ᵖ[encode t (a := .u32) x]
   | .bool, x => ᵖ[encode t (a := .bool) x]
   | .window m, x => ᵖ[encode t (a := .window m) x]
@@ -470,6 +471,7 @@ def output (t : Target) : {a : Ty} → Value a → Vals t (results a)
 def finish : {a : Ty} → Cont t Δ a (results a)
   | .unit, _, _, _ => .ret ᵖ[]
   | .prod .., _, _, v => .ret ᵖ[v]
+  | .int _, _, _, v => .ret ᵖ[v]
   | .u32, _, _, v => .ret ᵖ[v]
   | .bool, _, _, v => .ret ᵖ[v]
   | .window _, _, _, v => .ret ᵖ[v]

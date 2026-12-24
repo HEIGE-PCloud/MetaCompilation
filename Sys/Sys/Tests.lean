@@ -1,6 +1,7 @@
 module
 
 import Sys.CoreTests
+import Sys.IntegerTests
 import Sys.DataTests
 import Sys.BuilderTests
 import Sys.HashTests

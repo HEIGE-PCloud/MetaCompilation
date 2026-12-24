@@ -26,6 +26,13 @@ theorem binary_eval (ρ : Env Γ) (op : UInt32 → UInt32 → Value b) (lit : Va
   · exact hm _ _
 
 def simplify : Expr Γ t → Expr Γ t
+  | .integer k x => .integer k x
+  | .intOp op x y => .intOp op x.simplify y.simplify
+  | .intShift left x y => .intShift left x.simplify y.simplify
+  | .intCmp equal x y => .intCmp equal x.simplify y.simplify
+  | .intCast dest x => .intCast dest x.simplify
+  | .fromWord dest x => .fromWord dest x.simplify
+  | .toWord x => .toWord x.simplify
   | .shl x y => binary (· <<< ·) .const .shl x.simplify y.simplify
   | .shr x y => binary (· >>> ·) .const .shr x.simplify y.simplify
   | .band x y => binary (· &&& ·) .const .band x.simplify y.simplify

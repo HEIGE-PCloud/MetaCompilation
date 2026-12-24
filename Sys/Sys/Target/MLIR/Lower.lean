@@ -17,8 +17,12 @@ namespace Sys
 open SSA Var
 @[expose] public section
 
+theorem IntKind.valid (kind : IntKind) : 0 < kind.bits ∧ kind.bits < 2^24 := by
+  cases kind <;> decide
+
 abbrev Ty.lower : Ty → SSA.Ty
   | .prod a b => .prod a.lower b.lower
+  | .int k => .int k.bits k.valid
   | .u32 => word
   | .window _ => MemRef.window
   | .cell | .slice => MemRef.vector
@@ -29,6 +33,7 @@ def Window.view (w : Window) : SSA.View :=
 
 def encode (t : Target) : {a : Ty} → Value a → SSA.Value t a.lower
   | .prod a b, x => (encode t (a := a) x.1, encode t (a := b) x.2)
+  | .int _, x => x
   | .u32, x => x.toBitVec
   | .window _, w => w.view
   | .slice, s => View.vector s.base s.size.toNat
@@ -73,9 +78,88 @@ def Continues (k : Cont t Δ a O) (vs : Vals t Δ) (h : World) (x : Value a)
   ∀ {Θ} (σ : Ren Δ Θ) (v : Var Θ a.lower) (ws : Vals t Θ),
     Preserves σ vs ws → ws.get v = encode t (a := a) x → (k σ v).eval ws h = out
 
+def IntOp.lower : IntOp → Arith.Binary
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+  | .band => .band
+  | .bor => .bor
+  | .bxor => .bxor
+
+theorem IntOp.lower_eval (op : IntOp) (x y : BitVec w) :
+    op.lower.apply x y = .ok (op.eval x y) := by cases op <;> rfl
+
+def IntKind.direction (kind : IntKind) (left : Bool) : Arith.Shift :=
+  if left then .left else if kind.signed then .arithmetic else .logical
+
+theorem IntKind.direction_eval (kind : IntKind) (left : Bool) (x y : BitVec kind.bits) :
+    (kind.direction left).apply x (y % BitVec.ofNat kind.bits kind.bits) =
+      kind.shift left x y := by
+  simp only [direction, shift]
+  split <;> first | rfl | split <;> rfl
+
+def IntKind.predicate (kind : IntKind) (equal : Bool) : Arith.Comparison :=
+  if equal then .eq else if kind.signed then .slt else .ult
+
+theorem IntKind.predicate_eval (kind : IntKind) (equal : Bool) (x y : BitVec kind.bits) :
+    (kind.predicate equal).test x y = kind.compare equal x y := by
+  simp only [predicate, compare]
+  split <;> first | rfl | split <;> rfl
+
+/-- Equal widths only reinterpret the source register. -/
+def lowerResize {w : Nat} {src : 0 < w ∧ w < 2^24} (u : Var Δ (.int w src))
+    (v : Nat) (dst : 0 < v ∧ v < 2^24) (signed : Bool)
+    (k : ∀ {Θ}, Ren Δ Θ → Var Θ (.int v dst) → SSA.Block t Θ O World) :
+    SSA.Block t Δ O World :=
+  if eq : w = v then k (fun i => i) (by subst v; exact u)
+  else .letE (Arith.resize w v signed eq src dst) ᵖ[u] (k there here)
+
+theorem lowerResize_correct {w : Nat} {src : 0 < w ∧ w < 2^24} (u : Var Δ (.int w src))
+    (v : Nat) (dst : 0 < v ∧ v < 2^24) (signed : Bool)
+    (k : ∀ {Θ}, Ren Δ Θ → Var Θ (.int v dst) → SSA.Block t Θ O World)
+    {vs : Vals t Δ} {h : World} {x : BitVec w} (value : vs.get u = x)
+    (next : ∀ {Θ} (σ : Ren Δ Θ) (r : Var Θ (.int v dst)) (ws : Vals t Θ),
+      Preserves σ vs ws → ws.get r = (if signed then x.signExtend v else x.setWidth v) →
+      (k σ r).eval ws h = out) :
+    (lowerResize u v dst signed k).eval vs h = out := by
+  unfold lowerResize
+  split
+  · subst v
+    apply next (fun i => i) u vs (fun _ => rfl)
+    simpa using value
+  · simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, value, Arith.resize_eval, Bind.bind, Except.bind]
+    exact next there here _ (fun _ => rfl) rfl
+
 def Expr.lower (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) : SSA.Block t Δ O World :=
   match e with
   | .var v => k (fun i => i) (env v)
+  | .integer kind x =>
+    .letE (Arith.const kind.bits x kind.valid) ᵖ[] (k there here)
+  | .intOp (k := kind) op l r =>
+    l.lower env fun σ u =>
+      r.lower (env.rename σ) fun τ v =>
+        .letE (Arith.binary op.lower kind.bits kind.valid) ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
+  | .intCmp (k := kind) equal l r =>
+    l.lower env fun σ u =>
+      r.lower (env.rename σ) fun τ v =>
+        .letE (Arith.cmp (kind.predicate equal) kind.bits kind.valid) ᵖ[τ u, v]
+          (k (fun i => there (τ (σ i))) here)
+  | .intShift (k := kind) left l r =>
+    l.lower env fun σ u =>
+      r.lower (env.rename σ) fun τ v =>
+        .letE (Arith.const kind.bits (BitVec.ofNat kind.bits kind.bits) kind.valid) ᵖ[] <|
+        .letE (Arith.remu kind.bits kind.valid) ᵖ[there v, here] <|
+        .letE (Arith.shift (kind.direction left) kind.bits kind.valid) ᵖ[there (there (τ u)), here]
+          (k (fun i => there (there (there (τ (σ i))))) here)
+  | .intCast (k := kind) dest x =>
+    x.lower env fun σ u => lowerResize u dest.bits dest.valid kind.signed
+      fun τ => k (fun i => τ (σ i))
+  | .fromWord dest x =>
+    x.lower env fun σ u => lowerResize u dest.bits dest.valid false
+      fun τ => k (fun i => τ (σ i))
+  | .toWord (k := kind) x =>
+    x.lower env fun σ u => lowerResize u 32 (by decide) kind.signed
+      fun τ => k (fun i => τ (σ i))
   | .const x => .letE (Arith.const 32 x.toBitVec) ᵖ[] (k there here)
   | .unit => .letE (Arith.const 1 0) ᵖ[] (k there here)
   | .pair l r => l.lower env fun σ u =>
@@ -136,6 +220,38 @@ theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a
     (next : Continues k vs h (e.eval ρ) out) : (e.lower env k).eval vs h = out := by
   induction e generalizing Δ with
   | var i => exact next (fun j => j) (env i) vs (fun _ => rfl) (rep i)
+  | integer kind x => exact next there here (.cons x vs) (fun _ => rfl) rfl
+  | intOp op l r il ir | intCmp op l r il ir =>
+    rw [lower]
+    apply il _ _ _ rep
+    intro Θ σ u ws keep left
+    apply ir _ _ _ (rep.rename keep)
+    intro Ξ τ v zs keep' right
+    simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, keep' u, left, right, encode,
+      Arith.binary, Arith.cmp, SSA.Op.simple, IntOp.lower_eval, IntKind.predicate_eval,
+      Bind.bind, Except.bind, pure, Except.pure]
+    exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
+  | @intShift kind dir l r il ir =>
+    rw [lower]
+    apply il _ _ _ rep
+    intro Θ σ u ws keep left
+    apply ir _ _ _ (rep.rename keep)
+    intro Ξ τ v zs keep' right
+    have nz : BitVec.ofNat kind.bits kind.bits ≠ 0 := by cases kind <;> decide
+    simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, Pack.append, Pack.get, keep' u,
+      left, right, encode, Arith.const, Arith.remu, SSA.Op.simple, ite_eq_right nz,
+      Bind.bind, Except.bind]
+    erw [Arith.shift_mod (l.eval ρ) (r.eval ρ) _ kind.valid kind.width.2 h]
+    rw [IntKind.direction_eval]
+    exact next (fun i => there (there (there (τ (σ i))))) here _
+      (fun i => (keep' (σ i)).trans (keep i)) rfl
+  | intCast _ x ih | fromWord _ x ih | toWord x ih =>
+    rw [lower]
+    apply ih _ _ _ rep
+    intro Θ σ u ws keep value
+    apply lowerResize_correct _ _ _ _ _ value
+    intro Ξ τ v zs keep' result
+    exact next (fun i => τ (σ i)) v zs (fun i => (keep' (σ i)).trans (keep i)) result
   | const x => exact next there here (.cons x.toBitVec vs) (fun _ => rfl) rfl
   | unit => exact next there here (.cons 0 vs) (fun _ => rfl) rfl
   | pair l r il ir =>
@@ -172,7 +288,7 @@ theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a
     intro Ξ τ v zs keep' right
     have nz : (32 : Word) ≠ 0 := by decide
     simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, Pack.append, Pack.get, keep' u,
-      left, right, encode, Arith.const, Arith.remWord, SSA.Op.simple, ite_eq_right nz,
+      left, right, encode, Arith.const, Arith.remWord, Arith.remu, SSA.Op.simple, ite_eq_right nz,
       Bind.bind, Except.bind]
     erw [Arith.shlWord_mod (l.eval ρ).toBitVec (r.eval ρ).toBitVec h]
     apply next (fun i => there (there (there (τ (σ i))))) here _
@@ -186,7 +302,7 @@ theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a
     intro Ξ τ v zs keep' right
     have nz : (32 : Word) ≠ 0 := by decide
     simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, Pack.append, Pack.get, keep' u,
-      left, right, encode, Arith.const, Arith.remWord, SSA.Op.simple, ite_eq_right nz,
+      left, right, encode, Arith.const, Arith.remWord, Arith.remu, SSA.Op.simple, ite_eq_right nz,
       Bind.bind, Except.bind]
     erw [Arith.shrWord_mod (l.eval ρ).toBitVec (r.eval ρ).toBitVec h]
     apply next (fun i => there (there (there (τ (σ i))))) here _

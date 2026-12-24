@@ -17,6 +17,13 @@ def Expr.subst (σ : Subst Γ Δ) : Expr Γ a → Expr Δ a
   | .fst p => .fst (p.subst σ)
   | .snd p => .snd (p.subst σ)
   | .singleton c => .singleton (c.subst σ)
+  | .integer k x => .integer k x
+  | .intOp op x y => .intOp op (x.subst σ) (y.subst σ)
+  | .intShift left x y => .intShift left (x.subst σ) (y.subst σ)
+  | .intCmp equal x y => .intCmp equal (x.subst σ) (y.subst σ)
+  | .intCast dest x => .intCast dest (x.subst σ)
+  | .fromWord dest x => .fromWord dest (x.subst σ)
+  | .toWord x => .toWord (x.subst σ)
   | .shl x y => .shl (x.subst σ) (y.subst σ)
   | .shr x y => .shr (x.subst σ) (y.subst σ)
   | .band x y => .band (x.subst σ) (y.subst σ)

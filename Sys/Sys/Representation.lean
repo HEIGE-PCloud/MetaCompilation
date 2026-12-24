@@ -51,6 +51,34 @@ abbrev iso (r : Representation β) (to : α → β) (fromRep : β → α)
     obtain ⟨y, decoded, rfl⟩ := Option.map_eq_some_iff.mp ok
     rw [right, r.canonical _ _ decoded]
 
+@[reducible] instance : Representation UInt8 :=
+  iso (direct (.int .u8)) UInt8.toBitVec UInt8.ofBitVec
+    UInt8.ofBitVec_toBitVec UInt8.toBitVec_ofBitVec
+
+@[reducible] instance : Representation UInt16 :=
+  iso (direct (.int .u16)) UInt16.toBitVec UInt16.ofBitVec
+    UInt16.ofBitVec_toBitVec UInt16.toBitVec_ofBitVec
+
+@[reducible] instance : Representation UInt64 :=
+  iso (direct (.int .u64)) UInt64.toBitVec UInt64.ofBitVec
+    UInt64.ofBitVec_toBitVec UInt64.toBitVec_ofBitVec
+
+@[reducible] instance : Representation Int8 :=
+  iso (direct (.int .i8)) Int8.toBitVec Int8.ofBitVec
+    Int8.ofBitVec_toBitVec Int8.toBitVec_ofBitVec
+
+@[reducible] instance : Representation Int16 :=
+  iso (direct (.int .i16)) Int16.toBitVec Int16.ofBitVec
+    Int16.ofBitVec_toBitVec Int16.toBitVec_ofBitVec
+
+@[reducible] instance : Representation Int32 :=
+  iso (direct (.int .i32)) Int32.toBitVec Int32.ofBitVec
+    Int32.ofBitVec_toBitVec Int32.toBitVec_ofBitVec
+
+@[reducible] instance : Representation Int64 :=
+  iso (direct (.int .i64)) Int64.toBitVec Int64.ofBitVec
+    Int64.ofBitVec_toBitVec Int64.toBitVec_ofBitVec
+
 abbrev product (a : Representation α) (b : Representation β) : Representation (α × β) where
   shape := .prod a.shape b.shape
   pack x := (a.pack x.1, b.pack x.2)
@@ -71,6 +99,9 @@ class Padding (t : Ty) where
   eval : ∀ {Γ} (ρ : Env Γ), term.eval ρ = zero
   isZero : Value t → Bool
   valid : ∀ x, isZero x = true ↔ x = zero
+
+instance (k : IntKind) : Padding (no_index (Ty.int k)) :=
+  ⟨0, .integer k 0, fun _ => rfl, (· == 0), by simp⟩
 
 instance : Padding (no_index Ty.u32) := ⟨0, .const 0, fun _ => rfl, (· == 0), by simp⟩
 instance : Padding (no_index Ty.unit) := ⟨(), .unit, fun _ => rfl, fun _ => true, by simp⟩

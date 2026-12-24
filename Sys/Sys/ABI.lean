@@ -13,7 +13,7 @@ def Fits (t : IndexWidth) : {a : Ty} → Value a → Prop
   | .prod a b, x => Fits t (a := a) x.1 ∧ Fits t (a := b) x.2
   | .window _, w => 4 * w.source.size.toNat < t.limit
   | .slice, s => 4 * s.size.toNat < t.limit
-  | .u32, _ | .bool, _ | .unit, _ | .cell, _ => True
+  | .int _, _ | .u32, _ | .bool, _ | .unit, _ | .cell, _ => True
 
 def Env.Fits (t : IndexWidth) (ρ : Env Γ) : Prop :=
   ∀ {a} (i : Var Γ a), Sys.Fits t (a := a) (ρ i)

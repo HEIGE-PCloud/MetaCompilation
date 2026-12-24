@@ -172,6 +172,22 @@ def main():
         reject(pages, *args)
     print("Pages passed")
 
+    high = build("MulHigh")
+    for x in (0, 1, 65535, 65536, 2**31, 2**32 - 1):
+        for y in (0, 1, 2, 65536, 2**31 + 1, 2**32 - 1):
+            check(high, [x, y], (x * y) >> 32)
+    print("MulHigh passed")
+
+    q15 = build("Q15")
+
+    def signed16(x):
+        return (x + 32768) % 65536 - 32768
+
+    for x in (0, 1, 16384, 32767, 32768, 49152, 65535, 65536, 2**32 - 1):
+        for y in (0, 1, 3, 16384, 32767, 32768, 65535, 0x12348001):
+            check(q15, [x, y], ((signed16(x) * signed16(y)) >> 15) % 2**32)
+    print("Q15 passed")
+
     euclid = build("Gcd")
     if "scf.while" not in euclid.with_suffix(".mlir").read_text():
         raise AssertionError("Euclid must stop as soon as the divisor reaches zero")

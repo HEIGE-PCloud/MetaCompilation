@@ -7,6 +7,7 @@ import Sys.ArrayExample
 import Sys.LinkExample
 import Sys.Validate
 import all Sys.CoreTests
+import all Sys.IntegerTests
 import all Sys.FlowTests
 import all Sys.RecursionTests
 import all Sys.FallibleTests
@@ -66,6 +67,15 @@ example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 2] (initial t
 
 example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] (initial twoCells) =
     .ok (ᵖ[], (initial twoCells)) := rfl
+
+example : (IntegerTests.shift.function .p32).eval ᵖ[128, 255] (initial #[]) =
+    .ok (ᵖ[0xffffffffffffffff], initial #[]) := rfl
+example : (IntegerTests.shift.function .p64).eval ᵖ[128, 8] (initial #[]) =
+    .ok (ᵖ[0xffffffffffffff80], initial #[]) := rfl
+example : (IntegerTests.mix.function .p64).eval ᵖ[0xabc0] (initial #[]) =
+    .ok (ᵖ[0xeb], initial #[]) := rfl
+example : (IntegerTests.signedLess.function .p64).eval ᵖ[0x80000000] (initial #[]) =
+    .ok (ᵖ[1], initial #[]) := rfl
 
 -- Shifts follow UInt32 semantics, even where a raw MLIR shift is poison.
 def shift := sys% (n : UInt32) do return 1 <<< n

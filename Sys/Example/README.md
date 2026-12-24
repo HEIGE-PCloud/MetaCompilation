@@ -7,6 +7,10 @@ From the repository root, compile and run one file at a time.
 # 2
 ./Sys/Example/run Gcd 1071 462
 # 21
+./Sys/Example/run MulHigh 4294967295 4294967295
+# 4294967294
+./Sys/Example/run Q15 49152 16384
+# 4294959104
 ./Sys/Example/run Power 3 10
 # 59049
 ./Sys/Example/run Binomial 20 10
@@ -47,6 +51,8 @@ binary directly requires neither Lean nor MLIR.
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
 | [Gcd.lean](Gcd.lean) | Computes the greatest common divisor of two unsigned words in a verified decreasing while loop. |
+| [MulHigh.lean](MulHigh.lean) | Widens two unsigned inputs to 64 bits, multiplies and returns the high 32 bits. |
+| [Q15.lean](Q15.lean) | Interprets each low 16-bit half as a signed fixed-point sample with 15 fractional bits. Returns the product shifted right by 15, as an unsigned 32-bit bit pattern. The example above encodes −8192. |
 | [Power.lean](Power.lean) | Raises a base to an exponent by repeated squaring with decreasing tail calls. Wraps modulo 2^32. |
 | [Binomial.lean](Binomial.lean) | Computes a binomial coefficient by two recursive calls per step. Returns zero for rows above 20 or columns past the row. |
 | [Reserve.lean](Reserve.lean) | Tries a preferred allocation size and a fallback. Returns the successful size or zero if both fail. |

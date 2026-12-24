@@ -48,7 +48,8 @@ The [roadmap](#roadmap) tracks [program milestones](#program-milestones)
 and the [verification log](#verification-log). The early, standalone IR
 milestones live in [the MLIR roadmap](../MLIR/README.md#roadmap).
 
-**M0–M12 implemented.** The four Phase 8 experiments cover specific programs.
+**M0–M12 implemented.** See [practical language work](#practical-language-work)
+for the gaps that remain after these examples. The four Phase 8 experiments cover specific programs.
 Phase 7 remains deferred. The current Sys compiler supports finite programs
 with bounded loops, decreasing tail calls and bounded self-recursion. See [the language](#the-sys-language) for its scope.
 
@@ -92,9 +93,9 @@ The macro only looks up source variables and recognizes these forms.
 
 | Form | Supported today |
 | --- | --- |
-| Types | `Cell` (one word), `Slice` (contiguous words), `Window`, `WindowMut`, `UInt32`, `Bool`, `Unit`, products, `Sum`, `Option` and types with `Representation` |
+| Types | `Cell` (one word), `Slice` (contiguous words), `Window`, `WindowMut`, signed and unsigned [machine integers](#machine-integers), `Bool`, `Unit`, products, `Sum`, `Option` and types with `Representation` |
 | Data | `make T.ctor args`, `field T.name x`, pairs, `fst`, `snd`, `some x`, `none T`, `inl`, `inr`, exhaustive `match` |
-| Expressions | Variables, 32-bit unsigned literals, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, unsigned `<`, word equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo 32 |
+| Expressions | Variables, integer literals, `intCast T x`, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, integer `<`, integer equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo the operand width |
 | Statements | `let x := e`, `let x ← action`, sequenced actions, `assert test`, `if ... then ... else ...`, final action or `return e` |
 | Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `while test decreasing measure do`, `break`, `continue`, one-sided `if` and early returns |
 | Calls | `call f x y`, `x.f y`, `foreign decl x y`, `return recur x y` with `decreasing`, `let z ← recur x y` with `recursion_depth` |
@@ -223,6 +224,33 @@ and a natural-number measure for loops preserving the heap and history.
 Its invariant takes a stop flag followed by the carried state. Mutable
 locals are bundled newest first. Use `while_rule` directly for an invariant
 that tracks memory or events. The executable interpreter and native loops both stop early.
+
+### Machine integers
+
+Sys accepts `Int8`, `Int16`, `Int32`, `Int64` and their unsigned counterparts.
+A bare numeral has type `UInt32`. Write `(-1 : Int8)` or `(32 : UInt64)` to
+select another type. The syntax checks the range before encoding the literal.
+Operands must have the same type, including shift counts.
+
+```lean
+def mulHigh := sys% (x : UInt32, y : UInt32) do
+  let a := intCast UInt64 x
+  let b := intCast UInt64 y
+  return intCast UInt32 ((a * b) >>> (32 : UInt64))
+```
+
+[MulHigh](Example/MulHigh.lean) proves a result about unbounded natural numbers.
+[Q15](Example/Q15.lean) uses signed samples and an arithmetic right shift.
+Arithmetic wraps at the operand width. Signedness selects the ordering for
+`<`, the fill bit for `>>>` and the extension rule when widening. Narrowing
+keeps the low bits. Changing only signedness preserves the bit pattern.
+For shifts, Sys reduces the count's bit pattern modulo the width before
+[lowering](Sys/Target/MLIR/Lower.lean) the shift, even for a negative count.
+
+The [source model](Sys/Integer.lean) uses bit vectors for the added widths.
+The [representations](Sys/Representation.lean) connect them to Lean integers.
+Slices, cells, checked division and remainder, loop bounds and numeric CLI
+arguments still use `UInt32`. Cross those boundaries with an explicit cast.
 
 ### Tail recursion
 
@@ -881,6 +909,20 @@ reference counting require additional machinery.
 
 ## Roadmap
 
+### Practical language work
+
+The numbered examples exercise individual capabilities. To track how well
+they work together in an application, use these follow-up checks. Each one
+needs source proofs, verified lowering for any new operations and native
+tests against an independent model.
+
+- [x] Compute with signed and unsigned integers through 64 bits. Exercise widening, narrowing and signed shifts in [MulHigh](Example/MulHigh.lean) and [Q15](Example/Q15.lean).
+- [ ] Store these integers in derived records and arrays. Check round trips, boundaries and preservation of neighboring fields.
+- [ ] Generalize checked quotient and remainder beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
+- [ ] Extend the stream interface to file input and output with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
+- [ ] Build a multi-module file processing tool with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
+- [ ] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
+
 ### Who proves what
 
 1. **Programmer.** Write source code and contracts. Tactics, including the
@@ -996,6 +1038,7 @@ compilation guarantees.
 
 ### Phase 5 — Systems programming eDSL
 
+- [x] Verify signed and unsigned [machine integers](#machine-integers) through 64 bits, including wrapping arithmetic, bitwise operations, comparisons, shifts and casts.
 - [x] Support [recoverable allocation](#recovering-from-allocation-failure) with `tryAlloc`, including native null checks and target size limits.
 - [x] Verify [bounded self-recursion](#bounded-self-recursion), including multiple calls per frame, loan tracking, optimization and recursive MLIR calls.
 - [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
@@ -1296,6 +1339,21 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Machine integer checks
+
+- `lake build`, `lake test`, all 13 standalone programs, 71 native Sys
+  groups and 20 MLIR groups passed.
+- [Source tests](Sys/IntegerTests.lean) exercise wraparound, negative
+  counts, sign changes, range checks and rejection of mixed operand types.
+  [MLIR tests](../MLIR/MLIR/SSA/Tests.lean) check raw shift faults and
+  division by zero. [Compiler tests](Sys/Target/MLIR/Tests.lean) run the
+  lowered operations with both target index widths.
+- [Native checks](Example/check.py) compare MulHigh on 36 pairs and Q15
+  on 72 pairs against Python integer arithmetic. The Q15 cases include
+  negative values, discarded high bits and both signed endpoints.
+- `#print axioms` for both source contracts and `Program.lower_correct`
+  reported only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Bounded-space streaming
 

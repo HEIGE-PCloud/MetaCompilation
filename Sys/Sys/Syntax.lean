@@ -1,6 +1,8 @@
 module
 
 public import Sys.Derive
+public import Sys.IntSyntax
+public meta import Sys.Integer
 public import Sys.TailRec
 public import Sys.Recursion
 public meta import Lean.Parser.Do
@@ -33,8 +35,20 @@ instance (priority := low) [x : LoopSlot Γ a] [y : LoopSlot Γ b] :
 
 end
 
+private meta def intKind? (ty : Ident) : MacroM (Option (IntKind × Term)) := do
+  match ty.getId with
+    | `UInt8 => return some (.u8, ← `(IntKind.u8))
+    | `UInt16 => return some (.u16, ← `(IntKind.u16))
+    | `UInt64 => return some (.u64, ← `(IntKind.u64))
+    | `Int8 => return some (.i8, ← `(IntKind.i8))
+    | `Int16 => return some (.i16, ← `(IntKind.i16))
+    | `Int32 => return some (.i32, ← `(IntKind.i32))
+    | `Int64 => return some (.i64, ← `(IntKind.i64))
+    | _ => return none
+
 private meta def sourceType (ty : Term) : MacroM Term := do
   unless ty.raw.isIdent do return ← `(reprTy $ty)
+  if let some (_, k) ← intKind? ⟨ty.raw⟩ then return ← `(Ty.int $k)
   match ty.raw.getId with
   | `UInt32 => `(Ty.u32)
   | `Window => `(Ty.window false)
@@ -54,6 +68,15 @@ private meta def variableRef (ctx : List Name) (id : Ident) : MacroM Term := do
   let some i := ctx.idxOf? id.getId | Macro.throwErrorAt id "unknown sys variable"
   refAt i
 
+private meta def intLiteral (ty : Ident) (n : Int) : MacroM Term := do
+  if ty.getId == `UInt32 then
+    unless 0 ≤ n && n < 2^32 do Macro.throwErrorAt ty "sys literal must fit in UInt32"
+    return ← `(Expr.const $(quote n.toNat))
+  let some (k, kind) ← intKind? ty | Macro.throwErrorAt ty "expected a Sys integer type"
+  unless k.contains n do Macro.throwErrorAt ty s!"sys literal must fit in {ty.getId}"
+  let raw := (n % 2^k.bits).toNat
+  `(Expr.integer $kind (BitVec.ofNat _ $(quote raw)))
+
 private meta partial def expression (ctx : List Name) (e : Term) : MacroM Term := do
   if let `($op:ident $id:ident $args:term*) := e then
     if op.getId == `make || op.getId == `field then
@@ -64,6 +87,8 @@ private meta partial def expression (ctx : List Name) (e : Term) : MacroM Term :
     if op.getId == `none && args.isEmpty then
       return ← `(Expr.noneE $(← sourceType id))
     if args.size == 1 then
+      if op.getId == `intCast then
+        return ← `(sys_arith% Numeric.cast $(← sourceType id) $(← expression ctx args[0]!))
       if op.getId == `inl then return ← `(Expr.inl $(← sourceType id) $(← expression ctx args[0]!))
       if op.getId == `inr then return ← `(Expr.inr $(← sourceType id) $(← expression ctx args[0]!))
   if let `($op:ident $x:term) := e then
@@ -83,18 +108,20 @@ private meta partial def expression (ctx : List Name) (e : Term) : MacroM Term :
   | `($n:num) =>
     unless n.getNat < 2^32 do Macro.throwErrorAt n "sys literal must fit in UInt32"
     `(Expr.const $n)
+  | `(($n:num : $ty:ident)) => intLiteral ty n.getNat
+  | `((-$n:num : $ty:ident)) => intLiteral ty (-Int.ofNat n.getNat)
   | `(()) => `(Expr.unit)
   | `(($x)) => expression ctx x
-  | `($x <<< $y) => `(Expr.shl $(← expression ctx x) $(← expression ctx y))
-  | `($x >>> $y) => `(Expr.shr $(← expression ctx x) $(← expression ctx y))
-  | `($x &&& $y) => `(Expr.band $(← expression ctx x) $(← expression ctx y))
-  | `($x ||| $y) => `(Expr.bor $(← expression ctx x) $(← expression ctx y))
-  | `($x ^^^ $y) => `(Expr.bxor $(← expression ctx x) $(← expression ctx y))
-  | `($x - $y) => `(Expr.sub $(← expression ctx x) $(← expression ctx y))
-  | `($x == $y) => `(Expr.eq $(← expression ctx x) $(← expression ctx y))
-  | `($x < $y) => `(Expr.lt $(← expression ctx x) $(← expression ctx y))
-  | `($x + $y) => `(Expr.add $(← expression ctx x) $(← expression ctx y))
-  | `($x * $y) => `(Expr.mul $(← expression ctx x) $(← expression ctx y))
+  | `($x <<< $y) => `(sys_arith% Numeric.shift true $(← expression ctx x) $(← expression ctx y))
+  | `($x >>> $y) => `(sys_arith% Numeric.shift false $(← expression ctx x) $(← expression ctx y))
+  | `($x &&& $y) => `(sys_arith% Numeric.op IntOp.band $(← expression ctx x) $(← expression ctx y))
+  | `($x ||| $y) => `(sys_arith% Numeric.op IntOp.bor $(← expression ctx x) $(← expression ctx y))
+  | `($x ^^^ $y) => `(sys_arith% Numeric.op IntOp.bxor $(← expression ctx x) $(← expression ctx y))
+  | `($x - $y) => `(sys_arith% Numeric.op IntOp.sub $(← expression ctx x) $(← expression ctx y))
+  | `($x == $y) => `(sys_arith% Numeric.cmp true $(← expression ctx x) $(← expression ctx y))
+  | `($x < $y) => `(sys_arith% Numeric.cmp false $(← expression ctx x) $(← expression ctx y))
+  | `($x + $y) => `(sys_arith% Numeric.op IntOp.add $(← expression ctx x) $(← expression ctx y))
+  | `($x * $y) => `(sys_arith% Numeric.op IntOp.mul $(← expression ctx x) $(← expression ctx y))
   | _ => Macro.throwErrorAt e "unsupported sys expression"
 
 -- Resolve the receiver against local Sys bindings. The suffix denotes

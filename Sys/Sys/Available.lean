@@ -87,6 +87,13 @@ def visit (c : Available Γ) : Expr Γ a → Expr Γ a
   | .fst p => c.prefer (.fst p) (.fst (c.visit p))
   | .snd p => c.prefer (.snd p) (.snd (c.visit p))
   | .singleton x => c.prefer (.singleton x) (.singleton (c.visit x))
+  | .integer k x => .integer k x
+  | .intOp op x y => c.prefer (.intOp op x y) (.intOp op (c.visit x) (c.visit y))
+  | .intShift left x y => c.prefer (.intShift left x y) (.intShift left (c.visit x) (c.visit y))
+  | .intCmp equal x y => c.prefer (.intCmp equal x y) (.intCmp equal (c.visit x) (c.visit y))
+  | .intCast dest x => c.prefer (.intCast dest x) (.intCast dest (c.visit x))
+  | .fromWord dest x => c.prefer (.fromWord dest x) (.fromWord dest (c.visit x))
+  | .toWord x => c.prefer (.toWord x) (.toWord (c.visit x))
   | .shl x y => c.prefer (.shl x y) (.shl (c.visit x) (c.visit y))
   | .shr x y => c.prefer (.shr x y) (.shr (c.visit x) (c.visit y))
   | .band x y => c.prefer (.band x y) (.band (c.visit x) (c.visit y))

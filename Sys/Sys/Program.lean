@@ -1,6 +1,7 @@
 module
 
 public import Sys.Foreign
+public import Sys.Integer
 public import MetaCompilation.Runtime.Quad
 public import MetaCompilation.Runtime.Atomic
 
@@ -109,10 +110,12 @@ def store (w : Window) (i x : UInt32) : Exec Unit := fun h =>
 end Window
 
 inductive Ty where
+  | int (kind : IntKind)
   | u32 | cell | unit | bool | slice | window (writable : Bool)
   | prod (left right : Ty)
 
 abbrev Value : Ty → Type
+  | .int k => BitVec k.bits
   | .u32 => UInt32
   | .cell => Cell
   | .unit => Unit
@@ -131,6 +134,13 @@ def Env.push (ρ : Env Γ) (x : Value t) : Env (t :: Γ)
 
 inductive Expr (Γ : List Ty) : Ty → Type where
   | var (v : Var Γ t) : Expr Γ t
+  | integer (k : IntKind) (x : BitVec k.bits) : Expr Γ (.int k)
+  | intOp (op : IntOp) (x y : Expr Γ (.int k)) : Expr Γ (.int k)
+  | intShift (left : Bool) (x y : Expr Γ (.int k)) : Expr Γ (.int k)
+  | intCmp (equal : Bool) (x y : Expr Γ (.int k)) : Expr Γ .bool
+  | intCast (dest : IntKind) (x : Expr Γ (.int k)) : Expr Γ (.int dest)
+  | fromWord (dest : IntKind) (x : Expr Γ .u32) : Expr Γ (.int dest)
+  | toWord (x : Expr Γ (.int k)) : Expr Γ .u32
   | const (x : UInt32) : Expr Γ .u32
   | unit : Expr Γ .unit
   | bool (b : Bool) : Expr Γ .bool
@@ -151,6 +161,13 @@ inductive Expr (Γ : List Ty) : Ty → Type where
 
 def Expr.eval (ρ : Env Γ) : Expr Γ t → Value t
   | .var v => ρ v
+  | .integer _ x => x
+  | .intOp op x y => op.eval (x.eval ρ) (y.eval ρ)
+  | .intShift (k := k) left x y => k.shift left (x.eval ρ) (y.eval ρ)
+  | .intCmp (k := k) equal x y => k.compare equal (x.eval ρ) (y.eval ρ)
+  | .intCast (k := k) dest x => k.resize dest.bits (x.eval ρ)
+  | .fromWord dest x => (x.eval ρ).toBitVec.setWidth dest.bits
+  | .toWord (k := k) x => UInt32.ofBitVec (k.resize 32 (x.eval ρ))
   | .const x => x
   | .unit => ()
   | .bool b => b
