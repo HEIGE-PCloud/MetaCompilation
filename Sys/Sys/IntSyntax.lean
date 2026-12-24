@@ -49,6 +49,16 @@ def cmp [num : Numeric a] (equal : Bool) : Expr Γ a → Expr Γ a → Expr Γ .
   | .fixed _ => Expr.intCmp equal
   | .word => if equal then Expr.eq else Expr.lt
 
+def neg [num : Numeric a] : Expr Γ a → Expr Γ a :=
+  match num with
+  | .fixed k => Expr.intOp .sub (.integer k 0)
+  | .word => Expr.sub (.const 0)
+
+def complement [num : Numeric a] : Expr Γ a → Expr Γ a :=
+  match num with
+  | .fixed k => Expr.intOp .bxor (.integer k (-1))
+  | .word => Expr.bxor (.const 0xffffffff)
+
 def cast (b : Ty) [dst : Numeric b] [src : Numeric a] : Expr Γ a → Expr Γ b :=
   match src, dst with
   | .word, .word => fun x => x
@@ -62,6 +72,19 @@ def division [num : Numeric a] (rem : Bool) : Expr Γ a → Expr Γ a → Progra
   | .word => if rem then Program.checkedRem else Program.checkedDiv
 
 end Numeric
+
+class inductive ScalarEq : Ty → Type where
+  | flag : ScalarEq .bool
+  | number (num : Numeric a) : ScalarEq a
+
+instance : ScalarEq .bool := .flag
+instance : ScalarEq (reprTy Bool) := .flag
+instance [num : Numeric a] : ScalarEq a := .number num
+
+def ScalarEq.eq [s : ScalarEq a] : Expr Γ a → Expr Γ a → Expr Γ .bool :=
+  match s with
+  | .flag => Expr.logic .eq
+  | .number num => letI := num; Numeric.cmp true
 
 open Lean Elab Term in
 elab "sys_arith% " e:term : term <= expected => do

@@ -125,7 +125,7 @@ theorem of_vcgen {x : Sys α} {p : Policy} {h : Heap} {hist : History} {Q : Post
 the denotation of the closed syntax already accepted by Sys. -/
 macro "sys_vcgen" : tactic => `(tactic|
   (apply of_vcgen
-   simp (config := {failIfUnchanged := false}) only [Program.denote, Expr.eval, Env.iter, Env.push]
+   simp (config := {failIfUnchanged := false}) only [Program.denote, Expr.eval, BoolOp.eval, Env.iter, Env.push]
    open scoped Std.WP Lean.Order in
      set_option experimental.vcgen true in
        vcgen
@@ -176,7 +176,7 @@ macro "sys_tailrec " inv:term " decreasing " measure:term : tactic => `(tactic|
      heap = _ ∧ events = _ ∧ ($inv : _ → Prop) args) $measure ⟨⟨rfl, rfl, ?_⟩, ?_⟩ ?_
    all_goals first
      | (rintro args heap events ⟨he, ev, hI⟩; subst heap events; sys_vcgen)
-     | (simp only [Sys.Expr.eval, Sys.Env.push]; try grind)))
+     | (simp only [Sys.Expr.eval, Sys.BoolOp.eval, Sys.Env.push]; try grind)))
 
 /-- For loops preserving the heap and request history, supply just a
 value invariant and a natural-number measure. -/

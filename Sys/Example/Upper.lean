@@ -7,8 +7,7 @@ open MetaCompilation.Runtime Sys Sys.Target.MLIR
 
 def upper : PureFn UInt32 UInt32 where
   program := sys% (x : UInt32) do
-    if x < 97 then return x
-    if x < 123 then return x - 32
+    if 97 <= x && x <= 122 then return x - 32
     return x
   model := fun x => if 97 ≤ x ∧ x ≤ 122 then x - 32 else x
   correct := by

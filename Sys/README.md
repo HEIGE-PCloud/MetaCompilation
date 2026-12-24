@@ -49,7 +49,7 @@ and the [verification log](#verification-log). The early, standalone IR
 milestones live in [the MLIR roadmap](../MLIR/README.md#roadmap).
 
 **M0–M12 implemented.** See [practical language work](#practical-language-work)
-for the gaps that remain after these examples. The four Phase 8 experiments cover specific programs.
+for the application tests and remaining work. The four Phase 8 experiments cover specific programs.
 Phase 7 remains deferred. The current Sys compiler supports finite programs
 with bounded loops, decreasing tail calls and bounded self-recursion. See [the language](#the-sys-language) for its scope.
 
@@ -97,7 +97,8 @@ The macro only looks up source variables and recognizes these forms.
 | --- | --- |
 | Types | `Cell` (one word), `Slice` (contiguous words), `Window`, `WindowMut`, signed and unsigned [machine integers](#machine-integers), `Bool`, `Unit`, products, `Sum`, `Option` and types with `Representation` |
 | Data | `make T.ctor args`, `field T.name x`, pairs, `fst`, `snd`, `some x`, `none T`, `inl`, `inr`, exhaustive `match` |
-| Expressions | Variables, integer literals, `intCast T x`, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, integer `<`, integer equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo the operand width |
+| Expressions | Variables, `()`, parentheses, Boolean and integer literals, `intCast T x`, wrapping `+`, `-`, `*`, unary `-`, bitwise `&&&`, `\|\|\|`, `^^^`, `~~~`, shifts `<<<` and `>>>` with counts modulo the operand width |
+| Conditions | Integer `<`, `<=`, `>`, `>=`, integer and Boolean `==`, `!=`, Boolean `!`, `&&`, `\|\|`, `^^` |
 | Statements | `let x := e`, `let x ← action`, sequenced actions, `assert test`, `if ... then ... else ...`, final action or `return e` |
 | Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `while test decreasing measure do`, `break`, `continue`, one-sided `if` and early returns |
 | Calls | `call f x y`, `x.f y`, `foreign decl x y`, `return recur x y` with `decreasing`, `let z ← recur x y` with `recursion_depth` |
@@ -108,6 +109,22 @@ For example, `return x * x` builds a multiplication node. Writing
 `return square x` fails even if Lean has a definition of `square` in scope.
 That definition can still appear in a postcondition. There is no constructor
 that embeds an arbitrary Lean function or semantic action in a program.
+
+Conditions combine pure, total expressions. Both operands are evaluated.
+Use an `if` statement to guard an action such as `checkedDiv` or a memory
+access. The [division test](Sys/IntegerTests.lean) discharges both safety
+conditions with `sys_vcgen <;> sys_int` after unfolding the definition.
+
+```lean
+def safeQuotient := sys% (x : Int16, y : Int16) do
+  if y == (0 : Int16) || (x == (-32768 : Int16) && y == (-1 : Int16)) then
+    return (0 : Int16)
+  checkedDiv x y
+```
+
+[AsciiPreview](Example/AsciiPreview.lean) combines ranges and exclusions
+to filter binary input while preserving offsets. [Upper](Example/Upper.lean)
+and [NormalizeLines](Example/NormalizeLines.lean) use the same operators.
 
 An `if` can return a value to a surrounding binding. The branches must
 agree on their result type. Only the selected branch executes. For example,
@@ -244,8 +261,8 @@ def mulHigh := sys% (x : UInt32, y : UInt32) do
 [MulHigh](Example/MulHigh.lean) proves a result about unbounded natural numbers.
 [Q15](Example/Q15.lean) uses signed samples and an arithmetic right shift.
 Arithmetic wraps at the operand width. Signedness selects the ordering for
-`<`, the fill bit for `>>>` and the extension rule when widening. Narrowing
-keeps the low bits. Changing only signedness preserves the bit pattern.
+integer comparisons, the fill bit for `>>>` and the extension rule when
+widening. Narrowing keeps the low bits. Changing only signedness preserves the bit pattern.
 For shifts, Sys reduces the count's bit pattern modulo the width before
 [lowering](Sys/Target/MLIR/Lower.lean) the shift, even for a negative count.
 
@@ -1046,6 +1063,20 @@ tests against an independent model.
 - [x] Build a [multi-module file processing tool](#binary-records-and-eof-validation) with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
 - [x] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
 
+### Application usability
+
+The next test is whether an application can combine typed local state,
+validation and output without adding a new compiler operation for each tool.
+
+- [x] Combine comparisons, Boolean guards and unary arithmetic. Prove guarded signed division safe and run a [binary preview filter](Example/AsciiPreview.lean).
+- [ ] Infer integer literals from typed operands and support explicitly typed local bindings. Reject out-of-range literals and implicit conversions between variables.
+- [ ] Support output that expands the input, including partial writes and records crossing buffer boundaries. The current stream step produces at most one byte per input byte.
+- [ ] Exercise those interfaces in a pair of standalone encoders and decoders. Prove round trips and check malformed input against an independent implementation.
+
+Other limits include [bounded recursion](#bounded-self-recursion),
+[representation derivation](#lean-data-and-pattern-matching) and the
+[trusted native boundary](#phase-7--from-mlir-to-machine-code-deferred).
+
 ### Who proves what
 
 1. **Programmer.** Write source code and contracts. Tactics, including the
@@ -1462,6 +1493,20 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Boolean guards and unary operations
+
+- `lake build`, `lake test`, 18 standalone programs, 80 native Sys groups
+  and 20 MLIR groups passed.
+- [Source tests](Sys/IntegerTests.lean) exercise signed and unsigned comparisons,
+  Boolean equality, complement and negation at the signed minimum. They also
+  reject mixed widths, mixed signs and arithmetic on booleans.
+- Both `sys_vcgen <;> sys_int` and `sys_wp <;> sys_int` prove the guarded
+  quotient safe. `Expr.lower_correct`, `BoolOp.lower_eval` and `Expr.eval_simplify`
+  use only the standard Lean axioms `propext`, `Classical.choice` and `Quot.sound`.
+- [Native checks](Example/check.py) compare AsciiPreview to Python's ASCII
+  and printable character predicates over all 256 bytes, multiple chunks
+  and a live pipe. Upper and NormalizeLines also use compound guards.
 
 ### Binary processing
 

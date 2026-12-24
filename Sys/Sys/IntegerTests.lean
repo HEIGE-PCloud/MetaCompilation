@@ -1,6 +1,7 @@
 module
 
 import Sys.Syntax
+import Sys.Constants
 import Sys.Eval
 import Sys.VCGen
 
@@ -57,6 +58,38 @@ example : True := by
   fail_if_success have _ := sys% (x : UInt32) do return intCast Slice x
   trivial
 
+def inRange := sys% (x : Int8) do
+  return (-3 : Int8) ≤ x && x <= (4 : Int8) && x ≠ (0 : Int8)
+
+def outside := sys% (x : UInt32) do
+  return x > 20 || !(x >= 5) || (x ≥ 10 && x != 12)
+
+def flags := sys% (x : Bool, y : Bool) do
+  return (x ^^ y) == !(x == y)
+
+def complement := sys% (x : UInt64) do return ~~~x
+def negMin := sys% (x : Int8) do return -x
+
+example : inRange.denote (Env.push Env.empty (-3)) = pure true := rfl
+example : inRange.denote (Env.push Env.empty (-4)) = pure false := rfl
+example : inRange.denote (Env.push Env.empty 0) = pure false := rfl
+example : outside.denote (Env.push Env.empty 12) = pure false := rfl
+example : outside.denote (Env.push Env.empty 4) = pure true := rfl
+example : flags.denote (Env.push (Env.push Env.empty true) false) = pure true := rfl
+example : complement.denote (Env.push Env.empty 0) = pure (-1) := rfl
+example : negMin.denote (Env.push Env.empty 128) = pure 128 := rfl
+example : (Expr.logic (Γ := []) .or (.bool false) (.negate (.bool false))).simplify =
+    .bool true := rfl
+
+example : True := by
+  fail_if_success have _ := sys% (x : Int8, y : UInt8) do return x != y
+  fail_if_success have _ := sys% (x : Bool, y : Bool) do return x > y
+  fail_if_success have _ := sys% (x : Bool, y : UInt32) do return x && y
+  fail_if_success have _ := sys% (x : Bool) do return x == 0
+  fail_if_success have _ := sys% (x : Bool) do return -x
+  fail_if_success have _ := sys% (x : UInt32) do return !x
+  trivial
+
 def signedQ := sys% (x : Int8, y : Int8) do checkedDiv x y
 def signedR := sys% (x : Int8, y : Int8) do x.checkedRem y
 def unsignedR := sys% (x : UInt64, y : UInt64) do checkedRem x y
@@ -98,5 +131,16 @@ example : True := by
       sys_wp <;> sys_int
   fail_if_success have _ := sys% (x : Int32, y : UInt32) do checkedDiv x y
   trivial
+
+-- The two independent fault conditions reduce to one source guard.
+def safeQuotient := sys% (x : Int16, y : Int16) do
+  if y == (0 : Int16) || (x == (-32768 : Int16) && y == (-1 : Int16)) then
+    return (0 : Int16)
+  checkedDiv x y
+
+example (ρ : Env [.int .i16, .int .i16]) :
+    (safeQuotient.denote ρ).Triple Policy.unrestricted h hist (fun _ _ _ => True) := by
+  unfold safeQuotient
+  sys_vcgen <;> sys_int
 
 end Sys.IntegerTests

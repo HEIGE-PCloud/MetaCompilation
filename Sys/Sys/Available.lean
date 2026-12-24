@@ -88,6 +88,8 @@ def visit (c : Available Γ) : Expr Γ a → Expr Γ a
   | .snd p => c.prefer (.snd p) (.snd (c.visit p))
   | .singleton x => c.prefer (.singleton x) (.singleton (c.visit x))
   | .integer k x => .integer k x
+  | .logic op x y => c.prefer (.logic op x y) (.logic op (c.visit x) (c.visit y))
+  | .negate x => c.prefer (.negate x) (.negate (c.visit x))
   | .intOp op x y => c.prefer (.intOp op x y) (.intOp op (c.visit x) (c.visit y))
   | .intShift left x y => c.prefer (.intShift left x y) (.intShift left (c.visit x) (c.visit y))
   | .intCmp equal x y => c.prefer (.intCmp equal x y) (.intCmp equal (c.visit x) (c.visit y))

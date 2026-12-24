@@ -21,6 +21,8 @@ From the repository root, compile and run one file at a time.
 # 4096 when the first allocation succeeds
 ./Sys/Example/run WordCount "one  two three"
 # 3
+printf 'a\000b\377c\n' | ./Sys/Example/run AsciiPreview
+# a.b.c
 printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
 # HI, SYS!
 printf 'aaabbccca' | ./Sys/Example/run Squeeze
@@ -64,6 +66,7 @@ binary directly requires neither Lean nor MLIR.
 | [FirstLine.lean](FirstLine.lean) | Returns the byte index of the first line feed or the full length. The loop exits on a match. |
 | [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |
+| [AsciiPreview.lean](AsciiPreview.lean) | Preserves printable ASCII, tabs and LF. Replaces every other byte with a dot so byte offsets stay the same. |
 | [Upper.lean](Upper.lean) | Converts ASCII lowercase letters to uppercase and copies all other bytes unchanged. Accepts one argument or stdin. Adds no newline. |
 | [Squeeze.lean](Squeeze.lean) | Keeps one byte per run of equal bytes. Preserves state across input chunks, including runs of NUL bytes. |
 | [Undelta.lean](Undelta.lean) | Decodes successive byte differences by adding each one to the preceding result modulo 256. Starts at zero and retains the result across reads. |

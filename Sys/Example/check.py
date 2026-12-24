@@ -32,6 +32,16 @@ def check(binary, args, expected, stdin=None):
         raise AssertionError((binary.name, args, expected, result.stdout))
 
 
+def check_preview(binary):
+    live_pipe(binary, [(b"\x00A\x1b", b".A."), (b"\t\n\r", b"\t\n.")])
+    for source in (b"", bytes(range(256)), bytes(range(256)) * 33 + b"end"):
+        expected = bytes(x if x in (9, 10) or chr(x).isascii() and chr(x).isprintable()
+                         else 46 for x in source)
+        result = subprocess.check_output([binary], input=source, timeout=10)
+        if result != expected:
+            raise AssertionError(("AsciiPreview", len(source), result[:80]))
+
+
 def check_upper(binary):
     def compare(args, data, expected):
         result = subprocess.run([binary, *args], input=data, capture_output=True, check=True, timeout=10)
@@ -385,6 +395,9 @@ def main():
 
     check_reserve(build("Reserve"))
     print("Reserve passed")
+
+    check_preview(build("AsciiPreview"))
+    print("AsciiPreview passed")
 
     check_upper(build("Upper"))
     print("Upper passed")

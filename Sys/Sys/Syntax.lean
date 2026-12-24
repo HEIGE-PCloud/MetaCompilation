@@ -112,13 +112,26 @@ private meta partial def expression (ctx : List Name) (e : Term) : MacroM Term :
   | `((-$n:num : $ty:ident)) => intLiteral ty (-Int.ofNat n.getNat)
   | `(()) => `(Expr.unit)
   | `(($x)) => expression ctx x
+  | `(!$x) => `(Expr.negate $(← expression ctx x))
+  | `($x && $y) => `(Expr.logic .and $(← expression ctx x) $(← expression ctx y))
+  | `($x || $y) => `(Expr.logic .or $(← expression ctx x) $(← expression ctx y))
+  | `($x ^^ $y) => `(Expr.logic .xor $(← expression ctx x) $(← expression ctx y))
+  | `(-$x) => `(sys_arith% Numeric.neg $(← expression ctx x))
+  | `(~~~$x) => `(sys_arith% Numeric.complement $(← expression ctx x))
   | `($x <<< $y) => `(sys_arith% Numeric.shift true $(← expression ctx x) $(← expression ctx y))
   | `($x >>> $y) => `(sys_arith% Numeric.shift false $(← expression ctx x) $(← expression ctx y))
   | `($x &&& $y) => `(sys_arith% Numeric.op IntOp.band $(← expression ctx x) $(← expression ctx y))
   | `($x ||| $y) => `(sys_arith% Numeric.op IntOp.bor $(← expression ctx x) $(← expression ctx y))
   | `($x ^^^ $y) => `(sys_arith% Numeric.op IntOp.bxor $(← expression ctx x) $(← expression ctx y))
   | `($x - $y) => `(sys_arith% Numeric.op IntOp.sub $(← expression ctx x) $(← expression ctx y))
-  | `($x == $y) => `(sys_arith% Numeric.cmp true $(← expression ctx x) $(← expression ctx y))
+  | `($x == $y) => `(sys_arith% ScalarEq.eq $(← expression ctx x) $(← expression ctx y))
+  | `($x != $y) | `($x ≠ $y) =>
+    `(Expr.negate (sys_arith% ScalarEq.eq $(← expression ctx x) $(← expression ctx y)))
+  | `($x > $y) => `(sys_arith% Numeric.cmp false $(← expression ctx y) $(← expression ctx x))
+  | `($x <= $y) =>
+    `(Expr.negate (sys_arith% Numeric.cmp false $(← expression ctx y) $(← expression ctx x)))
+  | `($x >= $y) =>
+    `(Expr.negate (sys_arith% Numeric.cmp false $(← expression ctx x) $(← expression ctx y)))
   | `($x < $y) => `(sys_arith% Numeric.cmp false $(← expression ctx x) $(← expression ctx y))
   | `($x + $y) => `(sys_arith% Numeric.op IntOp.add $(← expression ctx x) $(← expression ctx y))
   | `($x * $y) => `(sys_arith% Numeric.op IntOp.mul $(← expression ctx x) $(← expression ctx y))

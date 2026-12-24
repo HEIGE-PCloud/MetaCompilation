@@ -68,6 +68,15 @@ example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 2] (initial t
 example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] (initial twoCells) =
     .ok (ᵖ[], (initial twoCells)) := rfl
 
+example : (IntegerTests.inRange.function .p32).eval ᵖ[253] (initial #[]) =
+    .ok (ᵖ[1], initial #[]) := rfl
+example : (IntegerTests.outside.function .p64).eval ᵖ[12] (initial #[]) =
+    .ok (ᵖ[0], initial #[]) := rfl
+example : (IntegerTests.flags.function .p64).eval ᵖ[1, 0] (initial #[]) =
+    .ok (ᵖ[1], initial #[]) := rfl
+example : (IntegerTests.safeQuotient.function .p32).eval ᵖ[32768, 65535] (initial #[]) =
+    .ok (ᵖ[0], initial #[]) := rfl
+
 example : (IntegerTests.signedQ.function .p32).eval ᵖ[128, 255] (initial #[]) =
     .error .poison := rfl
 example : (IntegerTests.signedR.function .p64).eval ᵖ[128, 255] (initial #[]) =

@@ -9,8 +9,7 @@ open MetaCompilation.Runtime Sys Sys.Target.MLIR
 def normalize : Sys.Stream.Step Bool where
   program := sys% (input : Bool × UInt32) do
     if snd input == 13 then return (true, some 10)
-    if fst input then
-      if snd input == 10 then return (false, none UInt32)
+    if fst input && snd input == 10 then return (false, none UInt32)
     return (false, some (snd input))
   model := fun (cr, x) =>
     if x = 13 then (true, some 10)

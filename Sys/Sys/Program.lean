@@ -140,9 +140,23 @@ def Env.push (ρ : Env Γ) (x : Value t) : Env (t :: Γ)
   | _, .here => x
   | _, .there v => ρ v
 
+/-- Both arguments are pure and total, including for conjunction and disjunction. -/
+inductive BoolOp where
+  | and | or | xor | eq
+  deriving DecidableEq
+
+@[simp] def BoolOp.eval (op : BoolOp) (x y : Bool) : Bool :=
+  match op with
+  | .and => x && y
+  | .or => x || y
+  | .xor => x ^^ y
+  | .eq => x == y
+
 inductive Expr (Γ : List Ty) : Ty → Type where
   | var (v : Var Γ t) : Expr Γ t
   | integer (k : IntKind) (x : BitVec k.bits) : Expr Γ (.int k)
+  | logic (op : BoolOp) (x y : Expr Γ .bool) : Expr Γ .bool
+  | negate (x : Expr Γ .bool) : Expr Γ .bool
   | intOp (op : IntOp) (x y : Expr Γ (.int k)) : Expr Γ (.int k)
   | intShift (left : Bool) (x y : Expr Γ (.int k)) : Expr Γ (.int k)
   | intCmp (equal : Bool) (x y : Expr Γ (.int k)) : Expr Γ .bool
@@ -170,6 +184,8 @@ inductive Expr (Γ : List Ty) : Ty → Type where
 def Expr.eval (ρ : Env Γ) : Expr Γ t → Value t
   | .var v => ρ v
   | .integer _ x => x
+  | .logic op x y => op.eval (x.eval ρ) (y.eval ρ)
+  | .negate x => !(x.eval ρ)
   | .intOp op x y => op.eval (x.eval ρ) (y.eval ρ)
   | .intShift (k := k) left x y => k.shift left (x.eval ρ) (y.eval ρ)
   | .intCmp (k := k) equal x y => k.compare equal (x.eval ρ) (y.eval ρ)

@@ -18,6 +18,8 @@ def Expr.subst (σ : Subst Γ Δ) : Expr Γ a → Expr Δ a
   | .snd p => .snd (p.subst σ)
   | .singleton c => .singleton (c.subst σ)
   | .integer k x => .integer k x
+  | .logic op x y => .logic op (x.subst σ) (y.subst σ)
+  | .negate x => .negate (x.subst σ)
   | .intOp op x y => .intOp op (x.subst σ) (y.subst σ)
   | .intShift left x y => .intShift left (x.subst σ) (y.subst σ)
   | .intCmp equal x y => .intCmp equal (x.subst σ) (y.subst σ)

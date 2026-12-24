@@ -78,6 +78,19 @@ def Continues (k : Cont t Δ a O) (vs : Vals t Δ) (h : World) (x : Value a)
   ∀ {Θ} (σ : Ren Δ Θ) (v : Var Θ a.lower) (ws : Vals t Θ),
     Preserves σ vs ws → ws.get v = encode t (a := a) x → (k σ v).eval ws h = out
 
+def BoolOp.lower : BoolOp → SSA.Op t [flag, flag] [flag] 0 World
+  | .and => Arith.binary .band 1
+  | .or => Arith.binary .bor 1
+  | .xor => Arith.binary .bxor 1
+  | .eq => Arith.cmp .eq 1
+
+theorem BoolOp.lower_eval (op : BoolOp) (x y : Bool) (regions) (h : World) :
+    (op.lower (t := t)).eval ᵖ[encode t (a := .bool) x, encode t (a := .bool) y] regions h =
+      .ok (ᵖ[encode t (a := .bool) (op.eval x y)], h) := by
+  cases op <;> cases x <;> cases y <;>
+    simp [lower, Arith.cmp, Arith.Comparison.test, Arith.binary, SSA.Op.simple,
+      Arith.Binary.apply, encode] <;> rfl
+
 def IntOp.lower : IntOp → Arith.Binary
   | .add => .add
   | .sub => .sub
@@ -135,6 +148,14 @@ def Expr.lower (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) : SSA.Bl
   | .var v => k (fun i => i) (env v)
   | .integer kind x =>
     .letE (Arith.const kind.bits x kind.valid) ᵖ[] (k there here)
+  | .logic op l r =>
+    l.lower env fun σ u =>
+      r.lower (env.rename σ) fun τ v =>
+        .letE op.lower ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
+  | .negate x =>
+    x.lower env fun σ u =>
+      .letE (Arith.const 1 1) ᵖ[] <|
+      .letE (Arith.binary .bxor 1) ᵖ[there u, here] (k (fun i => there (there (σ i))) here)
   | .intOp (k := kind) op l r =>
     l.lower env fun σ u =>
       r.lower (env.rename σ) fun τ v =>
@@ -221,6 +242,25 @@ theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a
   induction e generalizing Δ with
   | var i => exact next (fun j => j) (env i) vs (fun _ => rfl) (rep i)
   | integer kind x => exact next there here (.cons x vs) (fun _ => rfl) rfl
+  | logic op l r il ir =>
+    rw [lower]
+    apply il _ _ _ rep
+    intro Θ σ u ws keep left
+    apply ir _ _ _ (rep.rename keep)
+    intro Ξ τ v zs keep' right
+    simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, keep' u, left, right,
+      BoolOp.lower_eval, Bind.bind, Except.bind]
+    exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
+  | negate x ih =>
+    rw [lower]
+    apply ih _ _ _ rep
+    intro Θ σ u ws keep value
+    simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, Pack.append, Pack.get, value,
+      Arith.const, Arith.binary, SSA.Op.simple, Arith.Binary.apply, Bind.bind, Except.bind,
+      pure, Except.pure]
+    apply next (fun i => there (there (σ i))) here _ (fun i => keep i)
+    simp only [Expr.eval]
+    cases x.eval ρ <;> simp [encode, Pack.get]
   | intOp op l r il ir | intCmp op l r il ir =>
     rw [lower]
     apply il _ _ _ rep
