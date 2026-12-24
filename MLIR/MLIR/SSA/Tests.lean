@@ -1,5 +1,6 @@
 module
 import MLIR.SSA.Examples
+import MLIR.SSA.Range
 
 open MetaCompilation.Runtime
 
@@ -104,5 +105,20 @@ private def guarded : Block .p64 [flag, word, word] [word] :=
 
 example : guarded.eval ᵖ[1, 8, 0] data = .error .divisionByZero := rfl
 example : guarded.eval ᵖ[0, 8, 0] data = .ok (ᵖ[8], data) := rfl
+
+-- A client can instrument the arithmetic without changing loop semantics.
+private def counted : Op .p64 [word, word] [word] 0 Nat :=
+  let add := Arith.binary (t := .p64) (σ := Nat) .add 32
+  { add with eval := fun xs run n => add.eval xs run (n + 1) }
+
+private def instrumented : Block .p64 [word, word, flag] [word] Nat :=
+  Range.loop .never here (there here)
+    (.ifE (there (there (there (there (there (there (there (there here))))))))
+      (.letE counted ᵖ[here, there (there here)] (.ret ᵖ[here]))
+      (.ret ᵖ[there (there here)]) (.ret ᵖ[here]))
+    (.ret ᵖ[here])
+
+example : instrumented.eval ᵖ[3, 7, 1] 5 = .ok (ᵖ[10], 8) := rfl
+example : instrumented.eval ᵖ[3, 7, 0] 5 = .ok (ᵖ[7], 5) := rfl
 
 end MLIR.SSA.Tests

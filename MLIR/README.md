@@ -459,6 +459,13 @@ programs need them. Extend into `vector` and `gpu` as their semantics become ava
 
 ## Verification log
 
+### Execution state in structured control flow
+
+- Arithmetic, `scf.if` and counted ranges accept the same state parameter
+  as typed SSA blocks and calls. Their renderers are unchanged.
+- [SSA tests](MLIR/SSA/Tests.lean) thread a counter through three iterations
+  and verify that only the selected branch increments it.
+
 ### Independent library
 
 - The library, tests and emitter build without any frontend checkout.

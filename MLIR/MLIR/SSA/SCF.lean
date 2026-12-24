@@ -8,7 +8,7 @@ namespace MLIR.SSA
 
 namespace SCF
 
-def choose (R : Ctx) : Op t [flag] R 2 where
+def choose (R : Ctx) : Op t [flag] R 2 σ where
   region _ := ⟨[], R⟩
   eval := fun ᵖ[c] run => if c = 1 then run 0 .nil else run 1 .nil
   render := fun ᵖ[c] render pad => do
@@ -53,12 +53,12 @@ theorem loop_unit (body : Body t R) (n : Nat) (xs : Vals t R) (h : Heap)
 
 end SCF
 
-def Block.ifE (c : Var Γ flag) (yes no : Block t Γ R) (rest : Block t (R ++ Γ) O) :
-    Block t Γ O :=
+def Block.ifE (c : Var Γ flag) (yes no : Block t Γ R σ) (rest : Block t (R ++ Γ) O σ) :
+    Block t Γ O σ :=
   .bind (SCF.choose R) ᵖ[c] (fun i => if i = 0 then yes else no) rest
 
-theorem Block.eval_ifE {c : Var Γ flag} {yes no : Block t Γ R}
-    {rest : Block t (R ++ Γ) O} {vs : Vals t Γ} {h : Heap}
+theorem Block.eval_ifE {c : Var Γ flag} {yes no : Block t Γ R σ}
+    {rest : Block t (R ++ Γ) O σ} {vs : Vals t Γ} {h : σ}
     (selected : (if vs.get c = 1 then yes else no).eval vs h = .ok (ys, h')) :
     (Block.ifE c yes no rest).eval vs h = rest.eval (ys.append vs) h' := by
   by_cases test : vs.get c = 1#1 <;>

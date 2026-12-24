@@ -11,15 +11,15 @@ open Var
 
 abbrev wide := Ty.int 64
 
-def widen : Op t [word] [wide] :=
+def widen : Op t [word] [wide] 0 σ :=
   .simple (fun ᵖ[x] h => .ok (ᵖ[BitVec.ofNat 64 x.toNat], h))
     fun xs => "arith.extui " ++ operands xs ++ " : i32 to i64"
 
-def narrow : Op t [wide] [word] :=
+def narrow : Op t [wide] [word] 0 σ :=
   .simple (fun ᵖ[x] h => .ok (ᵖ[BitVec.ofNat 32 x.toNat], h))
     fun xs => "arith.trunci " ++ operands xs ++ " : i64 to i32"
 
-abbrev Body (t : Target) (a : Ty) := Vals t [wide, a] → Exec (Vals t [a])
+abbrev Body (t : Target) (a : Ty) (σ : Type) := Vals t [wide, a] → ActionOn σ (Vals t [a])
 
 /-- A loop can end early only when the compiler supplies a proof that
 the source body is inert on the flagged states. -/
@@ -31,7 +31,7 @@ def Stop.test : {a : Ty} → Stop a → Value t a → Bool
   | _, .never, _ => false
   | _, .first, x => x.1 == 1
 
-def iterate (stop : Stop a) (body : Body t a) : Nat → Nat → Vals t [a] → Exec (Vals t [a])
+def iterate (stop : Stop a) (body : Body t a σ) : Nat → Nat → Vals t [a] → ActionOn σ (Vals t [a])
   | 0, _, xs, h => .ok (xs, h)
   | n + 1, i, xs, h => do
     if stop.test (t := t) (xs.get .here) then return (xs, h)
@@ -86,7 +86,7 @@ def renderLoop (lo hi step : String) (pad : String) :
 
 /-- Specialization to the half-open range [0, hi) with unit stride.
 The initial value, bound and final increment must fit in signed i64. -/
-def forOp (a : Ty) (stop : Stop a) : Op t [wide, wide, wide, a] [a] 1 where
+def forOp (a : Ty) (stop : Stop a) : Op t [wide, wide, wide, a] [a] 1 σ where
   region _ := ⟨[wide, a], [a]⟩
   eval := fun ᵖ[lo, hi, step, init] run h =>
     if lo = 0 ∧ step = 1 ∧ hi.toNat < 2^63 then
@@ -97,8 +97,8 @@ def forOp (a : Ty) (stop : Stop a) : Op t [wide, wide, wide, a] [a] 1 where
 abbrev Bounds (Γ : Ctx) := wide :: wide :: wide :: Γ
 abbrev Scope (Γ : Ctx) (a : Ty) := word :: wide :: a :: Bounds Γ
 
-def loop (stop : Stop a) (count : Var Γ word) (init : Var Γ a) (body : Block t (Scope Γ a) [a])
-    (rest : Block t (a :: Bounds Γ) O) : Block t Γ O :=
+def loop (stop : Stop a) (count : Var Γ word) (init : Var Γ a) (body : Block t (Scope Γ a) [a] σ)
+    (rest : Block t (a :: Bounds Γ) O σ) : Block t Γ O σ :=
   .letE (Arith.const 64 0) ᵖ[] <|
   .letE (Arith.const 64 1) ᵖ[] <|
   .letE widen ᵖ[there (there count)] <|
@@ -108,11 +108,11 @@ def loop (stop : Stop a) (count : Var Γ word) (init : Var Γ a) (body : Block t
 def bounds (n : Word) (vs : Vals t Γ) : Vals t (Bounds Γ) :=
   .cons (BitVec.ofNat 64 n.toNat) (.cons 1 (.cons 0 vs))
 
-def region (body : Block t (Scope Γ a) [a]) (vs : Vals t (Bounds Γ)) : Body t a :=
+def region (body : Block t (Scope Γ a) [a] σ) (vs : Vals t (Bounds Γ)) : Body t a σ :=
   fun xs => (Block.letE narrow ᵖ[here] body).eval (xs.append vs)
 
-theorem eval_loop (stop : Stop a) (count : Var Γ word) (init : Var Γ a) (body : Block t (Scope Γ a) [a])
-    (rest : Block t (a :: Bounds Γ) O) (vs : Vals t Γ) (h : Heap)
+theorem eval_loop (stop : Stop a) (count : Var Γ word) (init : Var Γ a) (body : Block t (Scope Γ a) [a] σ)
+    (rest : Block t (a :: Bounds Γ) O σ) (vs : Vals t Γ) (h : σ)
     (ok : iterate stop (region body (bounds (vs.get count) vs)) (vs.get count).toNat 0
       ᵖ[vs.get init] h = .ok (ᵖ[x], h')) :
     (loop stop count init body rest).eval vs h =
