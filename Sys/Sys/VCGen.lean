@@ -39,6 +39,42 @@ instance : WPMonad Sys Assertions EStack⟨⟩ where
   intro p h hist ok
   exact triple_ask ok
 
+/-- A concrete Bool reply lets vcgen split the success and refusal paths
+even though Request.Reply is indexed by the request. -/
+@[spec high] theorem allocate_spec (n : UInt32) (Q : Bool → Assertions) :
+    ⦃fun p h hist => ∀ r : Bool, p.permits hist (.allocate n) r →
+      Q r p h (⟨.allocate n, r⟩ :: hist)⦄ ask (.allocate n) ⦃Q⦄ := by
+  constructor
+  intro p h hist ok
+  exact triple_ask ok
+
+@[spec high] theorem fresh_spec (n : UInt32) (Q : Ref → Assertions) :
+    ⦃fun p h hist => Q ⟨h.size⟩ p (h.push (some ⟨n, true, fun _ => none⟩)) hist⦄
+      atomic (Heap.alloc n) ⦃Q⦄ := by
+  constructor
+  intro p h hist ok
+  exact triple_atomic rfl ok
+
+@[spec high] theorem release_spec (s : Slice) (Q : Unit → Assertions) :
+    ⦃fun p h hist => Heap.dealloc s.size s.base h = .ok ((), h.setIfInBounds s.base.id none) ∧
+      Q () p (h.setIfInBounds s.base.id none) hist⦄
+      s.release ⦃Q⦄ := by
+  constructor
+  rintro p h hist ⟨step, ok⟩
+  exact triple_atomic step ok
+
+namespace Allocation
+
+theorem release_fresh (h : Heap) (n : UInt32) :
+    let after := h.push (some ⟨n, true, fun _ => none⟩)
+    Heap.dealloc n ⟨h.size⟩ after = .ok ((), after.setIfInBounds h.size none) ∧
+      after.setIfInBounds h.size none = h.push none := by
+  simp [Heap.dealloc, Heap.lookup, Bind.bind, Except.bind, Array.setIfInBounds, Array.set_push]
+
+scoped grind_pattern release_fresh => Heap.dealloc n ⟨h.size⟩ (h.push (some ⟨n, true, fun _ => none⟩))
+
+end Allocation
+
 @[spec] theorem check_spec (expected test : Bool) (Q : Unit → Assertions) :
     ⦃fun p h hist => test = expected ∧ Q () p h hist⦄ check expected test ⦃Q⦄ := by
   constructor

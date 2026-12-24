@@ -1,10 +1,30 @@
 module
 import Sys.Examples
+import Sys.VCGen
 import Sys.Audit
 import Sys.Optimize
 
 open MetaCompilation.Runtime
 namespace Sys.FallibleTests
+
+open scoped Sys.Allocation
+
+def releaseProbe := sys% (n : UInt32) do
+  match tryAlloc n with
+  | none => return false
+  | some buf =>
+    release buf
+    return true
+
+example : Contract releaseProbe Policy.unrestricted where
+  pre := fun _ _ _ => True
+  post := fun ρ h hist accepted after events =>
+    after = (if accepted then h.push none else h) ∧ events = ⟨.allocate (ρ .here), accepted⟩ :: hist
+  correct := by
+    intro ρ h hist _
+    unfold releaseProbe
+    sys_vcgen
+    all_goals grind
 
 def retry := sys% (n : UInt32) do
   let mut answer := 0

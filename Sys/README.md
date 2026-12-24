@@ -345,10 +345,11 @@ See [the tests](Sys/CoreTests.lean) for examples and counterexamples.
 The optional [VCGen adapter](Sys/VCGen.lean) interprets Lean's
 `Std.WP` directly through `Sys.Triple`. `sys_vcgen` expands the program's
 denotation, runs Lean's experimental `vcgen` and simplifies the obligations.
-The `@[spec]` rules cover atomic steps, policy requests, checked division
-and folds starting at zero. They preserve the existing fault and history
-semantics. Use `sys_wp` for structured programs where the continuation
-needs to stay visible under a heap witness. Both tactics produce proofs
+The `@[spec]` rules cover atomic steps, policy requests, fresh allocations,
+slice release, checked division and folds starting at zero. They preserve
+the existing fault and history semantics. Use `sys_wp` for structured
+programs where the continuation needs to stay visible under a heap witness.
+Both tactics produce proofs
 for the same source contract. The compiler still takes only typed Sys code.
 
 When extending the library, put effect rules on the semantic operation
@@ -712,6 +713,9 @@ The `none` arm receives no handle and the heap stays unchanged. The `some`
 arm gets a fresh, uninitialized slice of exactly `n` words. It can use
 ordinary ownership and borrowing rules. A zero-length request may produce
 either result. A granted empty slice still needs to be released.
+`open scoped Sys.Allocation` lets `grind` discharge immediate release of
+fresh storage. The [releaseProbe proof](Sys/FallibleTests.lean) combines
+this rule with `sys_vcgen` to cover all word counts and both replies.
 [Reserve](Example/Reserve.lean) retries with a second capacity after a
 refusal. Its contract covers the choices, order of requests, returned
 capacity and final heap for every possible sequence of replies.
