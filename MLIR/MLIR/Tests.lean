@@ -2,6 +2,8 @@ module
 
 import MLIR.Examples
 import MLIR.SSA.Tests
+import MLIR.Source.Tests
+import MLIR.Source.MutTests
 meta import MLIR.Examples
 
 namespace MLIR.Tests

@@ -5,13 +5,14 @@ Programmers write source code and supply source-level proofs when automation
 needs help. The verified compiler must generate typed MLIR and its safety
 certificate without asking for a proof about the generated code.
 
-The current library implements the MLIR backend. The examples below exercise
-it directly while the source language and verified compiler are under development.
+The verified compiler supports folds over immutable slices of 32-bit words
+and [in-place pair updates](#in-place-reversal) on mutable slices.
 It uses the repository's Lean toolchain and has no external Lean dependencies.
 
-**Phase 2 complete for the sequential fragment · M1 complete · Next program is M2, in-place reversal.**
+**Phase 3 in progress · M2 complete · Next milestone is M3, memory copies and moves.**
 
-Start with [array summation](#array-summation) for the extensible SSA interface,
+Start with [verified compilation](#verified-compilation) for the source eDSL,
+[array summation](#array-summation) for the extensible SSA interface,
 or [a first proof](#a-first-proof) for the smaller fragment with a safety tactic.
 See the [roadmap](#roadmap), [program milestones](#program-milestones)
 and [verification log](#verification-log).
@@ -19,12 +20,88 @@ and [verification log](#verification-log).
 ```sh
 lake build MLIR MLIR.Tests mlirExample
 .lake/build/bin/mlirExample sum
+.lake/build/bin/mlirExample foldGuarded
+.lake/build/bin/mlirExample reverse
 ```
+
+## Verified compilation
+
+The following function adds the integer quotients `100 / x` for every nonzero
+element. The conditional protects the division, so the caller can pass any
+initialized slice, including an empty one. The safety tactic proves this from
+the source expression.
+
+```lean
+import MLIR.Source.Compile
+open MLIR.Source
+
+def guardedSum : Certified (fun _ => True) (fun _ _ => True) where
+  program := .fold 0 fun a x => a + .ifZero x 0 (100 / x)
+  correct := by fold_safety
+
+#eval IO.print ((compile .p64 guardedSum).target.emit "guarded_sum")
+```
+
+Removing the guard leaves a source goal that the current element is nonzero.
+[Examples.lean](MLIR/Source/Examples.lean) shows how to satisfy that goal
+with a caller contract and an invariant on the remaining elements. Its
+`sum` example uses `fold_vc` with a prefix-sum invariant to prove the exact
+result. The examples import only the [source language](MLIR/Source/Fold.lean).
+
+The fold compiler supplies two guarantees for every supported program.
+
+- `Compiled.target` packages typed MLIR with a proof of safety. Its caller
+  contract combines the source precondition with the [slice representation](MLIR/SSA/Vector.lean).
+- `Compiled.refines` proves that the emitted function's Lean model returns
+  the source result, satisfies the source postcondition and leaves the
+  entire heap unchanged.
+
+[`Expr.lower_correct`](MLIR/Source/Lower.lean) covers nested arithmetic,
+register bindings and conditionals. [`Program.lower_correct`](MLIR/Source/Compile.lean)
+relates each `scf.for` iteration to one step over the remaining input.
+Neither proof imports the handwritten SSA summation example. Folds support
+one accumulator, wrapping arithmetic, unsigned division and zero tests.
+
+## In-place reversal
+
+The [mutable source fragment](MLIR/Source/Mutation.lean) visits pairs
+of elements from opposite ends of one slice. At iteration `i`, both
+expressions see the old values at `i` and `length - 1 - i`. The loop stops
+after `length / 2` iterations, leaving an odd middle element untouched.
+
+```lean
+import MLIR.Source.MutCompile
+import MLIR.Source.Reverse
+open MLIR.Source.Mut
+
+def swapPairs : Certified (fun _ => True) (fun _ _ => True) where
+  program := .mapPairs fun left right => (right, left)
+  correct := by pair_safety
+
+example : swapPairs.program = reverse.program := rfl
+#eval IO.print ((compile .p64 reverse).target.emit "reverse_in_place")
+```
+
+`pair_safety` proves safety for the swap. [`reverse`](MLIR/Source/Reverse.lean)
+also proves the final slice equals `List.reverse` of the input. The invariant
+tracks which positions at both ends have their final values. The proof of
+`reverseTwice` uses the two function contracts and `List.reverse_reverse`.
+It never reasons about the callee's loop or the generated MLIR.
+
+The caller supplies a writable, initialized, contiguous prefix of one live
+allocation. The [store rule](MLIR/SSA/Store.lean) preserves all other
+allocations, all cells beyond the slice, the capacity and ownership.
+The [loop proof](MLIR/Source/PairLower.lean) establishes safe index arithmetic
+and composes these facts across iterations. The [compiler](MLIR/Source/MutCompile.lean)
+preserves the same guarantees across sequential calls, passing the updated
+heap to each callee. Arbitrary subviews and multiple mutable arguments
+remain outside this fragment.
 
 ## Array summation
 
-[Sum.lean](MLIR/SSA/Sum.lean) defines the following program and proves its
-result. The descriptor supplies the length. The SSA loop passes the previous
+[Sum.lean](MLIR/SSA/Sum.lean) is the original handwritten backend example.
+The [compiler tests](MLIR/Source/Tests.lean) check that lowering the source
+sum produces this same program. The SSA loop passes the previous
 sum into each iteration and returns the initial zero for an empty vector.
 
 ```lean
@@ -54,8 +131,8 @@ the input list. Its length must fit the buffer, and the allocation's byte size
 must fit a signed target index. Capacities in the shared heap are 32-bit
 word counts. The proof works for any supported length on either target.
 
-- `Input.bound` and `Input.index` cover the last increment and the conversion
-  from mathematical indices. `Input.load` proves each read succeeds.
+- `VectorRep.bound` and `VectorRep.index` cover the last increment and the conversion
+  from mathematical indices. `VectorRep.load` proves each read succeeds.
 - `invariant` tracks the sum of the first `i` elements modulo 2³² while the
   remaining iteration count decreases to zero.
 - `correct` proves the actual function returns that sum with the **entire
@@ -70,7 +147,10 @@ An operation is an ordinary Lean term, so adding one needs no parser change.
 
 | Example argument | What runs |
 | --- | --- |
-| `sum`, `sum32` | The same loop with 64-bit or 32-bit indices |
+| `sum`, `sum32` | The source sum compiled with 64-bit or 32-bit indices |
+| `foldGuarded`, `foldDivide` | Source division guarded by a conditional or a nonzero input contract |
+| `reverse`, `reverse32` | In-place reversal with 64-bit or 32-bit indices |
+| `reverseTwice` | Two calls on the same mutable slice, restoring the original contents |
 | `weighted` | A private two-result function with typed block arguments, both branch forms, a value-producing `scf.if` and wrapping `i16` arithmetic |
 | `read2d` | A load from a rank-two dynamic memref with a runtime offset and strides |
 | `popcount` | The [math dialect extension](MLIR/SSA/Math.lean) defining `math.ctpop`, its semantics, printing and correctness lemma |
@@ -276,7 +356,7 @@ nix shell nixpkgs#llvmPackages.mlir -c python3 MLIR/check.py
 
 [check.py](check.py) lowers each example to LLVM IR, compiles it as a shared
 library and calls it on concrete inputs. The host uses 64-bit pointers.
-The `sum32` path explicitly sets 32-bit indices in each conversion pass.
+The `sum32` and `reverse32` paths explicitly set 32-bit indices in each conversion pass.
 When compiling separately, match the index width printed in the module
 comment. The comment alone does not configure the toolchain.
 Faulting inputs run only in the [Lean checks](MLIR/SSA/Tests.lean).
@@ -342,9 +422,13 @@ The roadmap's example-driven extensions remain open. Add pointers, aggregates,
 floating point and vectors as programs need them. Extend into `llvm`, `vector`
 and `gpu` as the corresponding semantics become available.
 
-### Phase 3 — Compositional verification
+### Phase 3 — Compositional verification (in progress)
 
-- [ ] Exercise the compiler interface early with a small source fragment. Compile array summation from a source contract and loop invariant, deriving target safety and refinement without invoking the example-specific `Sum.correct` proof.
+- [x] [Compile array summation](MLIR/Source/Compile.lean) from a source contract and loop invariant. Derive target safety and refinement without invoking the example-specific `Sum.correct` proof.
+- [x] Prove [verification conditions for scalar expressions and folds](MLIR/Source/Fold.lean) sound. Separate initialization, preservation and exit. Use the remaining slice length as the termination measure.
+- [x] Add mutable slice updates, prove a [store rule](MLIR/SSA/Store.lean) that preserves unaffected cells and compile [M2 in-place reversal](MLIR/Source/Reverse.lean) with source-level proofs.
+- [x] Verify [composition of single-slice calls](MLIR/Source/MutCompile.lean) and prove that calling reversal twice restores the input using only the source contracts.
+- [x] Check pair updates with `pair_safety` and [test unsafe division](MLIR/Source/MutTests.lean). Prove soundness of initialization, preservation and exit obligations for the pair loop.
 - [ ] Derive rules for sequencing, memory operations, branches and calls. Prove verification-condition generation sound against the semantics.
 - [ ] Specify function preconditions, postconditions and which memory stays unchanged. Verify callers using those contracts without unfolding callees.
 - [ ] Support loop invariants and termination measures. Prove the initialization, preservation and exit obligations separately.
@@ -352,6 +436,11 @@ and `gpu` as the corresponding semantics become available.
 - [ ] Verify binary search on arbitrary supported lengths, including absence of a match.
 
 ### Phase 4 — Ownership and borrowing
+
+Separation logic will provide rules for reasoning about disjoint resources.
+Borrow checking is optional proof automation over those rules. A manual
+source proof can discharge the same obligation and receives the same
+compilation guarantees.
 
 - [ ] Define a resource logic for owned cells, arrays, shared reads and exclusive writes. Prove splitting, framing, transfer and recombination sound.
 - [ ] Support lifetimes, reborrowing, partial borrows, slices and returned references.
@@ -396,8 +485,8 @@ baseline. A milestone can draw on more than one phase.
 | --- | --- | --- | --- |
 | M0 | Complete | [Guarded array access](MLIR/Examples.lean) | Typed SSA, explicit faults, safety and a result proof |
 | M1 | Complete | [Array summation](MLIR/SSA/Sum.lean) | Dynamic lengths, loop-carried values and an invariant |
-| M2 | Next | In-place reversal | Mutation, disjoint accesses and functional correctness |
-| M3 | Planned | `memcpy` and `memmove` | Memory regions, overlap and separation |
+| M2 | Complete | [In-place reversal](MLIR/Source/Reverse.lean) | Mutation, disjoint accesses and functional correctness |
+| M3 | Next | `memcpy` and `memmove` | Memory regions, overlap and separation |
 | M4 | Planned | Binary search | Arithmetic safety, invariants and termination |
 | M5 | Planned | Even and odd mutable slices | Borrow automation with an explicit disjointness proof |
 | M6 | Planned | Growable vector | Reallocation, ownership transfer and initialized prefixes |
@@ -422,6 +511,31 @@ the sum of the first `i` elements modulo 2³².
 - [x] Run the lowered program against an independent reference on empty, singleton, wrapping and multi-element inputs.
 
 ## Verification log
+
+### 2026-12-24 — Phase 3 mutable slices and M2
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all
+  sixteen entries in `python3 MLIR/check.py` passed locally on arm64 Darwin.
+  All four Lean snippets in this README compiled.
+- `#print axioms` on the store, lowering, compiler and reversal proofs reported
+  only `propext`, `Classical.choice` and `Quot.sound` across the checks.
+- [Lean checks](MLIR/Source/MutTests.lean) cover an odd middle element,
+  simultaneous reads before writes, division by zero, the untouched buffer
+  suffix and an unrelated allocation.
+- [Native checks](check.py) compare both index widths with Python reversal
+  on empty, singleton, odd and even slices, check two sentinel words after
+  every slice and exercise two sequential calls.
+
+### 2026-12-24 — Phase 3 verified fold compiler
+
+- `lake build MLIR.Tests mlirExample`, `lake build` and `lake test` passed.
+  [Source tests](MLIR/Source/Tests.lean) cover a zero-divisor counterexample,
+  the translated caller contract, nested expressions across a branch and
+  agreement with the handwritten SSA sum.
+- `#print axioms` reported only `propext` and `Quot.sound` for the compiler,
+  expression and loop lowering, verification conditions and the three source certificates.
+- `python3 MLIR/check.py` passed for all thirteen entries on arm64 Darwin,
+  including the generated sum at both index widths and both division examples.
 
 ### 2026-12-24 — Phase 2 and M1 complete
 

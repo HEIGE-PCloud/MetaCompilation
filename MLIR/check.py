@@ -22,6 +22,11 @@ def main():
             ("roundTrip", "round_trip"),
             ("sum", "array_sum"),
             ("sum32", "array_sum32"),
+            ("foldGuarded", "guarded_fold"),
+            ("foldDivide", "divide_fold"),
+            ("reverse", "reverse_in_place"),
+            ("reverse32", "reverse_in_place32"),
+            ("reverseTwice", "reverse_twice"),
             ("weighted", "weighted"),
             ("read2d", "read2d"),
             ("popcount", "popcount"),
@@ -29,7 +34,7 @@ def main():
             ir = subprocess.check_output([root / ".lake/build/bin/mlirExample", example])
             # The generic LLVM conversion defaults to host-sized indices.
             lower = ["--convert-to-llvm"]
-            if example == "sum32":
+            if example in ("sum32", "reverse32"):
                 lower = [
                     "--convert-arith-to-llvm=index-bitwidth=32",
                     "--convert-cf-to-llvm=index-bitwidth=32",
@@ -88,6 +93,32 @@ def main():
                     before = bytes(a)
                     check(fn(a, a, 0, len(xs), 1), sum(xs) % 2**32)
                     check(bytes(a), before)
+            elif example in ("foldGuarded", "foldDivide"):
+                fn.argtypes = descriptor
+                cases = [[], [2], [2, 3, 7], [1, 2**32 - 1]]
+                if example == "foldGuarded":
+                    cases += [[0], [0, 1, 0, 5], [2, 0, 0]]
+                for xs in cases:
+                    a = (c.c_uint32 * max(1, len(xs)))(*xs)
+                    before = bytes(a)
+                    if example == "foldGuarded":
+                        expected = sum(100 // x for x in xs if x) % 2**32
+                    else:
+                        expected = 100
+                        for x in xs:
+                            expected //= x
+                    check(fn(a, a, 0, len(xs), 1), expected)
+                    check(bytes(a), before)
+            elif example in ("reverse", "reverse32", "reverseTwice"):
+                index = c.c_uint32 if example == "reverse32" else c.c_uint64
+                fn.argtypes = descriptor[:2] + [index] * 3
+                fn.restype = None
+                tail = [0xDEADBEEF, 0x01234567]
+                for xs in ([], [42], [0, 2**32 - 1], [1, 2, 3], [4, 1, 4, 9], list(range(257))):
+                    a = (c.c_uint32 * (len(xs) + len(tail)))(*xs, *tail)
+                    fn(a, a, 0, len(xs), 1)
+                    expected = xs if example == "reverseTwice" else xs[::-1]
+                    check(list(a), expected + tail)
             elif example == "weighted":
                 fn.argtypes = [c.c_uint16, c.c_uint16, c.c_bool]
                 fn.restype = c.c_uint16
