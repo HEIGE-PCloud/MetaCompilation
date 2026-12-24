@@ -114,8 +114,14 @@ def bounded := sys% (a : UInt32, b : UInt32, limit : UInt32) do
   if q < limit then return q else return limit
 ```
 
-Use `call` with a typed Sys program and named arguments. Bind computed
-arguments to locals first. A [contract](Sys/Safety.lean) takes the
+Use `call` with a typed Sys program. Arguments can be local variables,
+literals or pure Sys expressions. For example, `call increment p (n + 1)`
+and `p.increment (n + 1)` generate the same typed program. The elaborator
+binds each computed argument once in source order. Bind an effectful
+argument explicitly with `let x ← ...` before the call. This rule also
+applies to `recur` and `dot4`.
+
+A [contract](Sys/Safety.lean) takes the
 incoming history, environment and heap. Its postcondition can say which
 memory is unchanged. [The caller proof for twice](Sys/Examples.lean)
 uses `incrementSpec.use` twice without unfolding the callee. Ordinary calls
@@ -940,6 +946,7 @@ compilation guarantees.
 - [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
+- [x] Support pure Sys argument expressions in calls, methods, recursive calls and `dot4`.
 - [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
 - [x] Provide a [proof-guided builder](Sys/Builder.lean) alongside the separate program and proof interface.
 - [x] Build a small standard library around slices, `Option`, `Box`, `Vec`, a hash map and an allocator.
@@ -1232,6 +1239,15 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Computed arguments
+
+- [Call tests](Sys/ArrayTests.lean) check that direct calls, method calls
+  and explicit temporary bindings elaborate to the same program. They reject
+  arbitrary Lean functions, effectful arguments and wrong parameter types.
+  [SIMD tests](Sys/MatrixTests.lean) run `dot4` with literal and computed
+  offsets. [Power](Example/Power.lean) passes its initial accumulator directly.
+- `lake build`, `lake test`, nine standalone examples and 71 native Sys groups passed.
 
 ### Bounded self-recursion
 

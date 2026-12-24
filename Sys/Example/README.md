@@ -87,6 +87,8 @@ accept every initialized slice. Each program supplies its own postcondition.
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
 `grind [needed]` to solve them. [Power](Power.lean) uses `sys_tailrec`
 to prove exponentiation by squaring with wrapping `UInt32` arithmetic.
+[Binomial](Binomial.lean) uses `sys_recur` at both child calls and proves
+the result follows Pascal's recurrence up to row 20.
 [Reserve](Reserve.lean) matches on `tryAlloc`, retries after refusal and
 proves cleanup for every allocator response.
 For read-only loops, `sys_scan`

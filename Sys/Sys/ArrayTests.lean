@@ -17,6 +17,32 @@ example : True := by
   fail_if_success have _ := WordArray.atIndex (n := 0) ⟨0, by decide⟩
   trivial
 
+-- Mixed argument positions include a reused variable after multiple
+-- temporaries. The resulting syntax must agree with explicit bindings.
+def combine := sys% (x : UInt32, y : UInt32, z : UInt32, w : UInt32, pick : Bool) do
+  if pick then return x + y * z
+  return w
+
+def computed := sys% (x : UInt32, y : UInt32) do
+  call combine x (x + y) (y * 2) x true
+
+example : computed = (sys% (x : UInt32, y : UInt32) do
+    let a := x + y
+    let b := y * 2
+    let flag := true
+    call combine x a b x flag) := rfl
+
+example : computed = (sys% (x : UInt32, y : UInt32) do
+    x.combine (x + y) (y * 2) x true) := rfl
+
+example : True := by
+  fail_if_success have _ := sys% (x : UInt32) do call square (x + 1)
+  fail_if_success have _ := sys% (x : UInt32) do call combine (square x) x x x true
+  fail_if_success have _ := sys% (x : UInt32) do x.combine (square x) x x false
+  fail_if_success have _ := sys% (x : UInt32) do x.combine 1 2 3 4
+  fail_if_success have _ := sys% (x : UInt32) do call combine x 1 2 3 (read x)
+  trivial
+
 def four : WordArray 4 := ⟨⟨⟨0⟩, 4⟩, rfl⟩
 example : Representation.decode (α := WordArray 4) four.data = some four := rfl
 example : Representation.decode (α := WordArray 5) four.data = none := rfl

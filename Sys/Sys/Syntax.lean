@@ -115,33 +115,42 @@ private meta def methodTerm (ctx : List Name) (e : Term) : MacroM Term := do
   | `set | `poke | `borrow | `borrowMut | `reborrow | `narrow => `($op $recv $args*)
   | _ => `($(mkIdent `call) $op $recv $args*)
 
+-- Evaluate pure computed arguments once in source order. Each anonymous
+-- binding shifts earlier slots by one, including parameters reused later.
+-- Named arguments need no temporary, preserving direct calls and loan paths.
+private meta def withArgs (ctx : List Name) (args : Array Term)
+    (build : Term → MacroM Term) : MacroM Term := do
+  let mut temps : Array Term := #[]
+  let mut slots : Array (Nat → Nat) := #[]
+  for arg in args do
+    if arg.raw.isIdent && ctx.contains arg.raw.getId then
+      let i := ctx.idxOf arg.raw.getId
+      slots := slots.push fun count => count + i
+    else
+      let k := temps.size
+      temps := temps.push (← expression (List.replicate k .anonymous ++ ctx) arg)
+      slots := slots.push fun count => count - (k + 1)
+  let mut vs ← `(Args.nil)
+  for slot in slots.reverse do
+    vs ← `(Args.cons $(← refAt (slot temps.size)) $vs)
+  let mut code ← build vs
+  for value in temps.reverse do
+    code ← `(Program.bind (Program.ret $value) $code)
+  return code
+
 private meta def actionTerm (ctx : List Name) (e : Term) : MacroM Term := do
   let e ← methodTerm ctx e
+  if let `($op:ident $callee:ident $args:term*) := e then
+    if op.getId == `call then
+      return ← withArgs ctx args (fun vs => `(Program.call $callee $vs))
   if let `($op:ident $args:term*) := e then
     if op.getId == `recur then
-      -- Bind arguments once, in order. Anonymous temporaries cannot shadow
-      -- parameters when elaborating a later argument.
-      let mut vs ← `(Args.nil)
-      for i in [:args.size] do
-        vs ← `(Args.cons $(← refAt i) $vs)
-      let mut code ← `(Program.selfCall $vs)
-      for i in (Array.range args.size).reverse do
-        let value ← expression (List.replicate i .anonymous ++ ctx) args[i]!
-        code ← `(Program.bind (Program.ret $value) $code)
-      return code
-  if let `($op:ident $a:ident $i:ident $b:ident $j:ident) := e then
+      return ← withArgs ctx args (fun vs => `(Program.selfCall $vs))
     if op.getId == `dot4 then
-      return ← `(Program.dot4 (.cons $(← variableRef ctx a) (.cons $(← variableRef ctx i)
-        (.cons $(← variableRef ctx b) (.cons $(← variableRef ctx j) .nil)))))
+      return ← withArgs ctx args (fun vs => `(Program.dot4 $vs))
   if let `($op:ident $decl:ident $x:term $y:term) := e then
     if op.getId == `foreign then
       return ← `(Program.foreign $decl $(← expression ctx x) $(← expression ctx y))
-  if let `($op:ident $callee:ident $args:ident*) := e then
-    if op.getId == `call then
-      let mut vs ← `(Args.nil)
-      for arg in args.reverse do
-        vs ← `(Args.cons $(← variableRef ctx arg) $vs)
-      return ← `(Program.call $callee $vs)
   match e with
   | `($f:ident) =>
     if f.getId == `alloc then return ← `(Program.alloc)

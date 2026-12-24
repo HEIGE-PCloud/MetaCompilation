@@ -44,12 +44,18 @@ example : (inner .columns).eval Policy.unrestricted.fallback args (heap 11 7) []
 def simd := sys% (a : Slice, i : UInt32, b : Slice, j : UInt32) do
   dot4 a i b j
 
+def adjacent := sys% (a : Slice, i : UInt32, b : Slice, j : UInt32) do
+  dot4 a 0 b (j + 1)
+
 def vectors (i j : UInt32) : Env DotArgs :=
   Env.push (t := .slice) (Env.push (Env.push (t := .slice)
     (Env.push Env.empty j) ⟨⟨1⟩, 5⟩) i) ⟨⟨0⟩, 4⟩
 
 def memory : Heap :=
   #[some ⟨4, false, fun _ => some 2⟩, some ⟨5, false, fun i => some (BitVec.ofNat 32 i)⟩]
+
+example : adjacent.eval Policy.unrestricted.fallback (vectors 42 0) memory [] =
+    ([], .ok (20, memory)) := rfl
 
 example : simd.eval Policy.unrestricted.fallback (vectors 0 1) memory [] =
     ([], .ok (20, memory)) := rfl

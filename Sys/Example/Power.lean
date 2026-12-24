@@ -13,8 +13,7 @@ def raiseAcc := sys% (base : UInt32, n : UInt32, acc : UInt32) decreasing n do
   return recur (base * base) (n >>> 1) acc
 
 def power := sys% (base : UInt32, n : UInt32) do
-  let one := 1
-  call raiseAcc base n one
+  call raiseAcc base n 1
 
 theorem square_pow (x : UInt32) (k : Nat) : (x * x) ^ k = x ^ (2 * k) := by
   induction k with
