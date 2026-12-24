@@ -20,10 +20,24 @@ def main():
             ("add", "wrapping_add"),
             ("quotient", "quotient"),
             ("roundTrip", "round_trip"),
+            ("sum", "array_sum"),
+            ("sum32", "array_sum32"),
+            ("weighted", "weighted"),
+            ("read2d", "read2d"),
+            ("popcount", "popcount"),
         ]:
             ir = subprocess.check_output([root / ".lake/build/bin/mlirExample", example])
+            # The generic LLVM conversion defaults to host-sized indices.
+            lower = ["--convert-to-llvm"]
+            if example == "sum32":
+                lower = [
+                    "--convert-arith-to-llvm=index-bitwidth=32",
+                    "--convert-cf-to-llvm=index-bitwidth=32",
+                    "--finalize-memref-to-llvm=index-bitwidth=32",
+                    "--convert-func-to-llvm=index-bitwidth=32",
+                ]
             for cmd in [
-                ["mlir-opt", "--convert-scf-to-cf", "--convert-to-llvm", "--reconcile-unrealized-casts"],
+                ["mlir-opt", "--convert-scf-to-cf", *lower, "--reconcile-unrealized-casts"],
                 ["mlir-translate", "--mlir-to-llvmir"],
             ]:
                 ir = subprocess.check_output(cmd, input=ir)
@@ -66,6 +80,32 @@ def main():
                 fn.argtypes = [c.c_uint32]
                 for x in (0, 1, 42, 2**31, 2**32 - 1):
                     check(fn(x), x)
+            elif example in ("sum", "sum32"):
+                index = c.c_uint32 if example == "sum32" else c.c_uint64
+                fn.argtypes = descriptor[:2] + [index] * 3
+                for xs in ([], [42], [2**32 - 1, 1], [5, 7, 11], [2**31 + 1] * 257):
+                    a = (c.c_uint32 * max(1, len(xs)))(*xs)
+                    before = bytes(a)
+                    check(fn(a, a, 0, len(xs), 1), sum(xs) % 2**32)
+                    check(bytes(a), before)
+            elif example == "weighted":
+                fn.argtypes = [c.c_uint16, c.c_uint16, c.c_bool]
+                fn.restype = c.c_uint16
+                for x, y in [(3, 7), (0, 0), (65535, 32768)]:
+                    check(fn(x, y, True), (x + 2 * y) % 2**16)
+                    check(fn(x, y, False), (y + 3 * x) % 2**16)
+            elif example == "read2d":
+                # Two pointers, offset, two sizes, two strides and two indices.
+                fn.argtypes = [c.POINTER(c.c_uint32)] * 2 + [c.c_uint64] * 7
+                a = (c.c_uint32 * 16)(*range(100, 116))
+                for row, col in [(5, 1), (1, 4)]:
+                    for i in range(2):
+                        for j in range(3):
+                            check(fn(a, a, 2, 2, 3, row, col, i, j), a[2 + i * row + j * col])
+            elif example == "popcount":
+                fn.argtypes = [c.c_uint32]
+                for x in (0, 1, 42, 2**31, 2**32 - 1):
+                    check(fn(x), x.bit_count())
             else:
                 raise AssertionError(f"Missing native checks for {example}")
             print(f"{name} passed")

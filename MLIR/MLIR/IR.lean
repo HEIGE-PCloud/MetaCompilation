@@ -13,7 +13,7 @@ inductive Ty where
 abbrev Context := List Ty
 
 /-- The newest SSA value is at the head of the context. -/
-inductive Var : Context → Ty → Type where
+inductive Var {α : Type} : List α → α → Type where
   | here : Var (t :: Γ) t
   | there : Var Γ t → Var (u :: Γ) t
 
