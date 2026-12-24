@@ -2,7 +2,7 @@ module
 
 public import Sys.ABI
 public import MLIR.SSA.Arith
-public import MLIR.SSA.MemRef
+public import Sys.Target.MLIR.Allocation
 public import MLIR.SSA.Func
 public import MLIR.SSA.SCF
 public import MLIR.SSA.Range
@@ -64,34 +64,6 @@ theorem Represents.push {env : Locals Γ Δ} {vs : Vals t Δ} {x : Value a} {v :
   cases i with
   | here => exact val
   | there i => exact rep i
-
-/-- The allocator may consult replies to earlier requests. This state is
-part of the semantics only. It adds no registers to the emitted ABI. -/
-structure World where
-  heap : Heap
-  history : History
-  grant : History → UInt32 → Bool
-
-def World.ofHandler {p : Policy} (handler : p.Handler) (heap : Heap) (history : History) : World :=
-  ⟨heap, history, fun events n => (handler events (.allocate n)).val⟩
-
-/-- Lift a heap operation without changing its printer or recording a request. -/
-def onHeap (op : SSA.Op t I O) : SSA.Op t I O 0 World where
-  region := op.region
-  eval xs _ w := do
-    let (ys, heap) ← op.eval xs (fun i => Fin.elim0 i) w.heap
-    return (ys, {w with heap})
-  render := op.render
-
-/-- Ordinary allocation can only succeed on certified paths. Record that
-success so later requests see the same history as the source. -/
-def granted : SSA.Op t [.index] [MemRef.vector] 0 World where
-  region := MemRef.alloc (t := t) |>.region
-  eval xs _ w := do
-    let (ys, heap) ← MemRef.alloc.eval xs (fun i => Fin.elim0 i) w.heap
-    let event : Event := ⟨.allocate (UInt32.ofNat (xs.get .here).toNat), true⟩
-    return (ys, {w with heap, history := event :: w.history})
-  render := MemRef.alloc (t := t) |>.render
 
 abbrev Cont (t : Target) (Δ : Ctx) (a : Ty) (O : Ctx) :=
   ∀ {Θ : Ctx}, Ren Δ Θ → Var Θ a.lower → SSA.Block t Θ O World
@@ -380,6 +352,11 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
   | .alloc =>
     .letE (Arith.index 1) ᵖ[] <|
     .letE granted ᵖ[here] (k (fun i => there (there i)) here)
+  | .attempt n yes no => n.lower env fun σ v =>
+    let outer : Locals Γ (flag :: MemRef.vector :: _) := Locals.rename (env.rename σ) (fun i => there (there i))
+    .letE tryAllocOp ᵖ[v] <|
+    .ifE here (yes.lower (Locals.push outer (there here)) yieldValue) (no.lower outer yieldValue)
+      (k (fun i => there (there (there (σ i)))) here)
   | .allocSlice n => n.lower env fun σ v =>
     .letE Arith.toIndex ᵖ[v] <|
     .letE granted ᵖ[here] (k (fun i => there (there (σ i))) here)

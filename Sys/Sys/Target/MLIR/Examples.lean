@@ -38,7 +38,7 @@ end Sys.GPU
 
 namespace Sys.ByteAccess
 def compiled (order : Endian) (t : SSA.Target) :=
-  Sys.Target.MLIR.compile t (exchangeSpec order (allocator t)).certify
+  Sys.Target.MLIR.compile t (exchangeSpec order (fallibleAllocator t)).certify
 end Sys.ByteAccess
 
 namespace Sys.StoredExample
@@ -48,7 +48,7 @@ end Sys.StoredExample
 namespace Sys.Matrix
 namespace Kernel
 def compiled (kernel : Kernel layout) (t : SSA.Target) :=
-  Sys.Target.MLIR.compile t (kernel.checked (allocator t)).certify
+  Sys.Target.MLIR.compile t (kernel.checked (fallibleAllocator t)).certify
 
 end Kernel
 

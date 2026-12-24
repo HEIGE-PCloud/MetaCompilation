@@ -284,6 +284,43 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       Pure.pure, Except.pure, Arith.const, SSA.Op.simple, Pack.select,
       Pack.append, val, encode, Slice.release_ok (c.fits fit) ok, Bind.bind, Except.bind]
     exact next (fun i => there (σ i)) here _ (fun i => keep i) rfl
+  | attempt n yes no iy ino =>
+    rw [lower]
+    apply Expr.lower_correct _ _ _ _ _ _ rep
+    intro Θ σ v ws keep val
+    let count := n.eval ρ
+    let s : Slice := ⟨⟨h.size⟩, count⟩
+    let outer : Locals _ (flag :: MemRef.vector :: Θ) :=
+      Locals.rename (env.rename σ) (fun i => there (there i))
+    have locals (b : BitVec 1) (buf : View) :
+        Represents outer ρ (.cons b (.cons buf ws)) :=
+      fun i => (keep (env i)).trans (rep i)
+    simp only [eval] at ok
+    split at ok
+    · rename_i grant
+      have permit := (handler hist (.allocate count)).property
+      rw [grant] at permit
+      have size := support.1.1 hist _ permit
+      have run := iy (Locals.push outer (there here)) yieldValue _ _ _ _
+        (Represents.push (locals 1 (encode t (a := .slice) s)) rfl)
+        (Env.Fits.push (a := .slice) (x := s) fit size) support.2.1 ok (yieldValue_ok _ _ _)
+      simp only [grant] at run
+      unfold count at size
+      simp only [SSA.Block.letE, SSA.Block.ifE, SSA.Block.eval, Pack.select, Pack.append,
+        Pack.get, val, encode, tryAllocOp, World.ofHandler, UInt32.ofBitVec_toBitVec, grant,
+        size, ite_true, Bind.bind, Except.bind, SCF.choose]
+      erw [run]
+      exact next (fun i => there (there (there (σ i)))) here _ (fun i => keep i) rfl
+    · rename_i deny
+      have run := ino outer yieldValue _ _ _ _ (locals 0 (View.vector ⟨h.size⟩ 0))
+        fit support.2.2 ok (yieldValue_ok _ _ _)
+      simp only [Bool.not_eq_true _ |>.mp deny] at run
+      simp only [SSA.Block.letE, SSA.Block.ifE, SSA.Block.eval, Pack.select, Pack.append,
+        Pack.get, val, encode, tryAllocOp, World.ofHandler, UInt32.ofBitVec_toBitVec, deny,
+        Bool.false_eq_true, ite_false, Bind.bind, Except.bind, SCF.choose, show (0 : BitVec 1) ≠ 1 by decide,
+        show (1 : Fin 2) ≠ 0 by decide]
+      erw [run]
+      exact next (fun i => there (there (there (σ i)))) here _ (fun i => keep i) rfl
   | allocSlice n =>
     have bound := (Program.allocSlice n).fits support fit ok
     simp only [eval] at ok
@@ -418,6 +455,12 @@ structure Target.MLIR.Compiled (t : Target) (src : Certified Γ a p P Q) where
 
 macro "sys_support" : tactic => `(tactic|
       first
+      | exact Sys.Program.supported _ (Sys.fallible_fits _) (fun _ => Sys.fallible_accepts _)
+      | exact Sys.Program.supported _ (Sys.allocFits64 _) (fun _ => Sys.unrestricted_accepts _)
+      | exact Sys.Program.supported _ (Sys.library_fits _ (Sys.fallible_fits _))
+          (fun _ => Sys.library_accepts _ (Sys.fallible_accepts _))
+      | exact Sys.Program.supported _ (Sys.allocFits64 _)
+          (fun _ => Sys.library_accepts _ (Sys.unrestricted_accepts _))
       | exact Sys.Program.supported _ (Sys.allocator_fits _)
       | exact Sys.Program.supported _ (Sys.library_fits _ (Sys.allocator_fits _))
       | exact Sys.Program.supported _ (Sys.allocFits64 _)

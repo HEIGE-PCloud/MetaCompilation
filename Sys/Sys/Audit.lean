@@ -151,6 +151,14 @@ def Program.audit {p : Policy} (handler : p.Handler) (ρ : Env Γ) (names : Name
   | .switch tag left right =>
     if tag.eval ρ = 0 then left.audit handler ρ names h hist log else
     if tag.eval ρ = 1 then right.audit handler ρ names h hist log else (hist, .error .invalidTag)
+  | .attempt n yes no =>
+    let count := n.eval ρ
+    let r := (handler hist (.allocate count)).val
+    let events := ⟨.allocate count, r⟩ :: hist
+    if r then
+      yes.audit handler (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩) (Names.push names (.leaf []))
+        (h.push (some ⟨count, true, fun _ => none⟩)) events log
+    else no.audit handler ρ names h events log
   | .branch test yes no => if test.eval ρ then yes.audit handler ρ names h hist log
     else no.audit handler ρ names h hist log
   | .fold n init body =>
@@ -176,7 +184,7 @@ theorem Program.erase_audit (code : Program Γ t) {p : Policy} (handler : p.Hand
     split
     · exact ir _ _ _ _ _
     · rfl
-  | branch test yes no left right =>
+  | branch test yes no left right | attempt test yes no left right =>
     rw [audit, eval]
     split
     · exact left _ _ _ _ _

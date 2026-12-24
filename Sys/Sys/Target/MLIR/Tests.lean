@@ -8,6 +8,7 @@ import Sys.LinkExample
 import Sys.Validate
 import all Sys.CoreTests
 import all Sys.FlowTests
+import all Sys.FallibleTests
 import all Sys.DataTests
 import all Sys.ArrayTests
 import all Sys.BuilderTests
@@ -77,6 +78,21 @@ example (x : Word) (h : Heap) :
   contradiction
 
 end Sys.Tests
+
+namespace Sys.FallibleTests
+
+example := compile .p32 (Examples.probeSpec
+  ((fallibleAllocator .p32).withLibrary (fun _ x _ => x))).certify
+example := compileOptimized .p32 (Examples.probeSpec (fallibleAllocator .p32)).certify optimize
+example := compileOptimized .p64 (Examples.probeSpec Policy.unrestricted).certify optimize
+
+-- Repeating an identical request can yield a different answer. The loop
+-- must pass the denial to the handler before the second attempt.
+example : (retry.function .p64).eval ᵖ[7] (World.ofHandler afterDenial #[] []) =
+    .ok (ᵖ[11], World.ofHandler afterDenial #[none]
+      [⟨.allocate 7, true⟩, ⟨.allocate 7, false⟩]) := rfl
+
+end Sys.FallibleTests
 
 namespace Sys.FlowTests
 -- Stop recognition checks both the tested variable and the returned state.

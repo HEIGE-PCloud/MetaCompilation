@@ -47,7 +47,7 @@ def build_native(root, emitter, tmp, example, name, *args):
         check(ir.index(ops[0]) < ir.index(payload) < ir.index(ops[1]), True)
     extra = []
     if example in ("sysVec", "sysVec32", "sysList", "sysList32", "sysHandle", "sysHandle32",
-                   "sysBox", "sysBox32"):
+                   "sysBox", "sysBox32", "sysProbe", "sysProbe32"):
         # Match the allocation ABI of each index width, including
         # 32-bit indices on a host with 64-bit pointers.
         ir = ir.replace(b"@malloc(", b"@checked_alloc(")
@@ -265,6 +265,8 @@ def main():
             ("sysMean32", "sys_mean32"),
             ("sysArena", "sys_arena"),
             ("sysArena32", "sys_arena32"),
+            ("sysProbe", "sys_probe"),
+            ("sysProbe32", "sys_probe32"),
             ("sysBox", "sys_box"),
             ("sysBox32", "sys_box32"),
             ("sysHash", "sys_hash"),
@@ -305,6 +307,18 @@ def main():
                             expected = frame | offset if entry & 3 == 3 and frame else 0
                             check(fn(table, table, 0, len(values), 1, addr), expected)
                     check(list(table), values)
+            elif example in ("sysProbe", "sysProbe32"):
+                fn.argtypes = [c.c_uint32, c.c_uint32]
+                library.check_probe.argtypes = [c.c_uint64, c.c_uint, c.c_uint]
+                for n in (0, 1, 7, 512, 2**29 - 1, 2**29, 2**32 - 1):
+                    # Large requests never allocate real storage. Overflow must
+                    # be rejected before calling even a refusing allocator.
+                    for deny in ([1] if n > 512 else [0, 1]):
+                        library.refuse_allocations(deny)
+                        result = fn(n, 0xDEADBEEF)
+                        check(result, 0 if deny else (0xDEADBEEF if n else 1))
+                        fits = not example.endswith("32") or n < 2**29
+                        check(library.check_probe(4*n, int(fits), int(not deny)), 1)
             elif example in ("sysIncrement", "sysIncrement32"):
                 index = c.c_uint32 if example.endswith("32") else c.c_uint64
                 fn.argtypes = descriptor[:2] + [index] * 3 + [c.c_uint32]

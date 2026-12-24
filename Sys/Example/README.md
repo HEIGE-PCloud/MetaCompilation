@@ -9,6 +9,8 @@ From the repository root, compile and run one file at a time.
 # 21
 ./Sys/Example/run Power 3 10
 # 59049
+./Sys/Example/run Reserve 4096 64
+# 4096 when the first allocation succeeds
 ./Sys/Example/run WordCount "one  two three"
 # 3
 ./Sys/Example/run PrefixSum 3 1 4 1 5
@@ -80,6 +82,8 @@ accept every initialized slice. Each program supplies its own postcondition.
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
 `grind [needed]` to solve them. [Power](Power.lean) uses `sys_tailrec`
 to prove exponentiation by squaring with wrapping `UInt32` arithmetic.
+[Reserve](Reserve.lean) matches on `tryAlloc`, retries after refusal and
+proves cleanup for every allocator response.
 For read-only loops, `sys_scan`
 builds the invariant from the prefix function. See [WordCount](WordCount.lean)
 and [Decimal](Decimal.lean). [PrefixSum](PrefixSum.lean) updates its input,

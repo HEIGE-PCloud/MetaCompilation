@@ -65,6 +65,12 @@ private def windowReference : IO String := do
 public def main (args : List String) : IO Unit := do
   let text ← match args with
     | ["sysReference"] => sysReference
+    | ["sysProbe"] =>
+      pure ((Sys.Target.MLIR.compile .p64 (Sys.Examples.probeSpec (Sys.fallibleAllocator .p64)).certify).target.emit
+        "sys_probe")
+    | ["sysProbe32"] =>
+      pure ((Sys.Target.MLIR.compile .p32 (Sys.Examples.probeSpec (Sys.fallibleAllocator .p32)).certify).target.emit
+        "sys_probe32")
     | ["sysIncrement"] =>
       pure ((Sys.Target.MLIR.compile .p64 Sys.Examples.checkedIncrement).target.emit "sys_increment")
     | ["sysIncrement32"] =>

@@ -223,6 +223,8 @@ inductive Program : List Ty → Ty → Type where
   | poke (w : Expr Γ (.window true)) (i x : Expr Γ .u32) : Program Γ .unit
   | alloc : Program Γ .cell
   | allocSlice (n : Expr Γ .u32) : Program Γ .slice
+  /-- Only the success arm obtains a handle to the new allocation. -/
+  | attempt (n : Expr Γ .u32) (yes : Program (.slice :: Γ) a) (no : Program Γ a) : Program Γ a
   | release (s : Expr Γ .slice) : Program Γ .unit
   | rmw (kind : Atomic) (s : Expr Γ .slice) (i arg : Expr Γ .u32) : Program Γ .u32
   | dot4 (args : Args Γ DotArgs) : Program Γ .u32
@@ -263,6 +265,12 @@ def Program.denote (ρ : Env Γ) : Program Γ t → Sys (Value t)
   | .poke w i x => atomic ((w.eval ρ).store (i.eval ρ) (x.eval ρ))
   | .alloc => Cell.alloc
   | .allocSlice n => Slice.alloc (n.eval ρ)
+  | .attempt n yes no => do
+    let count := n.eval ρ
+    if ← ask (.allocate count) then
+      let base ← atomic (Heap.alloc count)
+      yes.denote (Env.push (t := .slice) ρ ⟨base, count⟩)
+    else no.denote ρ
   | .release s => (s.eval ρ).release
   | .rmw kind s i x => atomic ((s.eval ρ).rmw kind (i.eval ρ) (x.eval ρ))
   | .dot4 args => atomic (Sys.dot4 (args.eval ρ))

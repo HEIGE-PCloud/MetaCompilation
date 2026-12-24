@@ -7,7 +7,25 @@ static void *oldest, *newest;
 static uint64_t sizes[34];
 static unsigned allocated, released, failed;
 
+static unsigned refuse, attempts;
+static uint64_t requested;
+
+void refuse_allocations(unsigned deny) {
+    refuse = deny;
+    attempts = 0;
+}
+
+int check_probe(uint64_t bytes, unsigned called, unsigned granted) {
+    int ok = !failed && !oldest && !newest && attempts == called
+          && (!called || requested == bytes) && allocated == granted && released == granted;
+    allocated = released = refuse = attempts = 0;
+    return ok;
+}
+
 void *checked_alloc(INDEX_T bytes) {
+    attempts++;
+    requested = bytes;
+    if (refuse) return NULL;
     void *ptr = malloc(bytes ? bytes : 1);
     if (!ptr || newest || allocated >= 34) abort();
     sizes[allocated++] = bytes;

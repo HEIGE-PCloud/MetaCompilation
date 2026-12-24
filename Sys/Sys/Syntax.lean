@@ -440,7 +440,10 @@ private meta partial def bodyTerm (recursion : Option Recursion) (s : Scope) (fl
       sequence (← `(Program.fold $(← expression ctx count) $(← expression ctx init) $inner))
     | `(doElem| match $x:term with $alts:matchAlt*) =>
       let (armFlow, finish) ← joinPlan s next (alts.map fun alt => ⟨alt.raw[3]⟩) true (!rest.isEmpty)
-      let value ← expression ctx x
+      let request := match x with
+        | `($op:ident $n:term) => if op.getId == `tryAlloc then some n else none
+        | _ => none
+      let value ← expression ctx (request.getD x)
       let mut owner : Option Name := none
       let mut arms := #[]
       let mut labels := #[]
@@ -469,6 +472,10 @@ private meta partial def bodyTerm (recursion : Option Recursion) (s : Scope) (fl
           let arm := mkIdentFrom c (Name.mkSimple ("arm_" ++ name.getString!))
           let arg ← `(namedArgument| ($arm:ident := Arm.binders $(quote vars.length) $code))
           arms := arms.push ⟨arg.raw⟩
+      if request.isSome then
+        let ([`none, `some], [l, r]) := (labels.toList, arms.toList)
+          | Macro.throwErrorAt x "expected none and some for tryAlloc"
+        return ← finish (← `(Program.attempt $value $r $l))
       let branch ← match labels.toList, arms.toList with
         | [`none, `some], [l, r] => `(Program.matchOption $value $l $r)
         | [`inl, `inr], [l, r] => `(Program.matchSum $value $l $r)

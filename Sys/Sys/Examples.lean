@@ -8,6 +8,37 @@ open MetaCompilation.Runtime
 namespace Sys.Examples
 @[expose] public section
 
+/-- Exercise both outcomes, including a grant of zero words. -/
+def probe := sys% (n : UInt32, value : UInt32) do
+  match tryAlloc n with
+  | none => return 0
+  | some buf =>
+    if 0 < n then
+      set buf 0 value
+      let result ← get buf 0
+      release buf
+      return result
+    release buf
+    return 1
+
+def probeSpec (p : Policy) : Contract probe p where
+  pre := fun _ _ _ => True
+  post := fun ρ h hist result after events =>
+    let n := ρ .here
+    (events = ⟨.allocate n, false⟩ :: hist ∧ after = h ∧ result = 0) ∨
+    (events = ⟨.allocate n, true⟩ :: hist ∧ after = h.push none ∧
+      result = if 0 < n then ρ (.there .here) else 1)
+  correct := by
+    intro ρ h hist _
+    unfold probe
+    sys_wp
+    simp (config := {contextual := true}) [Slice.store, Slice.load, Heap.store, Heap.lookup,
+      Heap.load, Heap.dealloc, Slice.index, UInt32.lt_iff_toNat_lt,
+      Bind.bind, Except.bind, Array.setIfInBounds, Array.set_push]
+    intro _ _
+    refine ⟨_, _, ⟨rfl, rfl⟩, h.push none, ?_, rfl, rfl⟩
+    simp [Array.set_push]
+
 def increment := sys% (p : Cell, n : UInt32) do
   let old ← read p
   let newValue := old + n

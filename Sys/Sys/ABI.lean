@@ -105,6 +105,39 @@ theorem allocFits64 (p : Policy) : AllocFits p .p64 := by
   have := n.toNat_lt
   omega
 
+/-- A native fallible allocation may return null for any size. It can
+succeed only when the signed byte extent is representable. -/
+def fallibleAllocator (t : IndexWidth) : Policy where
+  permits _ q := match q with
+    | .allocate n => fun ok => ok = true → 4 * n.toNat < t.limit
+    | .foreign .. => fun _ => True
+    | .call .. => fun _ => True
+  fallback _ q := match q with
+    | .allocate _ => ⟨false, by simp⟩
+    | .foreign .. => ⟨0, trivial⟩
+    | .call _ _ before => ⟨.ok (0, before), trivial⟩
+
+def AcceptsAllocation (p : Policy) (t : IndexWidth) : Prop :=
+  ∀ hist (n : UInt32) r, (r = true → 4 * n.toNat < t.limit) → p.permits hist (.allocate n) r
+
+theorem library_accepts (lib : Library) (ok : AcceptsAllocation p t) :
+    AcceptsAllocation (p.withLibrary lib) t := ok
+
+theorem fallible_fits (t : IndexWidth) : AllocFits (fallibleAllocator t) t :=
+  fun _ _ permit => permit rfl
+
+theorem fallible_accepts (t : IndexWidth) : AcceptsAllocation (fallibleAllocator t) t :=
+  fun _ _ _ permit => permit
+
+theorem unrestricted_accepts (t : IndexWidth) : AcceptsAllocation Policy.unrestricted t :=
+  fun _ _ _ _ => trivial
+
+def Program.attempts : Program Γ a → Bool
+  | .bind x y | .switch _ x y | .branch _ x y => x.attempts || y.attempts
+  | .call f _ | .fold _ _ f => f.attempts
+  | .attempt .. => true
+  | _ => false
+
 /-- Only programs with a dynamic allocation need a limit on grants.
 Fixed-size cells are representable under every policy. -/
 def Program.Supported (p : Policy) (t : IndexWidth) : Program Γ a → Prop
@@ -113,10 +146,13 @@ def Program.Supported (p : Policy) (t : IndexWidth) : Program Γ a → Prop
   | .call f _ => f.Supported p t
   | .fold _ _ body => body.Supported p t
   | .allocSlice _ => AllocFits p t
+  | .attempt _ yes no => (AllocFits p t ∧ AcceptsAllocation p t) ∧ yes.Supported p t ∧ no.Supported p t
   | _ => True
 
-theorem Program.supported (code : Program Γ a) (ok : AllocFits p t) : code.Supported p t := by
-  induction code <;> simp_all only [Supported, and_self]
+theorem Program.supported (code : Program Γ a) (ok : AllocFits p t)
+    (allow : code.attempts = true → AcceptsAllocation p t := by intro h; contradiction) :
+    code.Supported p t := by
+  induction code <;> simp_all only [Supported, attempts, Bool.or_eq_true, and_self] <;> grind
 
 theorem Window.sub_ok {w dst : Window} {i n : UInt32} {h after : Heap} :
     w.sub i n h = .ok (dst, after) ↔
@@ -171,6 +207,15 @@ theorem Program.fits (code : Program Γ a) {p : Policy} {handler : p.Handler}
     rw [eval, Prod.mk.injEq] at ok
     obtain ⟨_, _, _, rfl, _⟩ := Window.sub_ok.mp ok.2
     exact w.fits ctx
+  | attempt n yes no iy ino =>
+    simp only [eval] at ok
+    split at ok
+    · rename_i grant
+      have permit := (handler hist (.allocate (n.eval ρ))).property
+      rw [grant] at permit
+      exact iy support.2.1 (Env.Fits.push (a := .slice) (x := ⟨⟨h.size⟩, n.eval ρ⟩)
+        ctx (support.1.1 hist _ permit)) ok
+    · exact ino support.2.2 ctx ok
   | allocSlice n =>
     simp only [eval] at ok
     split at ok

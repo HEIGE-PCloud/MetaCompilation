@@ -300,7 +300,8 @@ to a [`Sys UInt32` computation](Sys/Core.lean). Each observation budget
 counts requests, silent transitions and the terminal outcome. Straight-line
 atomic operations compose without extra transitions. The computation uses
 the word heap and records the history of replies, including on exhaustion.
-Allocation refusal and division by zero are explicit faults.
+Division by zero and refusal of `alloc` or `allocSlice` are explicit faults.
+`tryAlloc` exposes a refusal as a branch.
 
 The [`sys_wp` tactic](Sys/Safety.lean) reduces a source triple to
 conditions on the inputs, heap and permitted replies. A proof guarantees
@@ -419,11 +420,9 @@ uses a nested `let moments ← do` block and combines sums and sums of squares.
 
 [Evaluation](Sys/Eval.lean) agrees with the denotation under every
 permitted handler. Each successful run produces the same encoded result
-and final heap in SSA. The source postcondition can mention the request
-history. The SSA evaluator has no event log, so this theorem relates the
-returned values and memory only. Generated allocations assume a reliable
-allocator. A program that can reach an allocation refusal cannot establish
-the required source safety certificate.
+and final heap in SSA. The [simulation](Sys/Target/MLIR/Compile.lean)
+also preserves the history of allocation and foreign replies. Later
+requests can depend on those replies, including across calls and loops.
 
 The ABI maps `UInt32` to `i32`, `Bool` to `i1` and both `Cell` and
 `Slice` to identity-layout `memref<?xi32>` values. The descriptor covers
@@ -684,7 +683,7 @@ target. The compiler discharges the policy check automatically for that
 policy, for any policy on a 64-bit target, and for programs without dynamic
 allocation. A custom policy for dynamic allocation on a 32-bit target
 requires a proof that grants fit. The generated code assumes successful
-allocation on certified paths. Native out-of-memory recovery is still open.
+allocation on certified paths using these operations.
 
 [The full example](Sys/VectorExample.lean) builds a vector, computes
 an order-sensitive checksum and disposes of the vector. The proof covers
@@ -692,6 +691,44 @@ every permitted input length for which growth fits. A sufficient bound
 for either target is 2²⁸ input words. To emit the example, use
 `Sys.Target.MLIR.compile .p32 (Sys.Vec.exampleSpec .p32).certify` or substitute `.p64`
 in both positions.
+
+### Recovering from allocation failure
+
+`alloc` and `allocSlice` fault on refusal and require a reliable allocator
+on every reachable request. Existing vector growth uses that interface.
+To handle a refusal in the program, match on `tryAlloc` with a word count.
+
+```lean
+def capacity := sys% (n : UInt32) do
+  match tryAlloc n with
+  | none => return 0
+  | some buf =>
+    let size ← length buf
+    release buf
+    return size
+```
+
+The `none` arm receives no handle and the heap stays unchanged. The `some`
+arm gets a fresh, uninitialized slice of exactly `n` words. It can use
+ordinary ownership and borrowing rules. A zero-length request may produce
+either result. A granted empty slice still needs to be released.
+[Reserve](Example/Reserve.lean) retries with a second capacity after a
+refusal. Its contract covers the choices, order of requests, returned
+capacity and final heap for every possible sequence of replies.
+
+Use `fallibleAllocator t` for either index width or `Policy.unrestricted`
+on a 64-bit target. The [compiler check](Sys/ABI.lean) requires that the
+policy allow refusal at every request and allow success for every
+representable size. It rejects proofs that assume success for `tryAlloc`.
+This check also applies to calls inside the program and to optimized code.
+
+The [native helper](Sys/Target/MLIR/Allocation.lean) computes the byte
+extent in 64 bits and refuses unrepresentable sizes before calling
+`malloc`. It tests for null before granting the slice. The `nobuiltin`
+attribute keeps LLVM from eliminating allocation attempts whose result is
+observable only through a null check. The host allocator, printed descriptor
+layout and downstream lowering are trusted. A host that terminates a process
+under memory pressure cannot return a refusal to the program.
 
 ### Arena-linked lists
 
@@ -853,6 +890,7 @@ compilation guarantees.
 
 ### Phase 5 — Systems programming eDSL
 
+- [x] Support [recoverable allocation](#recovering-from-allocation-failure) with `tryAlloc`, including native null checks and target size limits.
 - [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
@@ -1148,6 +1186,24 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Fallible allocation and event histories
+
+- [Lean tests](Sys/FallibleTests.lean) check repeated requests with different
+  replies, stale access, lexical scope on failure and rejection of a policy
+  that promises success. [Target tests](Sys/Target/MLIR/Tests.lean) check
+  the loop's history and compile optimized programs for both index widths.
+- The [native harness](check.py) forces null and successful replies and checks
+  request sizes and free counts. A request for 2²⁹ words reaches the allocator
+  with 64-bit indices and is rejected before the call with 32-bit indices.
+- [Reserve tests](Example/check.py) inject refusals into optimized LLVM IR.
+  Before `nobuiltin`, Clang at `-O2` reduced the whole function to returning
+  the first argument even when the allocator would have refused it.
+  Removing the attribute in a temporary build reproduced the wrong answer
+  of 17 when the fallback capacity was 16.
+- `lake build`, `lake test`, eight standalone programs, 71 native Sys groups
+  and 20 MLIR groups passed. `#print axioms` on Reserve, `Program.lower_correct`
+  and `compile` reported only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Decreasing tail calls
 

@@ -174,6 +174,13 @@ def Program.wp (p : Policy) (ρ : Env Γ) (h : Heap) (hist : History) :
   | .poke w i x, Q => ∃ h', (w.eval ρ).store (i.eval ρ) (x.eval ρ) h = .ok ((), h') ∧ Q () h' hist
   | .alloc, Q => ∀ ok : Bool, p.permits hist (.allocate 1) ok →
     ok = true ∧ Q ⟨⟨h.size⟩⟩ (h.push (some ⟨1, true, fun _ => none⟩)) (⟨.allocate 1, ok⟩ :: hist)
+  | .attempt n yes no, Q =>
+    let count := n.eval ρ
+    ∀ reply : Bool, p.permits hist (.allocate count) reply →
+      let events := ⟨.allocate count, reply⟩ :: hist
+      if reply then
+        yes.wp p (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩) (h.push (some ⟨count, true, fun _ => none⟩)) events Q
+      else no.wp p ρ h events Q
   | .allocSlice n, Q => ∀ ok : Bool, p.permits hist (.allocate (n.eval ρ)) ok →
     ok = true ∧ Q ⟨⟨h.size⟩, n.eval ρ⟩ (h.push (some ⟨n.eval ρ, true, fun _ => none⟩))
       (⟨.allocate (n.eval ρ), ok⟩ :: hist)
@@ -226,6 +233,15 @@ private theorem Program.wp_consequence (code : Program Γ t) (p : Policy) (ρ : 
   case set | poke =>
     obtain ⟨h', e, post⟩ := ok
     exact triple_atomic e (implies _ _ _ post)
+  case attempt n yes no iy ino =>
+    rw [denote]
+    apply Triple.bind
+    apply triple_ask
+    intro reply permit
+    specialize ok reply permit
+    cases reply
+    · exact ino _ _ _ _ ok _ implies
+    · exact Triple.bind (triple_atomic rfl (iy _ _ _ _ ok _ implies))
   case alloc | allocSlice =>
     apply Triple.bind
     apply triple_ask

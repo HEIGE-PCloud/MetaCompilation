@@ -76,6 +76,7 @@ def Program.remap (σ : Renaming Γ Δ) : Program Γ t → Option (Program Δ t)
   | .call callee args => do return .call callee (← args.remap σ)
   | .fold count init body => do return .fold (← count.remap σ) (← init.remap σ) (← body.remap (Renaming.lift (Renaming.lift σ)))
   | .switch tag left right => do return .switch (← tag.remap σ) (← left.remap σ) (← right.remap σ)
+  | .attempt n yes no => do return .attempt (← n.remap σ) (← yes.remap σ.lift) (← no.remap σ)
   | .branch test yes no => do return .branch (← test.remap σ) (← yes.remap σ) (← no.remap σ)
   | .length s => do return .length (← s.remap σ)
   | .get s i => do return .get (← s.remap σ) (← i.remap σ)
@@ -108,6 +109,9 @@ theorem Program.remap_supported {σ : Renaming Γ Δ} {x : Program Γ a} {y : Pr
   case fold =>
     rename_i ih _ _ _ _ _ hb
     exact ih hb
+  case attempt =>
+    rename_i ih ik _ _ _ ha _ hb
+    exact fun h => ⟨h.1, ih ha h.2.1, ik hb h.2.2⟩
   case branch | switch =>
     rename_i ih ik _ _ _ ha _ hb
     exact fun h => ⟨ih ha h.1, ik hb h.2⟩
@@ -137,6 +141,16 @@ theorem Program.remap_denote {σ : Renaming Γ Δ} {ρ : Env Γ} {η : Env Δ}
   case branch | switch =>
     rename_i ih ik _ _ _ ha _ hb
     rw [ih h ha, ik h hb]
+  case attempt =>
+    rename_i ih ik _ _ _ ha _ hb
+    rw [ik h hb]
+    congr 1
+    funext r
+    split
+    · congr 1
+      funext base
+      exact ih (h.lift _) ha
+    · rfl
 
 
 end

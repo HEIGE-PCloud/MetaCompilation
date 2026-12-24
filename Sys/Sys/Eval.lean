@@ -74,6 +74,14 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
     (⟨.allocate 1, r⟩ :: hist, if r then
       .ok (⟨⟨h.size⟩⟩, h.push (some ⟨1, true, fun _ => none⟩))
       else .error .allocationFailed)
+  | .attempt n yes no =>
+    let count := n.eval ρ
+    let r := (handler hist (.allocate count)).val
+    let events := ⟨.allocate count, r⟩ :: hist
+    if r then
+      yes.eval handler (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩)
+        (h.push (some ⟨count, true, fun _ => none⟩)) events
+    else no.eval handler ρ h events
   | .allocSlice n =>
     let count := n.eval ρ
     let r := (handler hist (.allocate count)).val
@@ -139,6 +147,14 @@ theorem atomic (f : Exec α) : Finishes handler (Sys.atomic f) h hist (hist, f h
   refine ⟨0, fun {β} k n => ?_⟩
   change (((Sys.atomic f).observe (n + 1) h).bind k).run handler hist = _
   cases e : f h <;> simp [Sys.atomic, e, Trace.bind, Trace.run]
+
+theorem request {q : Request} {k : q.Reply → Sys α}
+    (next : Finishes handler (k (handler hist q).val) h (⟨q, (handler hist q).val⟩ :: hist) r) :
+    Finishes handler (ask q >>= k) h hist r := by
+  obtain ⟨cost, done⟩ := next
+  refine ⟨cost + 1, fun {β} cont n => ?_⟩
+  rw [bind_assoc]
+  exact done cont n
 
 theorem bind {x : Sys α} {k : α → Sys β} {r : Result α} {g : α → Heap → History → Result β}
     (first : Finishes handler x h hist r)
@@ -229,6 +245,13 @@ theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler
       (n + 1) h).run handler _ = _
     cases e : (handler hist (.allocate 1)).val <;> rfl
 
+  | attempt count yes no iy ino =>
+    rw [denote, eval]
+    apply Finishes.request
+    split
+    · exact (Finishes.atomic _).bind (g := fun base h' hist' =>
+        yes.eval handler (Env.push (t := .slice) ρ ⟨base, count.eval ρ⟩) h' hist') (fun _ _ _ _ => iy _ _ _)
+    · exact ino _ _ _
   | allocSlice count =>
     refine ⟨1, fun {β} k n => ?_⟩
     rw [denote, Slice.alloc, bind_assoc, eval]

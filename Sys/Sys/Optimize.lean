@@ -45,6 +45,7 @@ def optimize (c : Available Γ) : Program Γ a → Program Γ a
   | .peek w i => .peek (c.visit w).simplify (c.visit i).simplify
   | .poke w i x => .poke (c.visit w).simplify (c.visit i).simplify (c.visit x).simplify
   | .alloc => .alloc
+  | .attempt n yes no => .attempt (c.visit n).simplify (yes.optimize (c.push none)) (no.optimize c)
   | .allocSlice n => .allocSlice (c.visit n).simplify
   | .release s => .release (c.visit s).simplify
   | .rmw kind s i x => .rmw kind (c.visit s).simplify (c.visit i).simplify (c.visit x).simplify
@@ -69,6 +70,15 @@ theorem optimize_denote {ρ : Env Γ} {c : Available Γ} (hc : c.Valid ρ) (x : 
     apply Available.Valid.push
     · exact hc.push (by simp)
     · simp
+  case attempt _ _ _ ih ik =>
+    rw [Expr.eval_simplify, hc.visit, ik hc]
+    congr 1
+    funext r
+    split
+    · congr 1
+      funext base
+      exact ih (hc.push (by simp))
+    · rfl
   case branch _ _ _ ih ik | switch _ _ _ ih ik => rw [ih hc, ik hc]
 
 theorem optimize_supported (x : Program Γ a) (c : Available Γ) (h : x.Supported p t) :
@@ -76,6 +86,7 @@ theorem optimize_supported (x : Program Γ a) (c : Available Γ) (h : x.Supporte
   induction x <;> simp only [optimize, Supported] at * <;> try trivial
   case bind _ _ ih ik | branch _ _ _ ih ik | switch _ _ _ ih ik =>
     exact prune_supported _ ⟨ih _ h.1, ik _ h.2⟩
+  case attempt _ _ _ ih ik => exact ⟨h.1, ih _ h.2.1, ik _ h.2.2⟩
   case call _ _ ih => exact ih _ h
   case fold _ _ _ ih => exact prune_supported _ (ih _ h)
 

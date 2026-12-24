@@ -3,6 +3,7 @@
 from math import gcd
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 def build(name):
@@ -26,6 +27,35 @@ def check(binary, args, expected, stdin=None):
     result = subprocess.run([binary, *map(str, args)], input=stdin, stdout=subprocess.PIPE, check=True, timeout=10)
     if result.stdout != f"{expected}\n".encode():
         raise AssertionError((binary.name, args, expected, result.stdout))
+
+
+def check_reserve(binary):
+    check(binary, [1024, 32], 1024)
+    # Inject refusals *after* optimization. If LLVM elides a malloc/free
+    # pair, the fallback tests must still catch the lost failure path.
+    ir = subprocess.check_output([
+        "clang", "-Wno-override-module", "-O2", "-S", "-emit-llvm",
+        binary.with_suffix(".ll"), "-o", "-",
+    ], text=True)
+    ir = "".join(line.replace("@malloc(", "@limited(") if "call " in line else line
+                 for line in ir.splitlines(keepends=True))
+    ir += """
+define internal ptr @limited(i64 %bytes) {
+  %fits = icmp ule i64 %bytes, 64
+  br i1 %fits, label %grant, label %deny
+grant:
+  %buf = call ptr @malloc(i64 %bytes)
+  ret ptr %buf
+deny:
+  ret ptr null
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        limited = Path(tmp) / "Reserve"
+        subprocess.run(["clang", "-Wno-override-module", "-x", "ir", "-", "-o", limited],
+                       input=ir, text=True, check=True)
+        for a, b, expected in [(16, 1, 16), (17, 16, 16), (17, 18, 0), (2**32 - 1, 1, 1)]:
+            check(limited, [a, b], expected)
 
 
 def main():
@@ -54,6 +84,9 @@ def main():
         for n in (0, 1, 2, 3, 10, 31, 32, 2**31, 2**32 - 1):
             check(power, [base, n], pow(base, n, 2**32))
     print("Power passed")
+
+    check_reserve(build("Reserve"))
+    print("Reserve passed")
 
     words = build("WordCount")
     check(words, ["one   two\tthree"], 3)
