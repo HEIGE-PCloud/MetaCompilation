@@ -15,6 +15,7 @@ public import MLIR.Source.MutCompile
 public import MLIR.Source.ByteCompile
 public import MLIR.Sys.Syntax
 public import MLIR.Sys.Compile
+public import MLIR.Sys.QueueRefinement
 public import MLIR.Sys.Optimize
 public import MLIR.Sys.Validate
 public import MLIR.Sys.Specialize

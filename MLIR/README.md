@@ -9,7 +9,7 @@ The verified compiler supports [typed Sys programs](#the-sys-language), folds ov
 [in-place pair updates](#in-place-reversal) and [byte transfers](#byte-transfers).
 It uses the repository's Lean toolchain and has no external Lean dependencies.
 
-**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue in progress.**
+**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue complete for the SPSC protocol · M12 GPU transpose in progress.**
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
@@ -1184,7 +1184,7 @@ compilation guarantees.
 
 ### Phase 8 — Further research
 
-- [ ] **Concurrency.** Model atomics, memory ordering, synchronization, race freedom and lock-free algorithms.
+- [x] **Concurrency, first protocol.** Model acquire-release flag handoff and prove bounded single-producer/single-consumer attempts. General weak memory and multi-producer queues remain future work.
 - [ ] **GPU programming.** Verify indexing, shared memory, barriers, tiling and parallel transformations.
 - [ ] **Operating systems.** Explore virtual memory, interrupts, device access, privileged instructions and long-running services.
 - [ ] **Agent-generated compilers.** Let agents propose representations, compilers and optimizations. Check proofs against the original specification before benchmarking candidates.
@@ -1208,8 +1208,8 @@ baseline. A milestone can draw on more than one phase.
 | M8 | Complete | [Hash map](MLIR/Sys/HashMap.lean) | Modular proofs of representation invariants |
 | M9 | Complete | [Stack allocator](MLIR/Sys/Arena.lean) | Raw storage and abstraction boundaries |
 | M10 | Complete | [Matrix multiplication](MLIR/Sys/Matrix.lean) | Specialization, optimization and vectorization |
-| M11 | In progress | Concurrent queue | Atomics and concurrent ownership |
-| M12 | Planned | GPU matrix transpose | Parallel indexing, race freedom and synchronization |
+| M11 | Complete | [Concurrent queue](MLIR/Sys/QueueNative.lean) | Atomics and concurrent ownership |
+| M12 | In progress | GPU matrix transpose | Parallel indexing, race freedom and synchronization |
 
 ### M1 acceptance criteria
 
@@ -1371,14 +1371,49 @@ all four measured sizes. The vector version remains opt-in.
 
 ### M11 acceptance criteria
 
-- [ ] Define a bounded queue with one producer and one consumer. Specify
+- [x] Define a bounded queue with one producer and one consumer. Specify
   publication, reclamation and the synchronization needed for slot reuse.
-- [ ] Prove FIFO behavior, bounded indices and freedom from conflicting
+- [x] Prove FIFO behavior, bounded indices and freedom from conflicting
   payload accesses under interleaving. Document progress assumptions.
-- [ ] Compile and exercise actual atomic operations. Check emitted memory
+- [x] Compile and exercise actual atomic operations. Check emitted memory
   order and run independent threaded producer and consumer tests.
 
+[Queue](MLIR/Sys/Queue.lean) models a fixed positive capacity with one
+producer and one consumer. Initialize both word arrays and both cursors
+to zero. Each endpoint probes its flag with atomic OR of zero. A free
+slot belongs to the producer and a full slot belongs to the consumer.
+An exchange publishes a new value or returns a slot for reuse. Each flag's
+RMWs are ordered and acquire the preceding release. A single try has
+bounded work assuming bounded atomic operations. Repeated retries need
+the peer to make progress.
+
+`Runs.fifo` proves that every finite interleaving returns a prefix of the
+input stream. `Runs.access` proves bounded indices and excludes overlapping
+payload access. [Source contracts](MLIR/Sys/QueueNative.lean) specify exact
+changes to the arrays and the consumer's private output. [Refinement](MLIR/Sys/QueueRefinement.lean)
+maps each uninterrupted completed call to its protocol transitions. Advance
+only on success. The compiler theorem still relates sequential executions.
+The model assumes the stated per-slot synchronization and distinct buffers.
+A general concurrent compiler refinement and LLVM weak-memory proof are open.
+
+### M12 acceptance criteria
+
+- [ ] Specify a rectangular transpose and a tiled implementation with edge tiles.
+- [ ] Prove input and output bounds, unique writers, shared-memory initialization,
+  uniform barrier participation and agreement with the sequential result.
+- [ ] Emit and check a GPU kernel and independently execute the tiled algorithm.
+
 ## Verification log
+
+### 2026-12-24 — SPSC queue
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and
+  `python3 MLIR/check.py` passed. The native tests check acquire-release OR
+  and exchange around the payload access for both index widths. Separate
+  threads delivered 1024 words at each capacity of 1, 3 and 64, including
+  zero and UINT32_MAX. Deterministic checks cover full and empty attempts.
+- `lake build MLIR.Sys.QueueRefinement` checked the mapping from the Sys
+  postconditions to the queue model.
 
 ### 2026-12-24 — Source proof automation and native entry points
 

@@ -1,6 +1,7 @@
 module
 
 import MLIR.Sys.Examples
+import MLIR.Sys.QueueNative
 import MLIR.Sys.WindowExample
 import MLIR.Sys.Search
 import MLIR.Sys.Parity
@@ -111,6 +112,18 @@ public def main (args : List String) : IO Unit := do
       pure ((MLIR.Sys.compile .p64 MLIR.Sys.Linked.reverseChecked.certify).target.emit "sys_list_reverse")
     | ["sysListReverse32"] =>
       pure ((MLIR.Sys.compile .p32 MLIR.Sys.Linked.reverseChecked.certify).target.emit "sys_list_reverse32")
+    | ["sysQueuePush"] =>
+      pure ((MLIR.Sys.Queue.pushCompiled .p64).target.emit "sys_queue_push")
+    | ["sysQueuePush32"] =>
+      pure ((MLIR.Sys.Queue.pushCompiled .p32).target.emit "sys_queue_push32")
+    | ["sysQueuePop"] =>
+      pure ((MLIR.Sys.Queue.popCompiled .p64).target.emit "sys_queue_pop")
+    | ["sysQueuePop32"] =>
+      pure ((MLIR.Sys.Queue.popCompiled .p32).target.emit "sys_queue_pop32")
+    | ["sysQueueAdvance"] =>
+      pure ((MLIR.Sys.Queue.advanceCompiled .p64).target.emit "sys_queue_advance")
+    | ["sysQueueAdvance32"] =>
+      pure ((MLIR.Sys.Queue.advanceCompiled .p32).target.emit "sys_queue_advance32")
     | ["sysMatrixVector"] =>
       pure ((MLIR.Sys.Matrix.vectorized.compiled .p64).target.emit "sys_matrix_vector")
     | ["sysMatrixVector32"] =>
@@ -221,6 +234,7 @@ public def main (args : List String) : IO Unit := do
       "memcpy|memcpy32|memmove|memmove32|weighted|read2d|popcount|" ++
       "sysIncrement|sysIncrement32|sysSquare|sysDivide|sysTwice|sysBounded|" ++
       "sysExchange|sysExchange32|sysSum|sysSum32|sysSearch|sysSearch32|" ++
+      "sysQueuePush|sysQueuePush32|sysQueuePop|sysQueuePop32|sysQueueAdvance|sysQueueAdvance32|" ++
       "sysParity|sysParity32|sysStored|sysStored32|sysByteLE|sysByteLE32|sysByteBE|sysByteBE32|sysMatrix|sysMatrix32|sysMatrixColumns|sysMatrixColumns32|sysMatrixVector|sysMatrixVector32|sysSeparate|sysSeparate32|sysFused|sysFused32|sysScratch|sysScratch32|sysBaseline|sysBaseline32|sysOptimized|sysOptimized32|sysForeign|sysForeign32|sysTable|sysTable32|sysMean|sysMean32|sysArena|sysArena32|sysBox|sysBox32|sysHash|sysHash32|sysHandle|sysHandle32|sysSpan|sysSpan32|sysVec|sysVec32|sysList|sysList32|" ++
       "sysPool|sysPool32|sysListReverse|sysListReverse32|sysWindow|sysWindow32|" ++
       "sysWindowSum|sysWindowSum32|sysWindowReference|sysReference]"))

@@ -1,11 +1,14 @@
 """Lower the examples with MLIR and exercise the native 64-bit calling convention."""
 
 from bisect import bisect_left
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as c
 from itertools import combinations_with_replacement, permutations
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Barrier
+from time import monotonic, sleep
 
 
 def build_native(root, emitter, tmp, example, name):
@@ -47,6 +50,14 @@ def build_native(root, emitter, tmp, example, name):
         ["mlir-translate", "--mlir-to-llvmir"],
     ]:
         ir = subprocess.check_output(cmd, input=ir)
+    if example.startswith(("sysQueuePush", "sysQueuePop")):
+        ops = [line for line in ir.splitlines() if b"atomicrmw" in line]
+        check(len(ops), 2)
+        check(b"atomicrmw or " in ops[0] and b"i32 0 acq_rel" in ops[0], True)
+        value = b"1" if "Push" in example else b"0"
+        check(b"atomicrmw xchg " in ops[1] and b"i32 " + value + b" acq_rel" in ops[1], True)
+        payload = b"store i32" if "Push" in example else b"load i32"
+        check(ir.index(ops[0]) < ir.index(payload) < ir.index(ops[1]), True)
     extra = []
     if example in ("sysVec", "sysVec32", "sysList", "sysList32", "sysHandle", "sysHandle32",
                    "sysBox", "sysBox32"):
@@ -97,6 +108,75 @@ def check_matrix(fn, example):
         check(list(dst), [sentinel, *expected, sentinel])
 
 
+def check_queue(root, emitter, tmp, suffix):
+    """Exercise two separate native callers. ctypes.CDLL releases the GIL on each call."""
+    word = c.c_uint32
+    index = word if suffix else c.c_uint64
+    desc = [c.POINTER(word)] * 2 + [index] * 3
+
+    def function(op, argtypes):
+        name = "sys_queue_" + op + suffix
+        lib = build_native(root, emitter, tmp, "sysQueue" + op.title() + suffix, name)
+        fn = getattr(lib, name)
+        fn.argtypes = argtypes
+        fn.restype = word
+        return fn
+
+    push = function("push", desc * 2 + [word, word])
+    pop = function("pop", desc * 2 + [word] + desc)
+    advance = function("advance", [word, word])
+    check(advance(2**32 - 2, 2**32 - 1), 0)
+    check(advance(2**32 - 3, 2**32 - 1), 2**32 - 2)
+
+    def ref(array):
+        return (array, array, 0, len(array), 1)
+
+    for n in (1, 3, 64):
+        flags = (word * n)()
+        data = (word * n)()
+        result = (word * 1)(42)
+        ring = ref(flags) + ref(data)
+        dst = ref(result)
+        check(pop(*ring, 0, *dst), 0)
+        check(result[0], 42)
+        for i in range(n):
+            check(push(*ring, i, i), 1)
+        check(push(*ring, 0, 99), 0)
+        for i in range(n):
+            check(pop(*ring, i, *dst), 1)
+            check(result[0], i)
+
+        values = [0, 2**32 - 1] + [(i * 2654435761) % 2**32 for i in range(1022)]
+        start = Barrier(2, timeout=10)
+        deadline = monotonic() + 30
+
+        def transfer(write):
+            cursor = 0
+            received = []
+            start.wait()
+            for x in values:
+                while True:
+                    ok = push(*ring, cursor, x) if write else pop(*ring, cursor, *dst)
+                    if ok == 1:
+                        break
+                    check(ok, 0)
+                    if monotonic() > deadline:
+                        raise TimeoutError(("queue stalled", n, cursor, write))
+                    sleep(0.00005)
+                if not write:
+                    received.append(result[0])
+                cursor = advance(cursor, n)
+            return received
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            producer = pool.submit(transfer, True)
+            consumer = pool.submit(transfer, False)
+            producer.result()
+            check(consumer.result(), values)
+        check(list(flags), [0] * n)
+    print(f"sys_queue{suffix} passed")
+
+
 def main():
     if c.sizeof(c.c_void_p) != 8:
         raise RuntimeError("The MLIR examples assume a 64-bit target")
@@ -111,6 +191,8 @@ def main():
     updates = [tuple(map(int, row.split())) for row in rows]
     check(len(updates), 1192)
     with tempfile.TemporaryDirectory() as tmp:
+        for suffix in ("", "32"):
+            check_queue(root, emitter, tmp, suffix)
         for example, name in [
             ("guarded", "read_or_zero"),
             ("read", "read"),
