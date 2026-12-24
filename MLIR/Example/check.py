@@ -49,6 +49,15 @@ def main():
     reject(words, "one", "two")
     print("WordCount passed")
 
+    line = build("FirstLine")
+    if "scf.while" not in line.with_suffix(".mlir").read_text():
+        raise AssertionError("FirstLine must exit on the first match")
+    check(line, ["café\nworld"], 5)
+    for data in (b"", b"\n", b"x", b"\x00\r\n", b"abc\ndef\n", b"a" * 4096 + b"\n",
+                 b"\n" + b"z" * 100000, bytes(range(256))):
+        check(line, [], len(data.partition(b"\n")[0]), data)
+    print("FirstLine passed")
+
     decimal = build("Decimal")
     if "scf.while" not in decimal.with_suffix(".mlir").read_text():
         raise AssertionError("Decimal must stop the native loop at the first non-digit")

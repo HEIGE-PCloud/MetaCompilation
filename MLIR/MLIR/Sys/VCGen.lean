@@ -100,5 +100,51 @@ macro "sys_scan " rep:term " with " f:term : tactic => `(tactic|
    intro i hi
    sys_vcgen using $rep))
 
+/-- At the next candidate position, the first match is here exactly when
+the element passes the predicate. -/
+theorem find_at {xs : List UInt32} {p : UInt32 → Bool} {i : Nat}
+    (hi : i < xs.length) (pending : i ≤ xs.findIdx p) :
+    p xs[i] = true ↔ xs.findIdx p = i := by
+  rw [List.findIdx_eq hi]
+  refine ⟨fun h => ⟨h, ?_⟩, And.left⟩
+  intro j hj
+  by_cases hit : xs.findIdx p < xs.length
+  · exact ((List.findIdx_eq hit).mp rfl).2 j (by omega)
+  · have last := List.findIdx_le_length (xs := xs) (p := p)
+    exact List.findIdx_eq_length.mp (by omega) _ (List.getElem_mem _)
+
+def Searching (xs : List UInt32) (p : UInt32 → Bool) (i : Nat) (state : Bool × UInt32) :=
+  (state.1 = true ↔ xs.findIdx p < i) ∧ (state.1 = true → state.2.toNat = xs.findIdx p)
+
+scoped grind_pattern find_at => xs.findIdx p, xs[i]
+scoped grind_pattern List.findIdx_le_length => xs.findIdx p
+
+theorem find_rule {s : Slice} {h : Heap} {xs : List UInt32}
+    (rep : s.Models h xs) (p : UInt32 → Bool)
+    {body : Nat → Bool × UInt32 → Sys (Bool × UInt32)} {policy : Policy}
+    {x : Bool × UInt32} {hist : History} {Q : Post (Bool × UInt32)}
+    (init : x.1 = false)
+    (step : ∀ i, i < s.size.toNat → ∀ state, Searching xs p i state →
+      (body i state).Triple policy h hist
+        (fun y heap events => heap = h ∧ events = hist ∧ Searching xs p (i+1) y))
+    (done : ∀ state, Searching xs p xs.length state → Q state h hist) :
+    ∃ inv, LoopVC body policy s.size.toNat x h hist Q inv := by
+  refine ⟨fun i y heap events => heap = h ∧ events = hist ∧ Searching xs p i y,
+    ⟨⟨rfl, rfl, by simp [Searching, init]⟩, ?_, ?_⟩⟩
+  · rintro i hi state _ _ ⟨rfl, rfl, inv⟩
+    exact step i hi state inv
+  · rintro state _ _ ⟨rfl, rfl, inv⟩
+    exact done state (rep.1 ▸ inv)
+
+/-- Prove a first-match search with early return. The supplied predicate
+defines the index being sought. Any remaining conditions are source-level. -/
+macro "sys_find " rep:term " with " pred:term : tactic => `(tactic|
+  (sys_vcgen using $rep
+   refine MLIR.Sys.find_rule $rep $pred rfl ?_ ?_
+   · intro i hi state inv
+     sys_vcgen using $rep <;> try grind [MLIR.Sys.Searching]
+   · intro state inv
+     sys_vcgen <;> try grind [MLIR.Sys.Searching]))
+
 end
 end MLIR.Sys

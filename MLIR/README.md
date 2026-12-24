@@ -24,6 +24,7 @@ invocation. The [typed CLI](MLIR/Sys/CLI.lean) adds a trusted native MLIR
 ./MLIR/Example/run WordCount "one  two three"
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
 ./MLIR/Example/run Decimal "1_024KiB"
+printf 'hello\nthere' | ./MLIR/Example/run FirstLine
 ```
 
 Start with [the new systems eDSL](#the-sys-language) for the shared source language,
@@ -172,8 +173,19 @@ recognizes the branch that returns the unchanged loop state when the stop
 flag is set. A [simulation proof](MLIR/Sys/Compile.lean) shows that all
 remaining source iterations preserve the state, heap and history. This
 allows the [native loop](MLIR/SSA/Range.lean) to use `scf.while` and exit
-immediately. Ordinary counted loops keep `scf.for`. An early function return
-from inside a loop and general recursion remain open.
+immediately. Ordinary counted loops keep `scf.for`.
+
+A `return` leaves the enclosing program even from nested loops. A separate
+flag distinguishes a function return from an inner `break` when both appear.
+The loop needs an initial value for its inactive return slot. This currently
+requires `Representation.Padding`, so it supports words, booleans, unit,
+products and padded sums. Storage handles cannot be returned directly from
+inside a loop. General recursion remains open.
+
+[FirstLine](Example/FirstLine.lean) uses an early return to find the first LF.
+`sys_find rep with (· == 10)` proves agreement with `List.findIdx` and
+preservation of the heap and history. Its invariant records whether the first
+match precedes the current index and, if so, where it occurred.
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
 program with arguments `x` and `y`. Primitives such as `s.set i v` use
@@ -1493,6 +1505,14 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### First match and early return
+
+- [Flow tests](MLIR/Sys/FlowTests.lean) exercise nested returns, shadowing,
+  mixed jumps, tagged results, empty loops and mismatched result types.
+  [Proof tests](MLIR/Sys/Tests.lean) check that an incorrect predicate fails.
+- [FirstLine](Example/FirstLine.lean) compiles to a native `scf.while`.
+  Tests include empty input, UTF-8, embedded NUL and a long suffix after a match.
 
 ### Verified early loop termination
 

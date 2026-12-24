@@ -69,11 +69,61 @@ def word (prog : Program Γ .u32) (ρ : Env Γ) : Option UInt32 :=
   x := 3
   return x
 
-/-- error: return from a sys for loop is unsupported -/
-#guard_msgs in
-#check sys% (n : UInt32) do
-  for i in [:n] do return i
-  return 0
+def firstLarge := sys% (n : UInt32) do
+  for i in [:n] do
+    if 5 < i then return i
+  return 99
+
+def nestedReturn := sys% (n : UInt32) do
+  let mut total := 0
+  for i in [:n] do
+    if i == 0 then continue
+    for j in [:n] do
+      if i == 3 then return total + j
+      if j == 2 then break
+      total := total + 1
+    if i == 4 then break
+  return total + 10
+
+def branchReturn := sys% (n : UInt32) do
+  if n < 5 then
+    for j in [:n] do
+      return j + 4
+  return 23
+
+def optionReturn := sys% (n : UInt32) do
+  for i in [:n] do
+    if i == 0 then continue
+    return some i
+  return none UInt32
+
+def localReturn := sys% () do
+  let mut sum := 0
+  for i in [:3] do
+    let v ← if i == 0 then return 1 else return i
+    sum := sum + v
+  return sum
+
+#guard (optionReturn.eval Policy.reliable.fallback (Env.push Env.empty 4) #[] []).2.toOption.map
+  (fun result => result.1) == some (1, 1)
+#guard (optionReturn.eval Policy.reliable.fallback (Env.push Env.empty 1) #[] []).2.toOption.map
+  (fun result => result.1) == some (0, 0)
+
+#guard word firstLarge (Env.push Env.empty 0) == some 99
+#guard word firstLarge (Env.push Env.empty 7) == some 6
+#guard word nestedReturn (Env.push Env.empty 4) == some 4
+#guard word nestedReturn (Env.push Env.empty 3) == some 14
+#guard word branchReturn (Env.push Env.empty 1) == some 4
+#guard word branchReturn (Env.push Env.empty 0) == some 23
+#guard word branchReturn (Env.push Env.empty 5) == some 23
+#guard word localReturn Env.empty == some 4
+
+example : True := by
+  fail_if_success have _ := sys% (n : UInt32) do
+    for i in [:n] do
+      if i == 0 then return true
+    return 0
+  trivial
 
 example : True := by
   fail_if_success have _ := sys% () do

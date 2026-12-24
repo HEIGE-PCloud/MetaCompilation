@@ -9,6 +9,8 @@ From the repository root, compile and run one file at a time.
 # 3
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
 # 3 4 8 9 14
+printf 'hello\nthere' | ./MLIR/Example/run FirstLine
+# 5
 ./MLIR/Example/run Decimal "1_024KiB"
 # 1024
 ```
@@ -32,6 +34,7 @@ binary directly requires neither Lean nor MLIR.
 | File | Input and behavior |
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
+| [FirstLine.lean](FirstLine.lean) | Returns the byte index of the first line feed or the full length. The loop exits on a match. |
 | [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |

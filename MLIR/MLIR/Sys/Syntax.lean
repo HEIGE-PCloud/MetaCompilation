@@ -179,14 +179,14 @@ private meta def bundle (s : Scope) (names : List Name) : MacroM Term := do
 
 -- Extract a loop or branch result once, retaining the original local slots.
 private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (depth := 0)
-    (withStop := false) : MacroM Term := do
+    (headers := 0) : MacroM Term := do
   let mut locals := s
   let mut projections := #[]
   for name in names, i in [:names.length] do
     let mut v ← `(Var.here)
     for _ in [:(i + depth)] do v ← `(Var.there $v)
     let mut e ← `(Expr.var $v)
-    if withStop then e ← `(Expr.snd $e)
+    for _ in [:headers] do e ← `(Expr.snd $e)
     for _ in [:i] do e ← `(Expr.snd $e)
     if i + 1 < names.length then e ← `(Expr.fst $e)
     projections := projections.push e
@@ -195,7 +195,8 @@ private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (de
   for e in projections.reverse do code ← `(Program.bind (Program.ret $e) $code)
   return code
 
--- Jumps in a nested loop or a let RHS belong to that subprogram.
+-- A nested for intercepts break and continue. Return escapes every for
+-- up to the enclosing program, unless it belongs to a separate let RHS.
 private meta inductive Jump where
   | ret | stop | skip
   deriving BEq
@@ -203,6 +204,8 @@ private meta inductive Jump where
 private meta partial def exits (allPaths : Bool) (kind : Option Jump) (seq : DoSeq) : Bool :=
   (Parser.Term.getDoElems seq).any fun stmt =>
     match stmt with
+    | `(doElem| for $_:ident in $_:term do $body:doSeq) =>
+      !allPaths && (kind.isNone || kind == some .ret) && exits false (some .ret) body
     | `(doElem| return $_:term) => kind.isNone || kind == some .ret
     | `(doElem| break) => kind.isNone || kind == some .stop
     | `(doElem| continue) => kind.isNone || kind == some .skip
@@ -232,8 +235,17 @@ private meta def joinPlan (s : Scope) (next : Option Fallthrough) (arms : Array 
   return (some yieldVars, fun branch => do
     `(Program.bind $branch $(← unpack (s.push .anonymous) vars k)))
 
+private meta structure LoopExit where
+  leave : Bool → Fallthrough
+  answer : Scope → Term → MacroM Term
+
+private meta def finishReturn (loopExit : Option LoopExit) (s : Scope) (value : Term) : MacroM Term :=
+  match loopExit with
+  | none => `(Program.ret $value)
+  | some k => k.answer s value
+
 private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
-    (loopExit : Option (Bool → Fallthrough)) : List DoElem → MacroM Term
+    (loopExit : Option LoopExit) : List DoElem → MacroM Term
   | [] => match flow with
     | none => Macro.throwError "expected a final sys action or return"
     | some k => k s
@@ -253,8 +265,12 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
     | `(doElem| do $inner:doSeq) =>
       sequence (← bodyTerm s.freeze none none (Parser.Term.getDoElems inner).toList)
     | `(doElem| for $id:ident in $range:term do $body:doSeq) =>
-      let withStop := exits false (some .stop) body
-      if exits false (some .ret) body then Macro.throwErrorAt body "return from a sys for loop is unsupported"
+      let hasBreak := exits false (some .stop) body
+      let hasReturn := exits false (some .ret) body
+      let withStop := hasBreak || hasReturn
+      -- Only loops with both kinds of exit need a separate return tag.
+      let tagged := hasReturn && hasBreak
+      let headers := withStop.toNat + hasReturn.toNat + tagged.toNat
       let bound? ← match range with
         | `([:$n]) | `([0:$n]) => pure (some (← expression ctx n))
         | `($_:ident) => pure none
@@ -262,24 +278,30 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       let vars := s.mutableNames
       let outer := if bound?.isSome then s else s.push .anonymous
       let iter := (outer.push .anonymous).push .anonymous
-      let carry := fun (stop : Bool) (inner : Scope) => do
-        let vals ← bundle (inner.leave s) vars
+      let carry := fun (stop : Bool) (result : Option Term) (inner : Scope) => do
+        let mut vals ← bundle (inner.leave s) vars
+        if hasReturn then
+          let answer := result.getD (← `(Representation.Padding.term))
+          vals ← if vars.isEmpty then pure answer else `(Expr.pair $answer $vals)
+          if tagged then vals ← `(Expr.pair (Expr.bool $(quote result.isSome)) $vals)
         if withStop then `(Expr.pair (Expr.bool $(quote stop)) $vals) else pure vals
-      let leave := fun (stop : Bool) (inner : Scope) => do
-        `(Program.ret $(← carry stop inner))
+      let exit : LoopExit := {
+        leave := fun stop inner => do `(Program.ret $(← carry stop none inner))
+        answer := fun inner val => do `(Program.ret $(← carry true (some val) inner))
+      }
       let inside ← unpack iter vars (fun inner => do
         let stmts := (Parser.Term.getDoElems body).toList
         if bound?.isSome then
           let locals := inner.map fun x =>
             if x.slot == outer.length + 1 then {x with name := id.getId} else x
-          bodyTerm locals (some (leave false)) (some leave) stmts
+          bodyTerm locals (some (exit.leave false)) (some exit) stmts
         else
           let mut v ← `(Var.here)
           for _ in vars do v ← `(Var.there $v)
           -- Slice iteration snapshots the descriptor at loop entry.
           let src ← expression (List.replicate (vars.length + 2) .anonymous ++ outer.names) range
-          let code ← bodyTerm (inner.push id.getId) (some (leave false)) (some leave) stmts
-          `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1 withStop
+          let code ← bodyTerm (inner.push id.getId) (some (exit.leave false)) (some exit) stmts
+          `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1 headers
       -- A stopped iteration preserves the bundle and performs no further
       -- body effects, including the implicit load in slice iteration.
       let inside ← if withStop then do
@@ -287,10 +309,18 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
         `(Program.branch (Expr.fst $state) (Program.ret $state) $inside)
       else pure inside
       let count := bound?.getD (← `(Expr.var Var.here))
-      let init ← carry false outer
+      let init ← carry false none outer
       let after ← match next with
         | none => `(Program.ret Expr.unit)
-        | some k => unpack (outer.push .anonymous) vars k 0 withStop
+        | some k => unpack (outer.push .anonymous) vars k 0 headers
+      let after ← if hasReturn then do
+        let state ← `(Expr.var Var.here)
+        let state ← if tagged then `(Expr.snd $state) else pure state
+        let payload ← `(Expr.snd $state)
+        let value ← if vars.isEmpty then pure payload else `(Expr.fst $payload)
+        let done ← finishReturn loopExit (outer.push .anonymous) value
+        `(Program.branch (Expr.fst $state) $done $after)
+      else pure after
       let loop ← `(Program.bind (Program.fold $count $init $inside) $after)
       if bound?.isSome then return loop
       `(Program.bind (Program.length $(← expression ctx range)) $loop)
@@ -351,13 +381,13 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
         | none, none => `(Program.ret Expr.unit)
       finish (← `(Program.branch $test $left $right))
     | `(doElem| break) | `(doElem| continue) =>
-      let some leave := loopExit | Macro.throwErrorAt stmt "expected a sys for loop"
+      let some exit := loopExit | Macro.throwErrorAt stmt "expected a sys for loop"
       unless rest.isEmpty do Macro.throwErrorAt stmt "unreachable statement after loop jump"
       let stop := match stmt with | `(doElem| break) => true | _ => false
-      leave stop s
+      exit.leave stop s
     | `(doElem| return $x:term) =>
       unless rest.isEmpty do Macro.throwErrorAt stmt "sys return must be last"
-      `(Program.ret $(← expression ctx x))
+      finishReturn loopExit s (← expression ctx x)
     | `(doElem| let mut $id:ident ← $act:doElem) =>
       bindLocal id true (← bodyTerm s.freeze none none [act])
     | `(doElem| let mut $id:ident := $rhs:term) =>

@@ -41,6 +41,22 @@ example (p : Policy) (h : Heap) (hist : History) (n : Nat) (x : UInt32) :
     exact triple_pure eq
   · grind
 
+def findSmall := sys% (xs : Slice) do
+  let n ← length xs
+  for i in [:n] do
+    let x ← get xs i
+    if x < 32 then return i
+  return n
+
+example (ρ : Env [.slice]) (h : Heap) (hist : History)
+    (rep : (ρ .here).Models h xs) :
+    (findSmall.denote ρ).Triple Policy.unrestricted h hist
+      (fun a heap events => heap = h ∧ events = hist ∧
+        a.toNat = xs.findIdx (fun x => decide (x < 32))) := by
+  unfold findSmall
+  fail_if_success (solve | sys_find rep with (fun x => decide (x < 31)))
+  sys_find rep with (fun x => decide (x < 32))
+
 def scanWords := sys% (words : Slice) do
   let mut sum := 0
   for x in words do
