@@ -28,9 +28,12 @@ def toolchain():
 
 
 def build(source):
-    # Build only the support modules used by these examples.
-    subprocess.run(["lake", "-q", "build", "Sys.Syntax", "Sys.Target.MLIR.CLI",
-                    "Sys.VCGen"], cwd=root, stdout=sys.stderr, check=True)
+    # Let Lake build exactly this program's imports, including local libraries.
+    deps = subprocess.run(["lake", "-q", "lean", source, "--", "--deps"],
+                          cwd=root, stdout=subprocess.PIPE)
+    if deps.returncode:
+        sys.stderr.buffer.write(deps.stdout)
+        sys.exit(deps.returncode)
     emit = subprocess.run(["lake", "env", "lean", "-DwarningAsError=true", "--run", source],
                           cwd=root, stdout=subprocess.PIPE)
     if emit.returncode:

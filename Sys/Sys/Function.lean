@@ -57,5 +57,26 @@ def swap (α β : Type) [Representation α] [Representation β] : PureFn (α × 
     exact ⟨rfl, trivial, trivial⟩
 
 end PureFn
+
+/-- Split a Lean option and select the corresponding arm of a Sys match.
+The original input equation justifies both the tag and the payload. -/
+macro "sys_option " value:ident " using " arg:term : tactic => `(tactic|
+  (cases ($value) <;> sys_wp <;>
+     simp (config := {failIfUnchanged := false}) only
+       [Program.matchOption, Program.wp, Expr.eval, Expr.someE, Expr.noneE, Env.push, ($arg)]
+   all_goals first | refine Or.inl ⟨rfl, ?_⟩ | refine Or.inr ⟨rfl, ?_⟩
+   all_goals try exact ⟨rfl, trivial, trivial⟩))
+
+/-- Use a separately verified pure callee and substitute its model result.
+Any remaining proof concerns the caller's continuation. -/
+macro "sys_pure_call " fn:term " using " arg:term : tactic => `(tactic|
+  (apply (($fn).spec $arg _).use
+   · rfl
+   rintro result after events ⟨resultEq, heapEq, eventsEq⟩
+   subst result
+   subst after
+   subst events
+   try exact ⟨rfl, rfl, rfl⟩))
+
 end
 end Sys

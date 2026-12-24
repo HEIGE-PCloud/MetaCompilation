@@ -208,6 +208,10 @@ An excessive shift count produces poison. `Arith.shift_mod` proves that
 reducing the count modulo the width first avoids this fault when the width
 fits in the register. Remainder by zero is a separate fault.
 
+`Verified.emitPairDefs` renders two certified functions with distinct
+public names. Both use the same symbol table so private callees receive
+fresh names and repeated imports are emitted once.
+
 [Functions](MLIR/SSA/Func.lean) support forward `cf` branches, ordinary calls
 and bounded self-recursion. An ordinary call carries its definition, which
 is emitted as a fresh private function. `SSA.recursiveCall depth build` gives

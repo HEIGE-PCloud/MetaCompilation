@@ -43,23 +43,22 @@ public def files := r#"
     %in_ok = arith.cmpi sge, %in_fd, %zero : i32
     %out_ok = arith.cmpi sge, %out_fd, %zero : i32
     %ready = arith.andi %in_ok, %out_ok : i1
-    %sent = scf.if %ready -> i1 {
+    %status = scf.if %ready -> i32 {
       %no_arg = arith.constant false
-      %status = func.call @sys_pump(%in_fd, %out_fd, %no_arg, %argv) : (i32, i32, i1, !llvm.ptr) -> i32
-      %ok = arith.cmpi eq, %status, %zero : i32
-      scf.yield %ok : i1
+      %result = func.call @sys_pump(%in_fd, %out_fd, %no_arg, %argv) : (i32, i32, i1, !llvm.ptr) -> i32
+      scf.yield %result : i32
     } else {
-      scf.yield %ready : i1
+      %error = arith.constant 1 : i32
+      scf.yield %error : i32
     }
     %finish = llvm.call @fclose(%output) : (!llvm.ptr) -> i32
     %release = llvm.call @fclose(%input) : (!llvm.ptr) -> i32
     %written = arith.cmpi eq, %finish, %zero : i32
     %released = arith.cmpi eq, %release, %zero : i32
-    %complete = arith.andi %sent, %written : i1
-    %success = arith.andi %complete, %released : i1
+    %success = arith.andi %written, %released : i1
     cf.cond_br %success, ^done, ^fail
   ^done:
-    return %zero : i32
+    return %status : i32
   ^fail:
     %one32 = arith.constant 1 : i32
     return %one32 : i32

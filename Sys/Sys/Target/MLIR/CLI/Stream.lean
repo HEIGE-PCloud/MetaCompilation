@@ -23,7 +23,7 @@ private def constants : {a : Ty} → WordLayout a → Value a → List Nat
 
 -- Use the ordinary product ABI for state. In particular an Option is
 -- passed as its tag and payload, and a unit field has an i1 register.
-private def driver {a : Ty} (layout : WordLayout a) (start : Value a) : String :=
+private def driver {a : Ty} (layout : WordLayout a) (start : Value a) (validate : Bool) : String :=
   let types := a.lower.leaves.map SSA.Ty.text
   let names := fun tag => (List.range types.length).map fun i => "%" ++ tag ++ toString i
   let init := names "init"
@@ -33,6 +33,12 @@ private def driver {a : Ty} (layout : WordLayout a) (start : Value a) : String :
   let declarations := String.join (entries.map fun ((reg, ty), value) =>
     s!"    {reg} = arith.constant {value} : {ty}\n")
   let fields := SSA.csv types
+  let finish := if validate then
+      s!"    %accept = func.call @sys_finish({SSA.csv state}) : ({fields}) -> i1\n" ++
+      "    %malformed = arith.constant 3 : i32\n" ++
+      "    %status = arith.select %accept, %success, %malformed : i32\n" ++
+      "    return %status : i32\n"
+    else "    return %success : i32\n"
   let params := SSA.csv (state.zipWith (fun reg ty => reg ++ ": " ++ ty) types)
   r#"
   llvm.func @strlen(!llvm.ptr) -> i64
@@ -111,9 +117,7 @@ private def driver {a : Ty} (layout : WordLayout a) (start : Value a) : String :
     return %failure : i32
   ^done:
     %success = arith.constant 0 : i32
-    return %success : i32
-  }
-"#
+"# ++ finish ++ "  }\n"
 
 /-- For every initialized chunk and valid state, the compiled function
 returns the next state and a readable output prefix no longer than the
@@ -159,6 +163,22 @@ public theorem file_chunk_refines {σ : Type} [Representation σ] (f : Stream.St
   rw [valid.1, List.length_map] at bound
   exact ⟨used, after, ys, bound, initialized, congrArg (List.map UInt32.toUInt8) written, result⟩
 
+/-- At EOF the separately compiled validator accepts exactly those states
+accepted by the source model and preserves the heap and request history. -/
+public theorem finish_refines {σ : Type} [Representation σ] (finish : PureFn σ Bool)
+    (app : Compiled .p64 (File.finishSpec finish).certify)
+    (handler : Policy.unrestricted.Handler) (state : σ) (h : Heap) :
+    app.target.code.eval
+      ᵖ[encode .p64 (a := reprTy σ) (Representation.pack state)]
+      (World.ofHandler handler h []) =
+      .ok (ᵖ[encode .p64 (a := .bool) (finish.model state)], World.ofHandler handler h []) := by
+  let ρ : Env [reprTy σ] := Env.push Env.empty (Representation.pack state)
+  obtain ⟨_, _, _, _, _, ⟨x, same, rfl, rfl, rfl⟩, ok⟩ :=
+    app.refines handler ρ h ⟨state, rfl⟩ (Env.fits64 ρ)
+  have eq : state = x := Representation.injective _ same
+  subst x
+  exact ok
+
 private def standard := r#"
   func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
     %two = arith.constant 2 : i32
@@ -177,10 +197,16 @@ private def standard := r#"
 "#
 
 private def streamModule {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
-    (layout : WordLayout (reprTy σ)) (entry : String) : String :=
+    (layout : WordLayout (reprTy σ)) (entry : String)
+    (finish : Option (PureFn σ Bool) := none) : String :=
   let compiled := compile .p64 (Stream.spec step Policy.unrestricted).certify
-  SSA.emitModule .p64 (compiled.target.emitDefs "sys_stream" ++ Runtime.common ++
-    driver layout (Representation.pack initial) ++ entry)
+  let defs := match finish with
+    | none => compiled.target.emitDefs "sys_stream"
+    | some check =>
+      let validator := compile .p64 (File.finishSpec check).certify
+      compiled.target.emitPairDefs validator.target "sys_stream" "sys_finish"
+  SSA.emitModule .p64 (defs ++ Runtime.common ++
+    driver layout (Representation.pack initial) finish.isSome ++ entry)
 
 /-- Compile a stateful binary filter. Only states with handle-free
 representations can be kept between calls on the scratch buffer. -/
@@ -193,5 +219,12 @@ to replace anything already at that path. -/
 public def file {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
     (layout : WordLayout (reprTy σ) := by sys_word_layout) : String :=
   streamModule initial step layout Runtime.files
+
+/-- Validate the final state at EOF. Rejection returns 3 after cleanup.
+Completed output records remain available even on malformed input. -/
+public def checkedFile {σ : Type} [Representation σ] (initial : σ)
+    (step : Stream.Step σ) (finish : PureFn σ Bool)
+    (layout : WordLayout (reprTy σ) := by sys_word_layout) : String :=
+  streamModule initial step layout Runtime.files (some finish)
 
 end Sys.Target.MLIR.CLI

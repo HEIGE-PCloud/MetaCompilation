@@ -147,6 +147,17 @@ def Verified.emitDefs {P : Pre t I σ} (f : Verified P O) (name : String)
   let (entry, state) := (f.code.render name false).run {}
   String.join state.imports.reverse ++ String.join state.functions.reverse ++ entry
 
+/-- Render two certified exports in a shared naming context. Their private
+callees receive distinct symbols and common imports are declared once. -/
+def Verified.emitPairDefs {P : Pre t I σ} {Q : Pre t J σ}
+    (f : Verified P O) (g : Verified Q R) (first second : String)
+    (_valid : (validName first && validName second && first != second &&
+      !(importPrefix.toList.isPrefixOf first.toList) &&
+      !(importPrefix.toList.isPrefixOf second.toList)) = true := by decide) : String :=
+  let (left, state) := (f.code.render first false).run {}
+  let (right, state) := (g.code.render second false).run state
+  String.join state.imports.reverse ++ String.join state.functions.reverse ++ left ++ right
+
 def emitModule (t : Target) (defs : String) : String :=
   s!"// Required index width: {t.bits}\n" ++ "module {\n" ++ defs ++ "}\n"
 

@@ -27,7 +27,7 @@ def resume (f : Step σ) (acc : σ × List UInt32) (xs : List UInt32) :=
   let (state, output) := run f acc.1 xs
   (state, acc.2 ++ output)
 
-private theorem snoc_induction {α : Type} {motive : List α → Prop} (xs : List α)
+theorem snoc_induction {α : Type} {motive : List α → Prop} (xs : List α)
     (nil : motive []) (snoc : ∀ ys x, motive ys → motive (ys ++ [x])) : motive xs := by
   rw [← List.reverse_reverse xs]
   induction xs.reverse with

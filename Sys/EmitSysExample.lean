@@ -69,8 +69,8 @@ public def main (args : List String) : IO Unit := do
       let some k := kinds.find? fun k => kind == (if k.signed then "i" else "u") ++ toString k.bits
         | throw (IO.userError "expected u8, u16, u64, i8, i16, i32 or i64")
       let build := fun rem => (Sys.Target.MLIR.compile .p64 (Sys.Examples.divisionSpec k rem).certify).target
-      pure (MLIR.SSA.emitModule .p64 ((build false).emitDefs "sys_quotient" ++
-        (build true).emitDefs "sys_remainder"))
+      pure (MLIR.SSA.emitModule .p64
+        ((build false).emitPairDefs (build true) "sys_quotient" "sys_remainder"))
     | ["sysReference"] => sysReference
     | ["sysProbe"] =>
       pure ((Sys.Target.MLIR.compile .p64 (Sys.Examples.probeSpec (Sys.fallibleAllocator .p64)).certify).target.emit

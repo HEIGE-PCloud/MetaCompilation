@@ -146,6 +146,55 @@ define internal i64 @short_{name}(i32 %fd, ptr %buf, i64 %n) {{
                 raise AssertionError(("short I/O", stuck, result.returncode, result.stdout[:20]))
 
 
+def check_gray(binary):
+    # Include every possible little-endian sample. Rounding to the nearest
+    # output level has no ties since adjacent levels are 257 units apart.
+    llvm = binary.with_suffix(".ll").read_text()
+    stack = [line for line in llvm.splitlines() if " = alloca " in line]
+    if (len(stack) != 2 or any("i64 4096," not in line for line in stack)
+            or any(name in llvm for name in ("@malloc(", "@calloc(", "@realloc("))):
+        raise AssertionError(("unexpected Gray16 scratch space", stack))
+    pixels = range(65536)
+    raw = b"".join(x.to_bytes(2, "little") for x in pixels)
+    expected = bytes(round(x / 257) for x in pixels)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "in"
+        dst = Path(tmp) / "out"
+
+        def run(exe, data, output, code):
+            src.write_bytes(data)
+            result = subprocess.run([exe, src, dst], capture_output=True, timeout=10)
+            if (result.returncode, result.stdout, result.stderr) != (code, b"", b""):
+                raise AssertionError((exe, len(data), result))
+            if dst.read_bytes() != output or src.read_bytes() != data:
+                raise AssertionError(("Gray16", len(data)))
+            dst.unlink()
+
+        run(binary, b"", b"", 0)
+        run(binary, b"\xff", b"", 3)
+        run(binary, raw, expected, 0)
+        run(binary, raw[:-1], expected[:-1], 3)
+        run(binary, raw + b"\x80", expected, 3)
+
+        # Split records between successive calls. A one-byte final read
+        # may either complete the last pixel or start an incomplete one.
+        ir = binary.with_suffix(".ll").read_text()
+        ir = ir.replace("call i64 @read(", "call i64 @odd_read(")
+        ir += """
+define internal i64 @odd_read(i32 %fd, ptr %buffer, i64 %n) {
+  %small = icmp ult i64 %n, 17
+  %count = select i1 %small, i64 %n, i64 17
+  %done = call i64 @read(i32 %fd, ptr %buffer, i64 %count)
+  ret i64 %done
+}
+"""
+        exe = Path(tmp) / "odd"
+        subprocess.run(["clang", "-Wno-override-module", "-x", "ir", "-", "-o", exe],
+                       input=ir, text=True, check=True)
+        run(exe, raw, expected, 0)
+        run(exe, raw[:-1], expected[:-1], 3)
+
+
 def check_files(binary):
     def normalize(data):
         return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
@@ -340,6 +389,8 @@ def main():
     check_upper(build("Upper"))
     print("Upper passed")
 
+    check_gray(build("Gray16"))
+    print("Gray16 passed")
     check_files(build("NormalizeLines"))
     print("NormalizeLines passed")
     check_undelta(build("Undelta"))

@@ -433,6 +433,43 @@ the typed MLIR function. The native loop and host I/O remain trusted. These
 claims assume a stable input and do not cover crash durability, concurrent
 writers or atomic replacement.
 
+### Binary records and EOF validation
+
+[Gray16](Example/Gray16.lean) converts a headerless little-endian grayscale
+raster to bytes. Its [parser](Sys/Binary.lean) buffers one low byte across
+reads. A [separate function](Sys/Gray.lean) maps each unsigned 16-bit value
+`x` to `(x + 128) / 257` with a widened intermediate. For every input the
+reconstructed intensity is within 128 of the original. No file dimensions
+or image headers are inferred.
+
+```sh
+work=$(mktemp -d)
+printf '\000\000\000\200\377\377' > "$work/input.gray16le"
+./Sys/Example/run Gray16 "$work/input.gray16le" "$work/output.gray8"
+od -An -tu1 "$work/output.gray8"
+# 0 128 255
+```
+
+`CLI.checkedFile initial step finish` compiles a `Stream.Step σ` and a
+`PureFn σ Bool` in one module. `finish_refines` covers the validator applied
+to the final state, including the initial state for an empty file. When
+the transfer and both closes succeed, an invalid final state gives status
+3. I/O failure takes precedence. `Gray.file_result` proves that all complete
+pixels are returned, even when the file ends with a dangling byte.
+
+[Proof automation](Sys/Function.lean) handles two common steps in the parser.
+`sys_option prev using input` selects a match arm from the input representation
+and discharges trivial returns. `sys_pure_call convert using (lo, x.toUInt8)`
+applies a callee's source contract and substitutes its mathematical result.
+Both leave outstanding caller obligations as source goals.
+
+For proofs across records, [`File.invariant`](Sys/File.lean) reduces the
+whole input to a base case and one more byte. The parser's invariant counts
+twice the output length plus the pending byte, allowing for a byte already
+present at entry. `Binary.chunk_bound` proves a read of up to 4096 bytes
+emits at most 2048 complete samples. [A negative test](Sys/FileTests.lean)
+shows why output length alone cannot justify the next step.
+
 ### Methods and foreign calls
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
@@ -1006,8 +1043,8 @@ tests against an independent model.
 - [x] Store these integers in [derived records and arrays](#record-and-array-storage). Check round trips, boundaries and preservation of neighboring fields.
 - [x] Generalize [checked quotient and remainder](#checked-integer-division) beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
 - [x] Extend the stream interface to [file input and output](#file-input-and-output) with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
-- [ ] Build a multi-module file processing tool with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
-- [ ] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
+- [x] Build a [multi-module file processing tool](#binary-records-and-eof-validation) with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
+- [x] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
 
 ### Who proves what
 
@@ -1425,6 +1462,22 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Binary processing
+
+- `lake build`, `lake test`, 17 standalone programs, 80 native Sys groups
+  and 20 MLIR groups passed. `Gray.file_result`, `Gray.nearest`,
+  `Binary.chunk_bound` and `finish_refines` use only `propext`,
+  `Classical.choice` and `Quot.sound`.
+- [Native checks](Example/check.py) compare Gray16 against an independent
+  rounding calculation for every one of the 65,536 possible samples. Reads
+  limited to 17 bytes force records to straddle chunks. Empty, one-byte and
+  truncated inputs check EOF status and the exact bytes left in the file.
+- The emitted LLVM IR has two fixed buffers of 4096 elements each, one byte
+  buffer and one word buffer. The test rejects dynamic heap allocation.
+  On this Mac, `/usr/bin/time -l` reported the same peak resident size of
+  1,687,552 bytes for 1 MiB and 32 MiB inputs. Both outputs matched byte
+  for byte. This measures one native build on this host.
 
 ### File processing and cleanup
 

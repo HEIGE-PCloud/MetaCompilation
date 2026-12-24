@@ -48,6 +48,21 @@ theorem transform_append (f : Stream.Step σ) (state : σ) (xs ys : Bytes) :
       (b.1, a.2 ++ b.2) := by
   simp [transform, Stream.run_append, Stream.resume]
 
+/-- A user-supplied invariant over a consumed byte prefix, current state and
+all complete output so far. The step sees just one more input byte. -/
+theorem invariant (f : Stream.Step σ) (initial : σ)
+    (P : Bytes → σ → Bytes → Prop)
+    (start : P [] initial [])
+    (step : ∀ xs state output x, P xs state output →
+      let next := transform f state [x]
+      P (xs ++ [x]) next.1 (output ++ next.2)) (input : Bytes) :
+    P input (transform f initial input).1 (transform f initial input).2 := by
+  induction input using Stream.snoc_induction with
+  | nil => exact start
+  | snoc xs x ih =>
+    rw [transform_append]
+    exact step xs _ _ x ih
+
 def capacity : Nat := 4096
 
 /-- A finite file snapshot and actual bytes acknowledged by the host.
@@ -152,6 +167,19 @@ theorem Transfer.session {f : Stream.Step σ} (t : Transfer f state input output
   refine ⟨Session.balanced _, t.correct.1, fun h => t.correct.2 ?_⟩
   simp [Session.ok] at h
   exact h.1.1
+
+/-- Malformed input has a distinct exit status only after the transfer
+and both closes succeed. I/O failure takes priority. -/
+def Session.status (r : Session) (accepted : Bool) : UInt32 :=
+  if r.ok then if accepted then 0 else 3 else 1
+
+theorem Session.status_zero (r : Session) (accepted : Bool) :
+    r.status accepted = 0 ↔ r.ok ∧ accepted := by
+  unfold status
+  cases r.ok <;> cases accepted <;> decide
+
+def finishSpec (finish : PureFn σ Bool) :=
+  Contract.snapshots (fun state => finish.spec state MetaCompilation.Runtime.Policy.unrestricted)
 
 end
 end Sys.File

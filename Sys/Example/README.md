@@ -67,6 +67,7 @@ binary directly requires neither Lean nor MLIR.
 | [Upper.lean](Upper.lean) | Converts ASCII lowercase letters to uppercase and copies all other bytes unchanged. Accepts one argument or stdin. Adds no newline. |
 | [Squeeze.lean](Squeeze.lean) | Keeps one byte per run of equal bytes. Preserves state across input chunks, including runs of NUL bytes. |
 | [Undelta.lean](Undelta.lean) | Decodes successive byte differences by adding each one to the preceding result modulo 256. Starts at zero and retains the result across reads. |
+| [Gray16.lean](Gray16.lean) | Converts a raw little-endian 16-bit grayscale raster to 8-bit samples. A dangling byte gives status 3 after writing all complete pixels. |
 | [NormalizeLines.lean](NormalizeLines.lean) | Reads an input file and writes a new file. Converts CRLF and lone CR to LF and preserves all other bytes. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |
 
@@ -82,6 +83,22 @@ cat "$work/output.txt"
 The file must be new. The program exits with status 1 if a path cannot be
 opened or a transfer or close fails. A failure after creation can leave
 a partial output file. Missing or extra arguments give status 2.
+
+To convert three pixels with values 0, 32768 and 65535, use a new output path.
+
+```sh
+work=$(mktemp -d)
+printf '\000\000\000\200\377\377' > "$work/input.gray16le"
+./Sys/Example/run Gray16 "$work/input.gray16le" "$work/output.gray8"
+od -An -tu1 "$work/output.gray8"
+# 0 128 255
+```
+
+Gray16 uses headerless samples. Dimensions and color profiles are external.
+It rounds to the nearest output level. The command loads the [binary record
+library](../Sys/Binary.lean) and [grayscale conversion](../Sys/Gray.lean)
+through ordinary Lean imports. The runner asks Lake to build the source
+file's imports automatically.
 
 Numeric inputs are decimal integers from 0 through 4294967295. For an
 overflow check try `./Sys/Example/run PrefixSum 4294967295 1 42`.
@@ -124,6 +141,11 @@ the low byte of each emitted word. On stdin they handle embedded NULs and
 produce output before EOF. I/O errors return status 1. For a transformation
 that needs the whole input, `CLI.filter` accepts a compiled slice program
 and a proof that its source postcondition leaves the slice initialized.
+
+[Gray16](Gray16.lean) uses `CLI.checkedFile` to run an additional certified
+function at EOF. It accepts exactly complete two-byte records. The output
+file remains present on a format error, including when the error occurs on
+the very first sample.
 
 [NormalizeLines](NormalizeLines.lean) uses `CLI.file` with a verified
 boolean state that records whether the previous byte was CR. It shares the
