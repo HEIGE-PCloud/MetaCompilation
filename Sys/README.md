@@ -67,6 +67,7 @@ invocation. The [typed CLI](Sys/Target/MLIR/CLI.lean) adds a trusted native MLIR
 ./Sys/Example/run Decimal "1_024KiB"
 printf 'hello\nthere' | ./Sys/Example/run FirstLine
 printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
+printf 'aaabbccca' | ./Sys/Example/run Squeeze
 ```
 
 ## The Sys language
@@ -304,13 +305,47 @@ other heap entries and the complete request history.
 [Upper](Example/Upper.lean) supplies a word function and a proof for the
 ASCII lowercase range. Its `main` is just `IO.println (CLI.map upper)`.
 The compiler derives the traversal and target proofs automatically.
-The trusted native adapter reads one optional argument or stdin into
-a buffer, zero-extends each byte and emits the low eight bits of each
-transformed word. It preserves length and adds no newline. The whole
-input must fit in memory and its byte count must fit in a `UInt32`.
-This is byte-oriented, so Unicode case mapping is outside its scope.
-`CLI.filter` also supports a custom compiled slice transformation given
-evidence that its source contract preserves a readable output buffer.
+Its traversal uses the stateless case of the streaming loop below.
+
+### Stateful streaming filters
+
+`CLI.map` streams a verified word function over bytes.
+For a stateful filter, supply an initial state and a [`Stream.Step σ`](Sys/Stream.lean)
+to `CLI.stream`. Each step consumes a state and one zero-extended byte,
+then returns a new state and either `none` or `some word`. The driver
+writes the low byte of each emitted word without adding a newline.
+
+[Squeeze](Example/Squeeze.lean) uses `Option UInt32` to remember the
+previous byte. Initially `none` means even a leading NUL is retained.
+This is its complete runtime step.
+
+```lean
+sys% (input : Option UInt32 × UInt32) do
+  let x := snd input
+  match fst input with
+  | none => return (some x, some x)
+  | some prev =>
+    if prev == x then return (some x, none UInt32)
+    return (some x, some x)
+```
+
+The programmer proves this step against a Lean model. The library proves
+the loop and its composition. `Stream.spec` tracks a compacted output
+prefix and an untouched unread suffix. Since each step emits at most one
+word, writing a result cannot overwrite unread input. `Stream.run_chunks`
+proves equality of the final state and output with one uninterrupted run
+for every partition. `Stream.run_map` specializes this result to `List.map`.
+The [target theorem](Sys/Target/MLIR/CLI/Stream.lean) connects one compiled
+invocation to the next state, output length and initialized prefix.
+
+The trusted POSIX adapter reuses a 4 KiB byte buffer and a 16 KiB word
+buffer. It drains each chunk before reading again, including on a short
+write. No total input length is stored for stdin. The state must have a
+`WordLayout`, so it cannot retain a handle into the scratch buffer.
+This interface has no end-of-stream callback. Use `CLI.filter` for
+length-preserving programs that need random access to the entire input.
+That adapter buffers the full input and its byte count must fit in a
+`UInt32`. Both interfaces operate on bytes.
 
 ### Methods and foreign calls
 
@@ -967,6 +1002,7 @@ compilation guarantees.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
 - [x] Verify [mapping over slices](#in-place-mapping-and-binary-filters) and expose binary filters through the standalone runtime.
+- [x] Prove [stateful streaming filters](#stateful-streaming-filters) correct across arbitrary chunk partitions, including in-place compaction and dropped bytes.
 - [x] Support pure Sys argument expressions in calls, methods, recursive calls and `dot4`.
 - [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
 - [x] Provide a [proof-guided builder](Sys/Builder.lean) alongside the separate program and proof interface.
@@ -1261,6 +1297,27 @@ lake build sysExample
 
 ## Verification log
 
+### Bounded-space streaming
+
+- [Source tests](Sys/StreamTests.lean) compare alternating emissions on
+  empty, even and odd chunks, with both possible initial states. [Target
+  tests](Sys/Target/MLIR/Tests.lean) compile the callback for both index
+  widths and show why a slice cannot serve as persistent state.
+- [Native tests](Example/check.py) demand output from Upper and Squeeze
+  with the input pipe still open. They check input and output errors,
+  empty output chunks, NULs and runs spanning multiple reads. Test-only
+  wrappers limit reads to 17 bytes and writes to 7 bytes. A separate
+  zero-progress write must fail instead of spinning.
+- On the development Mac, piping 1 MiB and 64 MiB of zeros through Squeeze
+  produced one byte each. `/usr/bin/time -l` reported a maximum resident
+  set of 1,687,552 bytes in both runs. This measures the native example,
+  including its runtime, on one host.
+- `lake build`, `lake test`, all eleven standalone programs, 71 native Sys
+  groups and 20 MLIR groups passed.
+- `#print axioms` for Squeeze, `Stream.spec`, `Stream.run_chunks` and
+  `CLI.stream_refines` reported only `propext`, `Classical.choice` and
+  `Quot.sound`.
+
 ### In-place mapping and binary output
 
 - [Source tests](Sys/ArrayTests.lean) check both ownership modes, preservation
@@ -1270,8 +1327,8 @@ lake build sysExample
   trivial postcondition cannot justify reading the output buffer.
 - [Upper tests](Example/check.py) compare native output with Python's
   `bytes.upper()` across all 256 bytes, empty input, buffer boundaries and
-  1,048,577 bytes. A read-only stdout descriptor tests errors on immediate
-  writes and on flushing the final buffered bytes.
+  1,048,577 bytes. The original buffered version also checked immediate
+  and final flush errors before Upper moved to streaming.
 - `lake build`, `lake test`, all ten standalone programs, 71 native Sys
   groups and 20 MLIR groups passed.
 - `#print axioms` for `upper`, `Slice.mapSpec` and `CLI.map` reported only

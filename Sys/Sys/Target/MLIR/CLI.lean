@@ -2,6 +2,7 @@ module
 
 import Sys.Target.MLIR.CLI.Runtime
 public import Sys.Target.MLIR.Compile
+public import Sys.Target.MLIR.CLI.Stream
 public import Sys.Map
 
 /-! Native entry points for 64-bit POSIX targets. Argument conversion and
@@ -30,12 +31,9 @@ def filter {src : Certified [.slice] .unit Policy.unrestricted input Q}
   SSA.emitModule .p64 (app.target.emitDefs "sys_filter" ++ Runtime.common ++ Runtime.buffer ++
     Runtime.filter)
 
-/-- Compile a certified word transformation as a binary stdin/stdout filter.
-The traversal theorem supplies the adapter's buffer postcondition. -/
+/-- Stateless streaming is the unit-state instance of the chunk theorem. -/
 def map (fn : PureFn UInt32 UInt32) : String :=
-  filter (compile .p64 (Slice.mapSpec fn Policy.unrestricted).certify) (by
-    intro ρ h xs after events before post
-    exact ⟨_, post.2.2.2 xs before⟩)
+  stream () (Stream.map fn)
 
 def inplace {src : Certified [.slice] .unit Policy.unrestricted input Q}
     (app : Compiled .p64 src) : String :=

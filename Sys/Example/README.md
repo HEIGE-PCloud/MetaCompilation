@@ -17,6 +17,8 @@ From the repository root, compile and run one file at a time.
 # 3
 printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
 # HI, SYS!
+printf 'aaabbccca' | ./Sys/Example/run Squeeze
+# abca
 ./Sys/Example/run PrefixSum 3 1 4 1 5
 # 3 4 8 9 14
 printf 'hello\nthere' | ./Sys/Example/run FirstLine
@@ -52,6 +54,7 @@ binary directly requires neither Lean nor MLIR.
 | [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |
 | [Upper.lean](Upper.lean) | Converts ASCII lowercase letters to uppercase and copies all other bytes unchanged. Accepts one argument or stdin. Adds no newline. |
+| [Squeeze.lean](Squeeze.lean) | Keeps one byte per run of equal bytes. Preserves state across input chunks, including runs of NUL bytes. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |
 
 Numeric inputs are decimal integers from 0 through 4294967295. For an
@@ -88,12 +91,13 @@ call site. Pair functions must accept every input and slice functions must
 accept every initialized slice. Each program supplies its own postcondition.
 
 [Upper](Upper.lean) uses `CLI.map` with a verified `PureFn UInt32 UInt32`.
-It reads the entire input, runs [the in-place mapping loop](../Sys/Map.lean)
-and writes the low byte of each resulting word. This accepts embedded NUL
-bytes from stdin. To handle more general length-preserving transformations,
-`CLI.filter` accepts a compiled slice program and a proof that its source
-postcondition leaves the slice live and initialized. The adapter reports
-write and flush failures with exit status 1.
+[Squeeze](Squeeze.lean) uses `CLI.stream` with a verified state transition
+that emits zero or one word for each input byte. Both use the [streaming
+loop](../Sys/Stream.lean), accept an optional argument or stdin, and write
+the low byte of each emitted word. On stdin they handle embedded NULs and
+produce output before EOF. I/O errors return status 1. For a transformation
+that needs the whole input, `CLI.filter` accepts a compiled slice program
+and a proof that its source postcondition leaves the slice initialized.
 
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
 `grind [needed]` to solve them. [Power](Power.lean) uses `sys_tailrec`

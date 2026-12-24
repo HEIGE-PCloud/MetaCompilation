@@ -10,6 +10,7 @@ import Sys.FallibleTests
 import Sys.TailRecTests
 import Sys.RecursionTests
 import Sys.ArrayTests
+import Sys.StreamTests
 import Sys.LinkTests
 import Sys.OptimizeTests
 import Sys.MatrixTests

@@ -12,6 +12,7 @@ import all Sys.RecursionTests
 import all Sys.FallibleTests
 import all Sys.DataTests
 import all Sys.ArrayTests
+import all Sys.StreamTests
 import all Sys.BuilderTests
 import all Sys.LoanTests
 import all Sys.LinkTests
@@ -144,6 +145,14 @@ end Sys.DataTests
 
 namespace Sys.ArrayTests
 example : (reprTy (WordArray 4)).lower = SSA.MemRef.vector := rfl
+
+example := compile .p32 (Stream.spec StreamTests.alternate Policy.unrestricted).certify
+example := compileOptimized .p64 (Stream.spec StreamTests.alternate Policy.unrestricted).certify optimize
+
+-- State registers must be independent of the scratch allocation.
+example : ¬ Nonempty (WordLayout (reprTy Slice)) := by
+  rintro ⟨layout⟩
+  cases layout
 
 example := compile .p32 (Slice.mapSpec Tables.element Policy.unrestricted).certify
 example := compileOptimized .p64 (Slice.mapSpec Tables.element Policy.unrestricted).certify optimize

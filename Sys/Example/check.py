@@ -1,8 +1,10 @@
 """Compile and run the standalone examples, including boundary inputs."""
 
+from itertools import groupby
 from math import comb, gcd
 from pathlib import Path
 import os
+import select
 import subprocess
 import tempfile
 
@@ -42,13 +44,92 @@ def check_upper(binary):
         data = (bytes(range(256)) * (n // 256 + 1))[:n]
         compare([], data, data.upper())
     reject(binary, "one", "two")
-    # A read-only descriptor makes writes fail even when stdio buffers
-    # the whole result until the final flush.
+    live_pipe(binary, [(b"abc", b"ABC"), (b"def", b"DEF")])
+    stream_errors(binary)
+
+
+def live_pipe(binary, exchanges):
+    # Do not close stdin between exchanges. Waiting for EOF or buffering
+    # output until the next read would deadlock a real interactive caller.
+    with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
+        try:
+            for data, expected in exchanges:
+                child.stdin.write(data)
+                received = bytearray()
+                while len(received) < len(expected):
+                    if not select.select([child.stdout], [], [], 5)[0]:
+                        raise AssertionError((binary.name, "no output before EOF", data, received))
+                    part = child.stdout.read(len(expected) - len(received))
+                    if not part:
+                        break
+                    received.extend(part)
+                if received != expected:
+                    raise AssertionError((binary.name, data, expected, received))
+            child.stdin.close()
+            if child.wait(timeout=5) or child.stdout.read():
+                raise AssertionError((binary.name, "unexpected exit or extra output"))
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def stream_errors(binary):
+    with open(os.devnull, "wb") as source:
+        result = subprocess.run([binary], stdin=source, capture_output=True, timeout=5)
+        if result.returncode != 1 or result.stdout:
+            raise AssertionError((binary.name, "input error", result))
     with open(os.devnull, "rb") as sink:
-        for data in (b"x", b"x" * 65536):
-            result = subprocess.run([binary], input=data, stdout=sink, timeout=10)
-            if result.returncode != 1:
-                raise AssertionError(("Upper output error", len(data), result.returncode))
+        result = subprocess.run([binary], input=b"x", stdout=sink, timeout=5)
+        if result.returncode != 1:
+            raise AssertionError((binary.name, "output error", result.returncode))
+
+
+def check_squeeze(binary):
+    def squeezed(data):
+        return bytes(k for k, _ in groupby(data))
+
+    live_pipe(binary, [(b"aaa", b"a"), (b"aabbb", b"b"), (b"b\0\0a", b"\0a")])
+    stream_errors(binary)
+    reject(binary, "one", "two")
+    data = bytes(range(256)) * 4 + b"z" * 8192 + b"\x00\xff" * 4096
+    for source in (b"", b"\x00", b"a" * 8193, b"ab" * 2048 + b"bcd", data):
+        result = subprocess.check_output([binary], input=source, timeout=10)
+        if result != squeezed(source):
+            raise AssertionError(("Squeeze", len(source), result[:20]))
+    argument = ("xyz" * 1365 + "aa") * 3
+    if subprocess.check_output([binary, argument]) != squeezed(argument.encode()):
+        raise AssertionError("argument partition")
+
+    # Force short reads/writes deterministically, including a zero-progress
+    # output device. The native code must drain the full output or fail.
+    ir = binary.with_suffix(".ll").read_text()
+    if "@realloc(" in ir or "@sys_stream(" not in ir:
+        raise AssertionError("Squeeze must use bounded streaming input")
+    for name, count in [("read", 17), ("write", 7)]:
+        site = f"call i64 @{name}("
+        if site not in ir:
+            raise AssertionError(f"missing {name} call")
+        ir = ir.replace(site, f"call i64 @short_{name}(")
+        ir += f"""
+define internal i64 @short_{name}(i32 %fd, ptr %buf, i64 %n) {{
+  %small = icmp ult i64 %n, {count}
+  %size = select i1 %small, i64 %n, i64 {count}
+  %result = call i64 @{name}(i32 %fd, ptr %buf, i64 %size)
+  ret i64 %result
+}}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        executable = Path(tmp) / "Squeeze"
+        for stuck in (False, True):
+            code = ir
+            if stuck:
+                code = code.replace("call i64 @short_write(", "call i64 @blocked(")
+                code += "define internal i64 @blocked(i32, ptr, i64) { ret i64 0 }\n"
+            subprocess.run(["clang", "-Wno-override-module", "-x", "ir", "-", "-o", executable],
+                           input=code, text=True, check=True)
+            result = subprocess.run([executable], input=data, capture_output=True, timeout=10)
+            if (result.returncode, result.stdout) != ((1, b"") if stuck else (0, squeezed(data))):
+                raise AssertionError(("short I/O", stuck, result.returncode, result.stdout[:20]))
 
 
 def check_reserve(binary):
@@ -121,6 +202,9 @@ def main():
 
     check_upper(build("Upper"))
     print("Upper passed")
+
+    check_squeeze(build("Squeeze"))
+    print("Squeeze passed")
 
     words = build("WordCount")
     check(words, ["one   two\tthree"], 3)
