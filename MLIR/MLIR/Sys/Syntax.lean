@@ -178,13 +178,15 @@ private meta def bundle (s : Scope) (names : List Name) : MacroM Term := do
   return out.getD (← `(Expr.unit))
 
 -- Extract a loop or branch result once, retaining the original local slots.
-private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (depth := 0) : MacroM Term := do
+private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (depth := 0)
+    (withStop := false) : MacroM Term := do
   let mut locals := s
   let mut projections := #[]
   for name in names, i in [:names.length] do
     let mut v ← `(Var.here)
     for _ in [:(i + depth)] do v ← `(Var.there $v)
     let mut e ← `(Expr.var $v)
+    if withStop then e ← `(Expr.snd $e)
     for _ in [:i] do e ← `(Expr.snd $e)
     if i + 1 < names.length then e ← `(Expr.fst $e)
     projections := projections.push e
@@ -193,17 +195,22 @@ private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (de
   for e in projections.reverse do code ← `(Program.bind (Program.ret $e) $code)
   return code
 
--- Only control-flow statements can return from the enclosing block.
--- A return inside a let RHS or a fold belongs to that subprogram.
-private meta partial def returns (allPaths : Bool) (seq : DoSeq) : Bool :=
+-- Jumps in a nested loop or a let RHS belong to that subprogram.
+private meta inductive Jump where
+  | ret | stop | skip
+  deriving BEq
+
+private meta partial def exits (allPaths : Bool) (kind : Option Jump) (seq : DoSeq) : Bool :=
   (Parser.Term.getDoElems seq).any fun stmt =>
     match stmt with
-    | `(doElem| return $_:term) => true
+    | `(doElem| return $_:term) => kind.isNone || kind == some .ret
+    | `(doElem| break) => kind.isNone || kind == some .stop
+    | `(doElem| continue) => kind.isNone || kind == some .skip
     | `(doElem| if $_:doIfProp then $l:doSeq else $r:doSeq) =>
-      if allPaths then returns true l && returns true r else returns false l || returns false r
-    | `(doElem| if $_:doIfProp then $l:doSeq) => !allPaths && returns false l
+      if allPaths then exits true kind l && exits true kind r else exits false kind l || exits false kind r
+    | `(doElem| if $_:doIfProp then $l:doSeq) => !allPaths && exits false kind l
     | `(doElem| match $_:term with $alts:matchAlt*) =>
-      let check := fun alt => returns allPaths ⟨alt.raw[3]⟩
+      let check := fun alt => exits allPaths kind ⟨alt.raw[3]⟩
       if allPaths then alts.all check else alts.any check
     | _ => false
 
@@ -212,8 +219,10 @@ Otherwise carry mutable values through a single typed branch result. -/
 private meta def joinPlan (s : Scope) (next : Option Fallthrough) (arms : Array DoSeq)
     (hasElse hasRest : Bool) : MacroM (Option Fallthrough × (Term → MacroM Term)) := do
   let some k := next | return (none, pure)
-  if hasRest && hasElse && arms.all (returns true) then Macro.throwError "sys return must be last"
-  if arms.any (returns false) then
+  if hasRest && hasElse && arms.all (exits true none) then
+    if arms.all (exits true (some .ret)) then Macro.throwError "sys return must be last"
+    Macro.throwError "unreachable statement after loop jump"
+  if arms.any (exits false none) then
     return (some fun inner => k (inner.leave s), pure)
   let vars := s.mutableNames
   if vars.isEmpty && hasElse then
@@ -223,27 +232,29 @@ private meta def joinPlan (s : Scope) (next : Option Fallthrough) (arms : Array 
   return (some yieldVars, fun branch => do
     `(Program.bind $branch $(← unpack (s.push .anonymous) vars k)))
 
-private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough) : List DoElem → MacroM Term
+private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
+    (loopExit : Option (Bool → Fallthrough)) : List DoElem → MacroM Term
   | [] => match flow with
     | none => Macro.throwError "expected a final sys action or return"
     | some k => k s
   | stmt :: rest => do
     let ctx := s.names
     let last := rest.isEmpty && flow.isNone
-    let next : Option Fallthrough := if last then none else some fun inner => bodyTerm inner flow rest
+    let next : Option Fallthrough := if last then none else some fun inner => bodyTerm inner flow loopExit rest
     let sequence := fun (step : Term) => do
       if last then return step
-      `(Program.bind $step $(← bodyTerm (s.push .anonymous) flow rest))
+      `(Program.bind $step $(← bodyTerm (s.push .anonymous) flow loopExit rest))
     let bindLocal := fun (id : Ident) (writable : Bool) (step : Term) => do
-      `(Program.bind $step $(← bodyTerm (s.push id.getId writable) flow rest))
+      `(Program.bind $step $(← bodyTerm (s.push id.getId writable) flow loopExit rest))
     let assign := fun (id : Ident) (rhs : Term) => do
       let scope ← s.assign id
-      `(Program.assign $(← variableRef ctx id) $rhs $(← bodyTerm scope flow rest))
+      `(Program.assign $(← variableRef ctx id) $rhs $(← bodyTerm scope flow loopExit rest))
     match stmt with
     | `(doElem| do $inner:doSeq) =>
-      sequence (← bodyTerm s.freeze none (Parser.Term.getDoElems inner).toList)
+      sequence (← bodyTerm s.freeze none none (Parser.Term.getDoElems inner).toList)
     | `(doElem| for $id:ident in $range:term do $body:doSeq) =>
-      if returns false body then Macro.throwErrorAt body "return from a sys for loop is unsupported"
+      let withStop := exits false (some .stop) body
+      if exits false (some .ret) body then Macro.throwErrorAt body "return from a sys for loop is unsupported"
       let bound? ← match range with
         | `([:$n]) | `([0:$n]) => pure (some (← expression ctx n))
         | `($_:ident) => pure none
@@ -251,26 +262,35 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough) : List
       let vars := s.mutableNames
       let outer := if bound?.isSome then s else s.push .anonymous
       let iter := (outer.push .anonymous).push .anonymous
-      let yieldVars := fun (inner : Scope) => do
-        `(Program.ret $(← bundle (inner.leave s) vars))
+      let carry := fun (stop : Bool) (inner : Scope) => do
+        let vals ← bundle (inner.leave s) vars
+        if withStop then `(Expr.pair (Expr.bool $(quote stop)) $vals) else pure vals
+      let leave := fun (stop : Bool) (inner : Scope) => do
+        `(Program.ret $(← carry stop inner))
       let inside ← unpack iter vars (fun inner => do
         let stmts := (Parser.Term.getDoElems body).toList
         if bound?.isSome then
           let locals := inner.map fun x =>
             if x.slot == outer.length + 1 then {x with name := id.getId} else x
-          bodyTerm locals (some yieldVars) stmts
+          bodyTerm locals (some (leave false)) (some leave) stmts
         else
           let mut v ← `(Var.here)
           for _ in vars do v ← `(Var.there $v)
           -- Slice iteration snapshots the descriptor at loop entry.
           let src ← expression (List.replicate (vars.length + 2) .anonymous ++ outer.names) range
-          let code ← bodyTerm (inner.push id.getId) (some yieldVars) stmts
-          `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1
+          let code ← bodyTerm (inner.push id.getId) (some (leave false)) (some leave) stmts
+          `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1 withStop
+      -- A stopped iteration preserves the bundle and performs no further
+      -- body effects, including the implicit load in slice iteration.
+      let inside ← if withStop then do
+        let state ← `(Expr.var (Var.there Var.here))
+        `(Program.branch (Expr.fst $state) (Program.ret $state) $inside)
+      else pure inside
       let count := bound?.getD (← `(Expr.var Var.here))
-      let init ← bundle outer vars
+      let init ← carry false outer
       let after ← match next with
         | none => `(Program.ret Expr.unit)
-        | some k => unpack (outer.push .anonymous) vars k
+        | some k => unpack (outer.push .anonymous) vars k 0 withStop
       let loop ← `(Program.bind (Program.fold $count $init $inside) $after)
       if bound?.isSome then return loop
       `(Program.bind (Program.length $(← expression ctx range)) $loop)
@@ -278,7 +298,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough) : List
       unless f.getId == `fold do Macro.throwErrorAt f "unsupported sys action"
       if i.getId == acc.getId then Macro.throwErrorAt acc "duplicate sys loop binder"
       let scope := (s.freeze.push acc.getId).push i.getId
-      let inner ← bodyTerm scope none (Parser.Term.getDoElems body).toList
+      let inner ← bodyTerm scope none none (Parser.Term.getDoElems body).toList
       sequence (← `(Program.fold $(← expression ctx count) $(← expression ctx init) $inner))
     | `(doElem| match $x:term with $alts:matchAlt*) =>
       let (armFlow, finish) ← joinPlan s next (alts.map fun alt => ⟨alt.raw[3]⟩) true (!rest.isEmpty)
@@ -302,7 +322,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough) : List
         let vars := args.toList.map (·.getId)
         unless vars.Nodup do Macro.throwErrorAt pat "duplicate sys pattern binder"
         let inner := vars.foldl (fun scope name => scope.push name) (if ns.isAnonymous then s else s.push .anonymous)
-        let code ← bodyTerm inner armFlow (Parser.Term.getDoElems ⟨seq.raw⟩).toList
+        let code ← bodyTerm inner armFlow loopExit (Parser.Term.getDoElems ⟨seq.raw⟩).toList
         if ns.isAnonymous then
           unless vars.length == (if name == `none then 0 else 1) do
             Macro.throwErrorAt pat "wrong sys pattern arity"
@@ -324,27 +344,32 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough) : List
       unless cond.raw[0].isNone do Macro.throwErrorAt cond "named sys conditions are unsupported"
       let test ← expression ctx ⟨cond.raw[1]⟩
       let (armFlow, finish) ← joinPlan s next (#[yes] ++ no.toArray) no.isSome (!rest.isEmpty)
-      let left ← bodyTerm s armFlow (Parser.Term.getDoElems yes).toList
+      let left ← bodyTerm s armFlow loopExit (Parser.Term.getDoElems yes).toList
       let right ← match no, armFlow with
-        | some alt, _ => bodyTerm s armFlow (Parser.Term.getDoElems alt).toList
+        | some alt, _ => bodyTerm s armFlow loopExit (Parser.Term.getDoElems alt).toList
         | none, some k => k s
         | none, none => `(Program.ret Expr.unit)
       finish (← `(Program.branch $test $left $right))
+    | `(doElem| break) | `(doElem| continue) =>
+      let some leave := loopExit | Macro.throwErrorAt stmt "expected a sys for loop"
+      unless rest.isEmpty do Macro.throwErrorAt stmt "unreachable statement after loop jump"
+      let stop := match stmt with | `(doElem| break) => true | _ => false
+      leave stop s
     | `(doElem| return $x:term) =>
       unless rest.isEmpty do Macro.throwErrorAt stmt "sys return must be last"
       `(Program.ret $(← expression ctx x))
     | `(doElem| let mut $id:ident ← $act:doElem) =>
-      bindLocal id true (← bodyTerm s.freeze none [act])
+      bindLocal id true (← bodyTerm s.freeze none none [act])
     | `(doElem| let mut $id:ident := $rhs:term) =>
       bindLocal id true (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| let $id:ident ← $act:doElem) =>
-      bindLocal id false (← bodyTerm s.freeze none [act])
+      bindLocal id false (← bodyTerm s.freeze none none [act])
     | `(doElem| let $id:ident := $rhs:term) =>
       bindLocal id false (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| $id:ident := $rhs:term) =>
       assign id (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| $id:ident ← $act:doElem) =>
-      assign id (← bodyTerm s.freeze none [act])
+      assign id (← bodyTerm s.freeze none none [act])
     | `(doElem| $act:term) => sequence (← actionTerm ctx act)
     | _ => Macro.throwErrorAt stmt "unsupported sys statement"
 
@@ -357,7 +382,7 @@ macro "sys% " "(" args:(ident " : " term),* ")" " do " body:doSeq : term => do
     names := names.push id
     types := types.push (← sourceType ⟨arg.raw[2]⟩)
   let scope := names.toList.reverse.foldl (fun (s : Scope) name => s.push name) []
-  let code ← bodyTerm scope none (Parser.Term.getDoElems body).toList
+  let code ← bodyTerm scope none none (Parser.Term.getDoElems body).toList
   `(show Program [$types,*] _ from $code)
 
 end MLIR.Sys

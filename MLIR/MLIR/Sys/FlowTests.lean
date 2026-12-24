@@ -94,4 +94,61 @@ example : True := by
     return x
   trivial
 
+def jumps := sys% () do
+  let mut count := 0
+  let mut total := 0
+  for i in [:8] do
+    if i == 1 then continue
+    if i == 5 then break
+    count := count + 1
+    total := total + i
+  return count * 100 + total
+
+def nested := sys% () do
+  let mut n := 0
+  for i in [:5] do
+    if i == 4 then break
+    for j in [:7] do
+      if j == 1 then break
+      n := n + i
+  return n
+
+-- Reading the second cell would fault. No implicit load may run after break.
+def firstOnly := sys% () do
+  let s ← allocSlice 2
+  set s 0 19
+  let mut first := 0
+  for x in s do
+    first := x
+    break
+  release s
+  return first
+
+def skipFault := sys% () do
+  for i in [:3] do
+    if i == 0 then continue
+    let q ← checkedDiv 8 i
+    if q == 4 then break
+  return 21
+
+#guard word jumps Env.empty == some 409
+#guard word nested Env.empty == some 6
+#guard word firstOnly Env.empty == some 19
+#guard word skipFault Env.empty == some 21
+
+/-- error: expected a sys for loop -/
+#guard_msgs in
+#check sys% () do break
+
+/-- error: expected a sys for loop -/
+#guard_msgs in
+#check sys% () do continue
+
+/-- error: unreachable statement after loop jump -/
+#guard_msgs in
+#check sys% () do
+  for i in [:5] do
+    break
+    let x := 1
+
 end MLIR.Sys.FlowTests

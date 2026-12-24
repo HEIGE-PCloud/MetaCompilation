@@ -23,6 +23,7 @@ invocation. The [typed CLI](MLIR/Sys/CLI.lean) adds a trusted native MLIR
 ./MLIR/Example/run Pages 4097 4096
 ./MLIR/Example/run WordCount "one  two three"
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
+./MLIR/Example/run Decimal "1_024KiB"
 ```
 
 Start with [the new systems eDSL](#the-sys-language) for the shared source language,
@@ -95,9 +96,9 @@ The macro only looks up source variables and recognizes these forms.
 | Data | `make T.ctor args`, `field T.name x`, pairs, `fst`, `snd`, `some x`, `none T`, `inl`, `inr`, exhaustive `match` |
 | Expressions | Variables, 32-bit unsigned literals, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, unsigned `<`, word equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo 32 |
 | Statements | `let x := e`, `let x ← action`, sequenced actions, `if ... then ... else ...`, final action or `return e` |
-| Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, one-sided `if` and early returns |
+| Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `break`, `continue`, one-sided `if` and early returns |
 | Calls | `call f x y`, `x.f y`, `foreign decl x y` |
-| Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
+| Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `atomicOr s i x`, `atomicSwap s i x`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
 | Borrows | `borrow s start count`, `borrowMut s start count`, `narrow w start count`, `reborrow w start count`, `width w`, `peek w i`, `poke w i x` |
 
 For example, `return x * x` builds a multiplication node. Writing
@@ -161,7 +162,13 @@ def mean := sys% (s : Slice, limit : UInt32) do
 when the count is positive. A slice loop captures the descriptor on entry
 and reads each element from live storage. Range loops accept `[:n]` and
 `[0:n]`. An early return can leave through an `if` or `match` in the
-enclosing block. Exiting a loop early and general recursion remain open.
+enclosing block. Inside either kind of `for`, use `continue` to skip the
+rest of the current iteration or `break` to leave the innermost loop.
+[Decimal](Example/Decimal.lean) demonstrates both. Assignments before a
+jump survive. A loop containing `break` carries a stop flag and bypasses
+the entire body, including the implicit slice load, on subsequent iterations.
+The bounded fold still advances its counter. An early function return
+from inside a loop and general recursion remain open.
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
 program with arguments `x` and `y`. Primitives such as `s.set i v` use
@@ -1458,6 +1465,16 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### 2026-12-24 — Loop control
+
+- [Flow tests](MLIR/Sys/FlowTests.lean) cover nested loops, multiple mutable
+  variables, skipping division by zero and breaking before an uninitialized
+  load. The parser rejects jumps outside loops and code after an unconditional
+  jump.
+- `python3 MLIR/Example/check.py` ran all four standalone programs. Decimal
+  covered ignored separators, invalid initial bytes, embedded NUL, trailing
+  data, empty input and unsigned wraparound.
 
 ### 2026-12-24 — Schedule validation
 

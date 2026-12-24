@@ -49,6 +49,13 @@ def main():
     reject(words, "one", "two")
     print("WordCount passed")
 
+    decimal = build("Decimal")
+    for value, expected in [("", 0), ("___", 0), ("1_024KiB", 1024), ("_12__3_4", 1234),
+                            ("/123", 0), ("9:87", 9), ("4294967296", 0), ("4294967297", 1)]:
+        check(decimal, [value], expected)
+    check(decimal, [], 789, b"789\0" + b"9" * 16384)
+    print("Decimal passed")
+
     scan = build("PrefixSum")
     reject(scan, 1, 2, "3x")
     reject(scan, 2**32)

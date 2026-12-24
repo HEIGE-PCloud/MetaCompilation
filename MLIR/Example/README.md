@@ -9,6 +9,8 @@ From the repository root, compile and run one file at a time.
 # 3
 ./MLIR/Example/run PrefixSum 3 1 4 1 5
 # 3 4 8 9 14
+./MLIR/Example/run Decimal "1_024KiB"
+# 1024
 ```
 
 The runner accepts a name, a filename or a path. Each Lean file defines its
@@ -30,6 +32,7 @@ binary directly requires neither Lean nor MLIR.
 | File | Input and behavior |
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
+| [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |
 
@@ -65,4 +68,4 @@ accept every initialized slice. Each program supplies its own postcondition.
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
 `grind [needed]` to solve them. The loop examples give invariants to
 `sys_loop` and use `grind` for the arithmetic and list reasoning.
-Run `python3 MLIR/Example/check.py` to rebuild and test all three examples.
+Run `python3 MLIR/Example/check.py` to rebuild and test all examples.
