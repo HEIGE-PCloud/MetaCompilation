@@ -179,10 +179,10 @@ immediately. Ordinary counted loops keep `scf.for`.
 
 A `return` leaves the enclosing program even from nested loops. A separate
 flag distinguishes a function return from an inner `break` when both appear.
-The loop needs an initial value for its inactive return slot. This currently
-requires `Representation.Padding`, so it supports words, booleans, unit,
-products and padded sums. Storage handles cannot be returned directly from
-inside a loop. General recursion remains open.
+The loop needs an initial value for its inactive return slot.
+`LoopSlot` uses `Representation.Padding` when available. For handles it
+requires a binding of the same type in the incoming scope. It also builds
+products of these values. It never invents a null handle. General recursion remains open.
 
 [FirstLine](Example/FirstLine.lean) uses an early return to find the first LF.
 `sys_find rep with (· == 10)` proves agreement with `List.findIdx` and

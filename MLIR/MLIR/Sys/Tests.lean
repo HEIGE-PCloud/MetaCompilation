@@ -65,6 +65,25 @@ example (ρ : Env [.u32]) (h : Heap) (hist : History) :
   fail_if_success (solve | sys_while (fun _ _ => True) decreasing (fun _ => 0) <;> grind)
   sys_while (fun stop i => stop → i = 0) decreasing (fun i => i.toNat) <;> grind
 
+def selectSlice := sys% (items : Slice, fallback : Slice, key : UInt32) do
+  for x in items do
+    if x == key then return items
+  return fallback
+
+def selectSpec : Contract selectSlice Policy.unrestricted where
+  pre := fun ρ h _ => ∃ xs, (ρ .here).Models h xs
+  post := fun ρ h hist result after events =>
+    after = h ∧ events = hist ∧ ∀ xs, (ρ .here).Models h xs →
+      result = if xs.findIdx (· == ρ (.there (.there .here))) < xs.length
+        then ρ .here else ρ (.there .here)
+  correct := by
+    rintro ρ h hist ⟨xs, rep⟩
+    unfold selectSlice
+    sys_find rep with (· == ρ (.there (.there .here))) returning (fun _ v => v = ρ .here)
+
+example := Sys.compile .p32 selectSpec.certify
+example := Sys.compile .p64 selectSpec.certify
+
 def findSmall := sys% (xs : Slice) do
   let n ← length xs
   for i in [:n] do

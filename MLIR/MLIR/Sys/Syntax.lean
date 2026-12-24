@@ -9,6 +9,26 @@ Only source variables and the constructors below can appear at runtime. -/
 namespace MLIR.Sys
 open Lean Parser.Term
 
+@[expose] public section
+/-- A source binding that already has the desired runtime type. -/
+class LoopBinding (Γ : List Ty) (t : Ty) where
+  ref : Var Γ t
+
+instance : LoopBinding (t :: Γ) t := ⟨.here⟩
+instance (priority := low) [x : LoopBinding Γ t] : LoopBinding (s :: Γ) t := ⟨.there x.ref⟩
+
+/-- An inactive loop answer is never observed. For storage handles, use
+an existing variable. This requires neither allocation nor a null value. -/
+class LoopSlot (Γ : List Ty) (t : Ty) where
+  term : Expr Γ t
+
+instance [p : Representation.Padding t] : LoopSlot Γ t := ⟨p.term⟩
+instance (priority := low) [x : LoopBinding Γ t] : LoopSlot Γ t := ⟨.var x.ref⟩
+instance (priority := low) [x : LoopSlot Γ a] [y : LoopSlot Γ b] :
+    LoopSlot Γ (.prod a b) := ⟨.pair x.term y.term⟩
+
+end
+
 private meta def sourceType (ty : Term) : MacroM Term := do
   unless ty.raw.isIdent do return ← `(reprTy $ty)
   match ty.raw.getId with
@@ -310,7 +330,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       let carry := fun (stop : Bool) (result : Option Term) (inner : Scope) => do
         let mut vals ← bundle (inner.leave s) vars
         if hasReturn then
-          let answer := result.getD (← `(Representation.Padding.term))
+          let answer := result.getD (← `(LoopSlot.term))
           vals ← if vars.isEmpty then pure answer else `(Expr.pair $answer $vals)
           if tagged then vals ← `(Expr.pair (Expr.bool $(quote result.isSome)) $vals)
         if withStop then `(Expr.pair (Expr.bool $(quote stop)) $vals) else pure vals
