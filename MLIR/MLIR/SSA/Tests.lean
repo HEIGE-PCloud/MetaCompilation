@@ -57,6 +57,24 @@ example : read ⟨⟨0⟩, [2, 2], 0, [1, 1]⟩ 0 0 = .error .invalidLayout := r
 example : read ⟨⟨0⟩, [2, 2], 1, [2, 1]⟩ 0 0 = .error .invalidLayout := rfl
 example : read ⟨⟨0⟩, [4], 0, [1]⟩ 0 0 = .error .wrongSize := rfl
 
+-- A recursive call can consume and return multiple values. The second
+-- invocation sees a cleared flag, then its caller swaps the results.
+private def swapOnce (depth : Nat) : Block .p64 [word, word, flag] [word, word] :=
+  let swap : Op .p64 [word, word, flag] [word, word] := recursiveCall depth fun self =>
+    .single <| ssa% (x : word, y : word, again : flag) {
+      let (a, b) := if again then {
+        let (stop) := (Arith.const 1 0) ();
+        let (u, v) := (self) (x, y, stop);
+        return (v, u)
+      } else { return (x, y) };
+      return (a, b)
+    }
+  .letE swap (Vars.all _) (.ret ᵖ[here, there here])
+
+example : (swapOnce 1).eval ᵖ[3, 7, 0] data = .ok (ᵖ[3, 7], data) := rfl
+example : (swapOnce 1).eval ᵖ[3, 7, 1] data = .error .assertionFailed := rfl
+example : (swapOnce 2).eval ᵖ[3, 7, 1] data = .ok (ᵖ[7, 3], data) := rfl
+
 -- Two simultaneous results and a non-unit step.
 private def swapLoop : Block .p64 [.index, word, word] [word, word] :=
   ssa% (n : Ty.index, x : word, y : word) {

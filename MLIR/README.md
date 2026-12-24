@@ -200,8 +200,14 @@ An operation is an ordinary Lean term, so adding one needs no parser change.
 | `read2d` | A load from a rank-two dynamic memref with a runtime offset and strides |
 | `popcount` | The [math dialect extension](MLIR/SSA/Math.lean) defining `math.ctpop`, its semantics, printing and correctness lemma |
 
-[Functions](MLIR/SSA/Func.lean) use acyclic calls and forward `cf` branches.
-A call carries its definition, which is emitted as a fresh private function.
+[Functions](MLIR/SSA/Func.lean) support forward `cf` branches, ordinary calls
+and bounded self-recursion. An ordinary call carries its definition, which
+is emitted as a fresh private function. `SSA.recursiveCall depth build` gives
+the builder a typed operation for invoking the same function. The evaluator
+faults on entry with no frames left. The printer emits one function with
+direct calls to its private symbol. The bound has no runtime representation.
+The safety proof rules out depth exhaustion in the model. As with other
+calls, the native stack must accommodate the program's call chain.
 [Structured loops](MLIR/SSA/SCF.lean) carry multiple values and support
 nonnegative bounds and positive steps. [Memrefs](MLIR/SSA/MemRef.lean) hold
 `i32` elements. The layout check admits contiguous storage and a conservative

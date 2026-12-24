@@ -100,6 +100,9 @@ def Func.render (f : Func t I O σ) (name : String) (internal : Bool) : Print St
   return "  func.func " ++ vis ++ "@" ++ name ++ "(" ++ typed xs ++ ")" ++ resultText O ++
     " {\n" ++ entry ++ blocks ++ "  }\n"
 
+def callText (O : Ctx) (sym : String) (xs : Names I) :=
+  "func.call @" ++ sym ++ "(" ++ operands xs ++ ") : " ++ tuple I ++ " -> " ++ tuple O
+
 /-- A call carries its typed definition. Each call site gets a fresh private
 symbol disjoint from exported identifiers. Callee faults propagate to the caller. -/
 def Func.call (f : Func t I O σ) : Op t I O 0 σ where
@@ -109,7 +112,29 @@ def Func.call (f : Func t I O σ) : Op t I O 0 σ where
     let sym ← fresh "callee$"
     let body ← f.render sym true
     modify fun s => {s with functions := body :: s.functions}
-    return "func.call @" ++ sym ++ "(" ++ operands xs ++ ") : " ++ tuple I ++ " -> " ++ tuple O
+    return callText O sym xs
+
+/-- Each self-reference has the signature of its enclosing function. -/
+def recursiveRef (name : String) (run : Vals t I → ActionOn σ (Vals t O)) : Op t I O 0 σ :=
+  .simple run (callText O name)
+
+def recursiveRun (build : Op t I O 0 σ → Func t I O σ) :
+    Nat → Vals t I → ActionOn σ (Vals t O)
+  | 0, _, _ => .error .assertionFailed
+  | n + 1, xs, w => (build (recursiveRef "" (recursiveRun build n))).eval xs w
+
+/-- The bound is a semantic obligation on live frames. Rendering binds one
+private symbol and emits ordinary calls to it, independent of this bound.
+As for other operations, the builder must use its argument as an operation
+and keep the semantics and assembly in sync. -/
+def recursiveCall (depth : Nat) (build : Op t I O 0 σ → Func t I O σ) : Op t I O 0 σ where
+  region := Fin.elim0
+  eval xs _ := recursiveRun build depth xs
+  render xs _ _ := do
+    let sym ← fresh "recursive$"
+    let body ← (build (recursiveRef sym (fun _ _ => .error .assertionFailed))).render sym true
+    modify fun s => {s with functions := body :: s.functions}
+    return callText O sym xs
 
 structure Verified (P : Pre t I σ) (O : Ctx) where
   code : Func t I O σ
