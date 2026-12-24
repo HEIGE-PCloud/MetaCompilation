@@ -33,6 +33,7 @@ abbrev Heap := Array (Option Buffer)
 
 inductive Fault where
   | invalidRef | wrongSize | outOfBounds | uninitialized | notOwned | divisionByZero
+  | misaligned | poison | overlap | allocationFailed
   deriving DecidableEq, Repr
 
 abbrev Exec (α : Type) := Heap → Except Fault (α × Heap)
@@ -69,30 +70,47 @@ def dealloc (n : UInt32) (r : Ref) : Exec Unit := fun h => do
 
 end Heap
 
-def Op.eval (ρ : Inputs Γ) : Op Γ t → Exec (Value t)
+/-- The evaluator fixes control flow and arithmetic. Only the four operations
+that inspect or modify storage depend on its representation. -/
+structure MemoryModel (σ : Type) where
+  alloc : UInt32 → σ → Except Fault (Ref × σ)
+  load : UInt32 → Ref → Index → σ → Except Fault (Word × σ)
+  store : UInt32 → Ref → Index → Word → σ → Except Fault (Unit × σ)
+  dealloc : UInt32 → Ref → σ → Except Fault (Unit × σ)
+
+def Heap.model : MemoryModel Heap := ⟨Heap.alloc, Heap.load, Heap.store, Heap.dealloc⟩
+
+def Op.evalWith (mem : MemoryModel σ) (ρ : Inputs Γ) : Op Γ t → σ → Except Fault (Value t × σ)
   | .const x => fun h => .ok (x.toBitVec, h)
   | .index x => fun h => .ok (BitVec.ofNat 64 x.toNat, h)
   | .add x y => fun h => .ok ((ρ x : Word) + ρ y, h)
   | .divu x y => fun h =>
     if (ρ y : Word) = 0 then .error .divisionByZero else .ok ((ρ x : Word) / ρ y, h)
   | .ult x y => fun h => .ok (decide ((ρ x : Index).toNat < (ρ y : Index).toNat), h)
-  | .alloc n => Heap.alloc n
-  | .load (n := n) a i => Heap.load n (ρ a) (ρ i)
+  | .alloc n => mem.alloc n
+  | .load (n := n) a i => mem.load n (ρ a) (ρ i)
 
 /-- Only the taken path runs. Faults stop execution at the offending operation. -/
-def Block.eval (p : Block Γ) (ρ : Inputs Γ) (h : Heap) : Except Fault (Word × Heap) :=
+def Block.evalWith (mem : MemoryModel σ) (p : Block Γ) (ρ : Inputs Γ) (h : σ) :
+    Except Fault (Word × σ) :=
   match p with
   | .ret x => .ok (ρ x, h)
   | .letE op body => do
-    let (x, h') ← op.eval ρ h
-    body.eval (Env.push ρ x) h'
+    let (x, h') ← op.evalWith mem ρ h
+    body.evalWith mem (Env.push ρ x) h'
   | .store (n := n) x a i body => do
-    let (_, h') ← Heap.store n (ρ a) (ρ i) (ρ x) h
-    body.eval ρ h'
+    let (_, h') ← mem.store n (ρ a) (ρ i) (ρ x) h
+    body.evalWith mem ρ h'
   | .dealloc (n := n) a body => do
-    let (_, h') ← Heap.dealloc n (ρ a) h
-    body.eval ρ h'
-  | .branch c yes no => if ρ c = true then yes.eval ρ h else no.eval ρ h
+    let (_, h') ← mem.dealloc n (ρ a) h
+    body.evalWith mem ρ h'
+  | .branch c yes no => if ρ c = true then yes.evalWith mem ρ h else no.evalWith mem ρ h
+
+abbrev Op.eval (ρ : Inputs Γ) (op : Op Γ t) : Exec (Value t) :=
+  op.evalWith Heap.model ρ
+
+abbrev Block.eval (p : Block Γ) (ρ : Inputs Γ) : Exec Word :=
+  p.evalWith Heap.model ρ
 
 end
 end MLIR

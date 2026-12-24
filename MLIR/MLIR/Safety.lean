@@ -1,6 +1,6 @@
 module
 
-public import MLIR.Semantics
+public import MLIR.SmallStep
 
 namespace MLIR
 @[expose] public section
@@ -17,19 +17,38 @@ def wp (p : Block Γ) (Q : Post) (ρ : Inputs Γ) (h : Heap) : Prop :=
 def Triple (P : Pre Γ) (p : Block Γ) (Q : Post) : Prop :=
   ∀ ρ h, P ρ h → wp p Q ρ h
 
-def Safe (P : Pre Γ) (p : Block Γ) : Prop := Triple P p (fun _ _ => True)
+/-- No finite execution from an allowed initial state may fault. -/
+def Safe (P : Pre Γ) (p : Block Γ) : Prop :=
+  ∀ ρ h, P ρ h → Frame.machine.Safe (.start p ρ h)
 
 theorem safe_iff (P : Pre Γ) (p : Block Γ) :
     Safe P p ↔ ∀ ρ h, P ρ h → ∃ x h', p.eval ρ h = .ok (x, h') := by
-  unfold Safe Triple wp
+  simp only [Safe, Frame.safe_iff_eval]
+
+theorem wp_iff_totalCorrect (p : Block Γ) (Q : Post) (ρ : Inputs Γ) (h : Heap) :
+    wp p Q ρ h ↔ Frame.machine.TotalCorrect (.start p ρ h) Q := by
+  unfold wp
+  simp only [Machine.TotalCorrect, Machine.PartialCorrect, Machine.Terminates,
+    Frame.safe_iff_eval, Frame.finishes_iff_eval]
+  cases p.eval ρ h with
+  | error => simp
+  | ok v => cases v; simp
+
+/-- The Phase 0 weakest precondition still discharges safety on finite blocks. -/
+theorem safe_iff_triple (P : Pre Γ) (p : Block Γ) :
+    Safe P p ↔ Triple P p (fun _ _ => True) := by
+  rw [safe_iff]
+  unfold Triple wp
   apply forall_congr'; intro ρ
   apply forall_congr'; intro h
   apply imp_congr_right; intro _
-  cases p.eval ρ h <;> simp
-  exact ⟨_, _, rfl⟩
+  cases p.eval ρ h with
+  | error => simp
+  | ok v => cases v; simp
 
 theorem Triple.safe {P : Pre Γ} {p : Block Γ} {Q : Post} (proof : Triple P p Q) :
     Safe P p := by
+  rw [safe_iff_triple]
   intro ρ h hP
   have hs : wp p Q ρ h := proof ρ h hP
   unfold wp at *
@@ -51,9 +70,10 @@ theorem Heap.lookup_other (h : Heap) (a b : Ref) (n : UInt32) (v : Option Buffer
 /-- Symbolically execute the supported operations using known heap and argument facts.
 Unsolved obligations remain ordinary Lean goals. -/
 macro "mlir_safety" : tactic => `(tactic|
-  (intro ρ h hP
+  (try rw [safe_iff_triple]
+   intro ρ h hP
    repeat obtain ⟨_, hP⟩ := hP
-   simp only [wp, Block.eval, Op.eval, Env.push, Heap.load, Heap.store, Heap.dealloc,
+   simp only [wp, Block.eval, Block.evalWith, Op.evalWith, Heap.model, Env.push, Heap.load, Heap.store, Heap.dealloc,
      Heap.alloc, bind, Except.bind, pure, Except.pure] <;>
    simp_all (config := {failIfUnchanged := false}) [Heap.lookup_other]))
 

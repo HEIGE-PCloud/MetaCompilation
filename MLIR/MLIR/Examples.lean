@@ -41,7 +41,7 @@ theorem guarded_correct (ρ : Inputs [.memref 16, .index]) (h : Heap) (b : Buffe
     (cells : ∀ j, j < 16 → ∃ x, b.cell j = some x) :
     let i := (ρ (there here)).toNat
     guarded.eval ρ h = .ok ((if i < 16 then (b.cell i).getD 0 else 0), h) := by
-  simp [guarded, Block.eval, Op.eval, Env.push, Heap.load, found, bind, Except.bind]
+  simp [guarded, Block.eval, Block.evalWith, Op.evalWith, Heap.model, Env.push, Heap.load, found, bind, Except.bind]
   by_cases hi : (ρ (there here)).toNat < 16
   · obtain ⟨x, hx⟩ := cells _ hi
     simp [hi, hx]
@@ -62,6 +62,21 @@ def checkedAdd : Verified (Γ := [.i32, .i32]) (fun _ _ => True) where
   safe := by
     unfold wrappingAdd
     mlir_safety
+
+/-- Execute one wrapping increment per iteration, feeding its result back.
+This driver exercises infinite execution without extending the emitter. -/
+def increment (x : Word) (h : Heap) : Frame :=
+  .start wrappingAdd (Env.push (Env.push (Env.empty (F := Value)) (1 : Word)) x) h
+
+def counter := Frame.machine.loop increment
+
+theorem counter_diverges (x : Word) (h : Heap) : counter.Diverges (increment x h) := by
+  apply Frame.machine.loop_diverges increment (fun s => ∃ x h, s = increment x h) _ ⟨x, h, rfl⟩
+  rintro _ ⟨y, h', rfl⟩
+  exact ⟨y + 1, h', Frame.finishes_eval wrappingAdd _ _, _, _, rfl⟩
+
+theorem counter_safe (x : Word) (h : Heap) : counter.Safe (increment x h) :=
+  (counter_diverges x h).safe
 
 def quotient := mlir% (x : .i32, y : .i32) {
   let q := divu x y;
@@ -115,6 +130,13 @@ def checkedQuotient : Verified (Γ := [.i32, .i32]) (fun ρ _ => ρ (there here)
   ⟨quotient, quotient_safe⟩
 def checkedRoundTrip : Verified (Γ := [.i32]) (fun _ _ => True) :=
   ⟨roundTrip, roundTrip_safe⟩
+
+/-- Precisely where the assumption of successful allocation matters. -/
+theorem roundTrip_requires_allocation (ρ : Inputs [.i32]) (h : Heap) :
+    Frame.system.Safe Policy.reliable (.start roundTrip ρ h) ∧
+    ¬ Frame.system.Safe Policy.unrestricted (.start roundTrip ρ h) :=
+  ⟨checkedRoundTrip.safe_reliable ρ h trivial,
+    Frame.unsafe_if_denied (n := 1) rfl trivial⟩
 
 end
 end MLIR.Examples

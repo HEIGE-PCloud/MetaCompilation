@@ -4,9 +4,11 @@ Write a typed SSA block, prove that it executes safely under a caller contract,
 then emit one MLIR function. The library uses the repository's Lean toolchain
 and has no external Lean dependencies.
 
-**Phase 0 complete · M0 verified locally · Next up is M1, array summation.**
-The next design decision is how to represent executions that may run forever
-and distinguish them from faults. See the [roadmap](#roadmap), the
+**Phase 1 complete for the current fragment · M0 complete · Next program is M1, array summation.**
+The [execution model](#execution-model) separates safety from termination.
+Every current block agrees with its [byte-level evaluation](#byte-addressable-memory).
+Phase 2 starts with dynamic memrefs and a loop-carried sum in `scf.for`.
+See the [roadmap](#roadmap), the
 [program milestones](#program-milestones) and the [verification log](#verification-log).
 
 ```sh
@@ -70,19 +72,117 @@ uninitialized. The evaluator rejects invalid references, shape mismatches,
 out-of-bounds accesses, uninitialized reads, deallocation of borrowed
 buffers and zero divisors.
 
-[Safety](MLIR/Safety.lean) is a property of the program independent of the
-tactic. The theorem `safe_iff` says that every input and heap satisfying
-the precondition yield a value and a final heap. A `Triple` also constrains
-that result. `Verified.emit` requires a proof of safety. Its output contains
-no runtime check for the precondition. As with any conditional theorem,
+[Safety](MLIR/Safety.lean) rules out faults on every finite execution prefix
+from an input and heap satisfying the contract. For the current terminating
+blocks, `safe_iff` proves this is equivalent to returning a value and a final
+heap. A `Triple` also constrains that result. `Verified.emit` requires a proof
+of safety. Its output contains no runtime check for the precondition. As with any conditional theorem,
 an unsatisfiable precondition gives a vacuous guarantee.
 
-The model assumes well-formed, aligned, contiguous MLIR descriptors on a
-64-bit target and successful allocation. Ownership here controls permission
+The contract used by `Verified.emit` assumes well-formed, aligned, contiguous
+MLIR descriptors on a 64-bit target and [successful allocation](#observable-requests).
+Ownership here controls permission
 to free an allocation. There is no general borrow checker yet. The model
-does not cover raw pointers, overlapping subviews, concurrency, leaks, loops,
-or arbitrary MLIR operations. The [printer](MLIR/Emit.lean) and downstream
-compiler are outside the proof.
+does not cover raw pointers, overlapping subviews, concurrency or leaks.
+The emitter does not yet support loop instructions.
+For now we trust [emission](MLIR/Emit.lean) and the downstream compiler
+through executable generation. Phase 7 is deferred.
+
+## Execution model
+
+[Execution.lean](MLIR/Execution.lean) represents a deterministic execution
+as a total step function. Each instruction produces a successor, a normal
+return or an explicit fault. `Machine.Finishes` records a finite sequence of
+steps ending in either kind of outcome. No rule allows a stuck state.
+
+| Observation | Meaning |
+| --- | --- |
+| `run n s = none` | The first `n` instructions used up the budget. Future behavior is unknown. |
+| `run n s = some (.ok (v, h))` | The program returned `v` with heap `h`. |
+| `run n s = some (.error f)` | The execution reached fault `f`. |
+| `Safe s` | No budget exposes a fault. |
+| `Diverges s` | Every finite budget runs out. |
+
+`finishes_iff` connects finite derivations with the executable runner in both
+directions. `run_mono` proves that increasing the budget preserves an observed
+outcome. `PartialCorrect` adds a postcondition to safety for all normal returns.
+`TotalCorrect` also requires a normal return. For a safe source, `Refines`
+requires the target to be safe and agree on returns in both directions,
+including the final heap. This preserves divergence. Comparing whole heaps
+is deliberately strict for now.
+
+[SmallStep.lean](MLIR/SmallStep.lean) steps through the typed SSA block,
+environment and heap. `Frame.finishes_iff_eval` proves agreement with
+`Block.eval` on the exact result or fault for every block. Both interpreters
+share the primitive operations. `wp_iff_totalCorrect` and `safe_iff_triple`
+let existing weakest-precondition proofs establish the new safety contract.
+
+The [counter](MLIR/Examples.lean) feeds the result of a wrapping increment
+back into its next iteration. Lean proves that it diverges safely for every
+initial value and heap. In [the repeated release test](MLIR/Tests.lean),
+the first four instructions also exhaust the budget. Instruction five frees
+the same allocation again and faults. Both examples use `Machine.loop` to
+drive blocks in Lean. Neither adds a loop to the emitted MLIR dialect.
+
+### Why small steps
+
+| Representation | Return | Fault | Safe infinite counter |
+| --- | --- | --- | --- |
+| Small steps | Finite path to a value | Finite path to an error | Invariant preserved on every restart |
+| [Interaction trees](https://arxiv.org/abs/1906.00046) | Return node | Explicit error result or event | Unbounded sequence of silent steps |
+| [Choice trees](https://arxiv.org/abs/2211.06863) | Return node | Error on any permitted branch | Every permitted path keeps advancing safely |
+
+The comparison is conceptual. We implemented small steps because they let
+us reuse the operation evaluator, inspect individual instructions and prove
+the interpreter correspondence by induction.
+
+### Observable requests
+
+[Effects.lean](MLIR/Effects.lean) lets the machine ask the environment for
+a reply. A policy specifies which replies are permitted given the event
+history and supplies at least one permitted reply for every request.
+`System.Safe` rules out faults for every permitted handler and fuel budget.
+The history remains available on fault or fuel exhaustion.
+
+The SSA machine requests permission before allocating. A refusal produces
+`allocationFailed`. When every request succeeds, `Frame.run_reliable` proves
+that the outcome agrees with the deterministic machine at every fuel budget,
+and `Frame.safe_reliable` proves the two safety predicates equivalent.
+[`roundTrip_requires_allocation`](MLIR/Examples.lean) shows why that assumption
+matters. A handler that refuses the first allocation can fault in one step.
+The request type also supports external calls. SSA and the emitter do not
+yet include call instructions.
+
+### Byte ranges
+
+[Region.lean](MLIR/Region.lean) describes half-open byte ranges relative to
+an allocation ID. `word_valid_iff` connects a four-byte access to the existing
+index check after validating the buffer shape. `disjoint_iff` proves the
+endpoint test equivalent to having no shared byte. `invalid_after_free`
+covers all offsets, including empty ranges. `CanMove` requires two live,
+in-bounds ranges of equal length. `CanCopy` additionally requires disjointness.
+
+### Byte-addressable memory
+
+[Bytes.lean](MLIR/Bytes.lean) addresses each byte by allocation ID and offset.
+Only heap allocations can be freed explicitly. Leaving a scope invalidates
+the stack allocations created since entry. Word accesses assume an aligned
+base and check four-byte alignment and bounds. Reading an uninitialized or
+poisoned byte as part of a scalar faults in this fragment.
+
+[`ByteHeap.eval_encode`](MLIR/ByteRefinement.lean) proves that for every
+current block, input and word heap, running on the encoded bytes gives the
+same first fault or the same return value and the encoding of the entire
+final heap. This holds for both byte orders. `Verified.eval_bytes` transfers
+the safety guarantee to those encoded heaps under the caller's precondition.
+The allocation policy proof and the byte encoding proof are separate.
+
+[Transfer.lean](MLIR/Transfer.lean) proves that on encoded heaps, `memmove`
+and `memcpy` succeed exactly when `CanMove` and `CanCopy` hold respectively.
+A move reads the original source bytes even when the ranges overlap.
+It preserves initialization and poison tags and leaves every byte outside
+the destination unchanged. A successful copy agrees with a disjoint move.
+These transfers and stack scopes are currently available only in Lean.
 
 ## Checking the implementation
 
@@ -127,13 +227,15 @@ record what ran in the [verification log](#verification-log).
 - [x] Prove the guarded load returns the specified result without modifying memory. Exhibit a [counterexample](MLIR/Tests.lean) to the same safety contract for the unguarded load.
 - [x] Exercise every supported operation in [native examples](check.py) and every modeled fault in [Lean tests](MLIR/Tests.lean).
 
-### Phase 1 — Execution and memory semantics
+### Phase 1 — Execution and memory semantics (complete for the current fragment)
 
-- [ ] Compare a small-step relation, interaction trees and choice trees on a terminating program, a fault and a safe infinite loop. Decide how to expose external calls, observable effects, nondeterminism and allocation failure.
-- [ ] Define safety for all permitted execution prefixes. Separate termination, partial correctness, total correctness and refinement. Prove agreement with the current evaluator on the terminating fragment.
-- [ ] Keep an executable interpreter and prove how its results relate to the reference semantics. Treat fuel exhaustion separately from a program fault.
-- [ ] Model byte-addressable storage, allocation identities and provenance, lifetimes, alignment, initialization, offsets, stack and heap allocation, poison and target layout. Connect whole-buffer operations to this model.
-- [ ] Specify valid memory regions and overlap for indexing, `memcpy` and `memmove`.
+- [x] [Compare execution models](#why-small-steps) on a return, a fault and a safe infinite loop. Choose small steps for the deterministic fragment.
+- [x] Define [prefix safety, termination, partial correctness, total correctness and refinement](MLIR/Execution.lean). [Prove agreement](MLIR/SmallStep.lean) with the current evaluator.
+- [x] Prove the fuel-bounded interpreter sound and complete for finite executions. [Test exhaustion](MLIR/Tests.lean) separately from faults and divergence.
+- [x] Model [observable requests, permitted replies and allocation failure](MLIR/Effects.lean). Prove safety equivalence when allocations always succeed.
+- [x] Model [byte storage](MLIR/Bytes.lean), allocation IDs and offsets, stack and heap lifetimes, alignment, initialization, poison and both byte orders for the current 32-bit words. [Prove agreement with the word evaluator](MLIR/ByteRefinement.lean).
+- [x] Specify [valid memory regions and overlap](MLIR/Region.lean) for indexing, `memcpy` and `memmove`.
+- [x] Execute [byte copies and moves](MLIR/Transfer.lean). Prove the overlap rules, tag propagation and preservation outside the destination.
 
 ### Phase 2 — MLIR coverage and extensibility
 
@@ -172,7 +274,7 @@ record what ran in the [verification log](#verification-log).
 - [ ] Prove bounds-check and allocation elimination, loop fusion, vectorization and layout changes under explicit side conditions.
 - [ ] Explore translation validation so an independent checker can certify individual outputs from an untrusted optimizer.
 
-### Phase 7 — From MLIR to machine code
+### Phase 7 — From MLIR to machine code (deferred)
 
 - [ ] Check that printed MLIR represents the certified block. Track the parser, serializer and compiler components that remain trusted.
 - [ ] Verify selected lowering passes and relate their results to a formal LLVM or target ISA model. Evaluate a verified native backend for a useful subset.
@@ -221,6 +323,26 @@ the sum of the first `i` elements modulo 2³².
 - [ ] Run the lowered program against an independent reference on empty, singleton, wrapping and multi-element inputs.
 
 ## Verification log
+
+### 2026-12-24 — Phase 1 byte memory and observable requests
+
+- `lake build MLIR.Tests`, `lake build` and `lake test` passed locally.
+  The inspected byte encoding, transfer, scope and allocation proofs used
+  only `propext`, `Classical.choice` and `Quot.sound` across the checks.
+- Local Lean examples exercised byte order, misalignment, overlapping moves,
+  rejected copies, uninitialized and poisoned bytes, scope exit and a call handler.
+- `python3 MLIR/check.py` passed for all six existing emitted functions with
+  MLIR 21.1.8 and Apple Clang 21 on arm64 Darwin. This checks the existing
+  emission path. Byte transfers and handler choices were checked in Lean.
+
+### 2026-12-24 — Phase 1 execution and byte ranges
+
+- `lake build MLIR MLIR.Tests mlirExample`, `lake build` and `lake test` passed locally.
+  The proofs cover all existing SSA blocks, the infinite counter and byte-range bounds,
+  disjointness and deallocation. The inspected execution and memory theorems used
+  only `propext`, `Quot.sound` and `Classical.choice` across the checks.
+- `python3 MLIR/check.py` passed for all six emitted functions on arm64 Darwin.
+  The new loop and region checks run in Lean.
 
 ### 2026-12-24 — Phase 0 and M0 complete
 

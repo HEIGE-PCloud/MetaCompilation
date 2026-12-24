@@ -57,8 +57,7 @@ example : ¬ Safe initialized read := by
   intro safe
   have init : initialized (inputs 16) heap :=
     ⟨_, rfl, fun j _ => ⟨_, rfl⟩⟩
-  have bad : False := safe (inputs 16) heap init
-  exact bad
+  exact safe (inputs 16) heap init .outOfBounds ((Frame.finishes_iff_eval _ _ _ _).mpr rfl)
 
 private def badFree := mlir% (a : .memref 16, i : .index) {
   memref.dealloc a;
@@ -124,6 +123,50 @@ private def pair (x y : Word) : Inputs [.i32, .i32] := two x y
 example : result (wrappingAdd.eval (pair 4294967295 1) #[]) = .ok 0 := by rfl
 example : result (quotient.eval (pair 9 0) #[]) = .error .divisionByZero := by rfl
 example : result (quotient.eval (pair 9 2) #[]) = .ok 4 := by rfl
+
+-- Two eight-byte regions overlap by one word. Moving is allowed, copying is not.
+private def span (offset bytes : Nat) : Region := ⟨⟨0⟩, offset, bytes⟩
+
+example : Region.CanMove heap (span 4 8) (span 0 8) := by
+  exact ⟨⟨_, rfl, by decide⟩, ⟨_, rfl, by decide⟩, rfl⟩
+
+example : ¬ Region.CanCopy heap (span 4 8) (span 0 8) := by
+  intro copy
+  exact (Region.disjoint_iff _ _).mp copy.2 ⟨0⟩ 4
+    ⟨rfl, by decide, by decide⟩ ⟨rfl, by decide, by decide⟩
+
+example : Region.CanCopy heap (span 8 8) (span 0 8) := by
+  exact ⟨⟨⟨_, rfl, by decide⟩, ⟨_, rfl, by decide⟩, rfl⟩, by simp [Region.Disjoint, span, Region.limit]⟩
+
+example : (span 64 0).Valid heap := ⟨_, rfl, by decide⟩
+example : ¬ (span 64 1).Valid heap := by
+  simp [Region.Valid, heap, span, Region.limit]
+
+-- Exhausting a budget establishes neither divergence nor safety.
+example : Frame.machine.run 1 (.start quotient (pair 9 2) #[]) = none := by rfl
+example : Frame.machine.run 2 (.start quotient (pair 9 2) #[]) = some (.ok (4, #[])) := by rfl
+example : Frame.machine.run 1 (.start quotient (pair 9 0) #[]) =
+    some (.error .divisionByZero) := by rfl
+
+example (x : Word) (h : Heap) (n : Nat) : counter.run n (increment x h) = none :=
+  (counter.diverges_iff _).mp (counter_diverges x h) n
+
+example (x : Word) (h : Heap) : ¬ counter.Terminates (increment x h) :=
+  (counter_diverges x h).not_terminates
+
+-- The first iteration releases the first buffer. The second tries to free
+-- the same ID again. The restart must retain the *updated* heap.
+private def releaseAgain (_ : Word) (h : Heap) :=
+  Frame.start releaseThenRead (refs 0 1) h
+
+private def repeatRelease := Frame.machine.loop releaseAgain
+private def firstRelease := releaseAgain 0 #[owned, owned]
+
+example : repeatRelease.run 4 firstRelease = none := by rfl
+example : repeatRelease.run 5 firstRelease = some (.error .invalidRef) := by rfl
+example : ¬ repeatRelease.Safe firstRelease := by
+  intro safe
+  exact safe .invalidRef (repeatRelease.run_sound (fuel := 5) rfl)
 
 #guard checkedRead.emit "read" == "module {
   func.func @read(%arg0: memref<16xi32>, %arg1: index) -> i32 {
