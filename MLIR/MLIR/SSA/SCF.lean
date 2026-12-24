@@ -55,6 +55,14 @@ def Block.ifE (c : Var Γ flag) (yes no : Block t Γ R) (rest : Block t (R ++ Γ
     Block t Γ O :=
   .bind (SCF.choose R) ᵖ[c] (fun i => if i = 0 then yes else no) rest
 
+theorem Block.eval_ifE {c : Var Γ flag} {yes no : Block t Γ R}
+    {rest : Block t (R ++ Γ) O} {vs : Vals t Γ} {h : Heap}
+    (selected : (if vs.get c = 1 then yes else no).eval vs h = .ok (ys, h')) :
+    (Block.ifE c yes no rest).eval vs h = rest.eval (ys.append vs) h' := by
+  by_cases test : vs.get c = 1#1 <;>
+    simp [ifE, eval, Pack.select, SCF.choose, test, Pack.append, Bind.bind, Except.bind] at selected ⊢ <;>
+    rw [selected] <;> rfl
+
 def Block.forE (lo hi step : Var Γ .index) (init : Vars Γ R)
     (body : Block t (.index :: R ++ Γ) R) (rest : Block t (R ++ Γ) O) : Block t Γ O :=
   .bind (SCF.forOp R) (.cons lo (.cons hi (.cons step init))) (fun _ => body) rest

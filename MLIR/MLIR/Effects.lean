@@ -10,10 +10,12 @@ namespace MLIR
 
 inductive Request where
   | allocate (words : UInt32)
+  | foreign (name : String) (x y : UInt32)
   | call (name : String) (args : List Word) (before : Heap)
 
 abbrev Request.Reply : Request → Type
   | .allocate _ => Bool
+  | .foreign .. => UInt32
   | .call .. => Outcome
 
 abbrev Event := Sigma Request.Reply
@@ -31,9 +33,11 @@ abbrev Policy.Handler (p : Policy) := ∀ h q, {answer : q.Reply // p.permits h 
 def Policy.reliable : Policy where
   permits _ q := match q with
     | .allocate _ => fun ok => ok = true
+    | .foreign .. => fun _ => True
     | .call .. => fun _ => True
   fallback _ q := match q with
     | .allocate _ => ⟨true, rfl⟩
+    | .foreign .. => ⟨0, trivial⟩
     | .call _ _ before => ⟨.ok (0, before), trivial⟩
 
 def Policy.unrestricted : Policy where

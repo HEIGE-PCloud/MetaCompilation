@@ -5,13 +5,25 @@ Programmers write source code and supply source-level proofs when automation
 needs help. The verified compiler must generate typed MLIR and its safety
 certificate without asking for a proof about the generated code.
 
-The verified compiler supports folds over immutable slices of 32-bit words
-and [in-place pair updates](#in-place-reversal) on mutable slices.
+The verified compiler supports [typed Sys programs](#the-sys-language), folds over immutable slices of 32-bit words,
+[in-place pair updates](#in-place-reversal) and [byte transfers](#byte-transfers).
 It uses the repository's Lean toolchain and has no external Lean dependencies.
 
-**Phase 3 in progress · M2 complete · Next milestone is M3, memory copies and moves.**
+**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue in progress.**
 
-Start with [verified compilation](#verified-compilation) for the source eDSL,
+Try [standalone Sys programs](Example/README.md) with one command.
+Each file includes the program, its source proof and the verified compiler
+invocation. The runner leaves a native binary, MLIR and LLVM IR under
+`.lake/build/Example/`.
+
+```sh
+./MLIR/Example/run Pages 4097 4096
+./MLIR/Example/run WordCount "one  two three"
+./MLIR/Example/run PrefixSum 3 1 4 1 5
+```
+
+Start with [the new systems eDSL](#the-sys-language) for the shared source language,
+[verified compilation](#verified-compilation) for the existing source fragments,
 [array summation](#array-summation) for the extensible SSA interface,
 or [a first proof](#a-first-proof) for the smaller fragment with a safety tactic.
 See the [roadmap](#roadmap), [program milestones](#program-milestones)
@@ -22,7 +34,587 @@ lake build MLIR MLIR.Tests mlirExample
 .lake/build/bin/mlirExample sum
 .lake/build/bin/mlirExample foldGuarded
 .lake/build/bin/mlirExample reverse
+.lake/build/bin/mlirExample memmove
+.lake/build/bin/mlirExample sysIncrement
+.lake/build/bin/mlirExample sysSum
+.lake/build/bin/mlirExample sysSearch
+.lake/build/bin/mlirExample sysParity
+.lake/build/bin/mlirExample sysVec
+.lake/build/bin/mlirExample sysSpan
+.lake/build/bin/mlirExample sysHandle
+.lake/build/bin/mlirExample sysHash
+.lake/build/bin/mlirExample sysBox
+.lake/build/bin/mlirExample sysArena
+.lake/build/bin/mlirExample sysMean
+.lake/build/bin/mlirExample sysTable
+.lake/build/bin/mlirExample sysForeign
+.lake/build/bin/mlirExample sysBaseline
+.lake/build/bin/mlirExample sysOptimized
+.lake/build/bin/mlirExample sysScratch
+.lake/build/bin/mlirExample sysSeparate
+.lake/build/bin/mlirExample sysFused
+.lake/build/bin/mlirExample sysMatrix
+.lake/build/bin/mlirExample sysMatrixColumns
+.lake/build/bin/mlirExample sysMatrixVector
+.lake/build/bin/mlirExample sysByteLE
+.lake/build/bin/mlirExample sysByteBE
+.lake/build/bin/mlirExample sysStored
+.lake/build/bin/mlirExample sysList
+.lake/build/bin/mlirExample sysListReverse
+.lake/build/bin/mlirExample sysWindow
+.lake/build/bin/mlirExample sysWindowSum
+.lake/build/bin/mlirExample sysPool
 ```
+
+## The Sys language
+
+The [source syntax](MLIR/Sys/Syntax.lean) uses Lean's `do` parser. Each
+accepted form builds a [typed source program](MLIR/Sys/Program.lean).
+
+```lean
+import MLIR
+open MLIR
+
+def increment := sys% (p : Cell, n : UInt32) do
+  let old ← read p
+  let newValue := old + n
+  write p newValue
+  return old
+```
+
+Lean infers `Sys.Program [.cell, .u32] .u32`. The input context fixes the
+types of `p` and `n`. Each binding adds a typed variable to the context.
+The macro only looks up source variables and recognizes these forms.
+
+| Form | Supported today |
+| --- | --- |
+| Types | `Cell` (one word), `Slice` (contiguous words), `Window`, `WindowMut`, `UInt32`, `Bool`, `Unit`, products, `Sum`, `Option` and types with `Representation` |
+| Data | `make T.ctor args`, `field T.name x`, pairs, `fst`, `snd`, `some x`, `none T`, `inl`, `inr`, exhaustive `match` |
+| Expressions | Variables, 32-bit unsigned literals, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, unsigned `<`, word equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo 32 |
+| Statements | `let x := e`, `let x ← action`, sequenced actions, `if ... then ... else ...`, final action or `return e` |
+| Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, one-sided `if` and early returns |
+| Calls | `call f x y`, `x.f y`, `foreign decl x y` |
+| Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
+| Borrows | `borrow s start count`, `borrowMut s start count`, `narrow w start count`, `reborrow w start count`, `width w`, `peek w i`, `poke w i x` |
+
+For example, `return x * x` builds a multiplication node. Writing
+`return square x` fails even if Lean has a definition of `square` in scope.
+That definition can still appear in a postcondition. There is no constructor
+that embeds an arbitrary Lean function or semantic action in a program.
+
+An `if` can return a value to a surrounding binding. The branches must
+agree on their result type. Only the selected branch executes. For example,
+the following function can divide safely for every input.
+
+```lean
+def bounded := sys% (a : UInt32, b : UInt32, limit : UInt32) do
+  let q ← if b == 0 then return 0 else checkedDiv a b
+  if q < limit then return q else return limit
+```
+
+Use `call` with a typed Sys program and named arguments. Bind computed
+arguments to locals first. A [contract](MLIR/Sys/Safety.lean) takes the
+incoming history, environment and heap. Its postcondition can say which
+memory is unchanged. [The caller proof for twice](MLIR/Sys/Examples.lean)
+uses `incrementSpec.use` twice without unfolding the callee. Calls currently
+form an acyclic graph. The printer emits a private function per call site.
+
+A fold runs over the half-open range from zero to a `UInt32` count.
+The body returns the next carried value. For example, the shared Sys
+language now covers the summation milestone.
+
+```lean
+def sum := sys% (s : Slice) do
+  let n ← length s
+  fold n 0 fun i acc => do
+    let x ← get s i
+    return acc + x
+```
+
+[Loop lowering](MLIR/SSA/Range.lean) widens the unsigned bound to
+`i64` before the signed `scf.for` comparison. The [simulation proof](MLIR/Sys/Compile.lean)
+establishes that each visible induction value fits back into a word.
+The decreasing measure is the remaining number of iterations. Multiple mutable locals travel together as a product through a fold.
+Assignments introduce new typed bindings. They do not allocate storage.
+
+```lean
+def stats := sys% (s : Slice, limit : UInt32) do
+  let mut count := 0
+  let mut total := 0
+  for x in s do
+    if x < limit then
+      count := count + 1
+      total := total + x
+  return (total, count)
+
+def mean := sys% (s : Slice, limit : UInt32) do
+  let result ← call stats s limit
+  let n := snd result
+  if n == 0 then return 0
+  checkedDiv (fst result) n
+```
+
+[The proof](MLIR/Sys/Iteration.lean) uses a wrapping sum and only divides
+when the count is positive. A slice loop captures the descriptor on entry
+and reads each element from live storage. Range loops accept `[:n]` and
+`[0:n]`. An early return can leave through an `if` or `match` in the
+enclosing block. Exiting a loop early and general recursion remain open.
+
+Methods put the receiver first. For example, `x.f y` calls a typed Sys
+program with arguments `x` and `y`. Primitives such as `s.set i v` use
+the same spelling. [PureFn](MLIR/Sys/Function.lean) packages a typed
+program with its Lean specification and a proof for every input.
+Specialization picks the program at construction time. [WordArray n](MLIR/Sys/Array.lean)
+checks a slice's extent, erases the size proof and supports static indices
+of type `Fin n.toNat`. [The table example](MLIR/Sys/ArrayExample.lean)
+specializes a generator composed of two such programs.
+
+[Foreign declarations](MLIR/Sys/Foreign.lean) give a symbol and a partial
+model for a terminating, memory-free function of two words returning a word.
+`none` excludes an input. A wrong reply or excluded input faults in Sys.
+[The caller](MLIR/Sys/LinkExample.lean) proves the divisor guard and the
+history of both requests. The compiler emits one declaration per imported
+symbol under the reserved `sys_import_` prefix. The linker must supply a
+deterministic implementation satisfying all reachable contracts for that
+symbol. The model generates no runtime check. The compiler theorem relates
+the result and final heap. It does not certify C code or the native call trace.
+
+[Byte access](MLIR/Sys/ByteAccess.lean) exposes `load order`, `store order`
+and `exchange order` on slices. Bind the specialized program to a name
+and call it with a byte offset. Reads zero-extend and writes take the low
+eight bits. A partial write needs an initialized containing word. The proof
+relates the entire final heap to a one-byte store on the encoding in the
+selected byte order, independent of host byte order.
+
+[WordLayout](MLIR/Sys/WordLayout.lean) computes a fixed word layout from
+a Lean type with `Representation`. Words and booleans take one slot each,
+unit takes none, and a product concatenates its components. This also
+stores tags and canonical padding. The [typed storage proof](MLIR/Sys/Stored.lean)
+shows that a subsequent load decodes to the original Lean value. It requires
+evidence that the stored encoding is valid. Raw bytes supplied by a caller
+are not automatically validated. Handles have no layout.
+
+```lean
+structure Entry where
+  key : UInt32
+  enabled : Bool
+  value : Option UInt32
+  deriving Representation
+
+def layout := Sys.WordLayout.ofType Entry
+```
+
+[The executable example](MLIR/Sys/StoredExample.lean) uses `layout.store`
+and `layout.load` at a dynamic word offset. Its contract preserves other
+slots, the ownership flag and other allocations.
+
+The [interpreter](MLIR/Sys/Program.lean) maps `increment` and an environment
+to a [`Sys UInt32` computation](MLIR/Sys/Core.lean). Each observation budget
+counts requests, silent transitions and the terminal outcome. Straight-line
+atomic operations compose without extra transitions. The computation uses
+the word heap and records the history of replies, including on exhaustion.
+Allocation refusal and division by zero are explicit faults.
+
+The [`sys_wp` tactic](MLIR/Sys/Safety.lean) reduces a source triple to
+conditions on the inputs, heap and permitted replies. A proof guarantees
+that no finite execution faults and that every return satisfies the
+postcondition. Termination is a separate property. The [examples](MLIR/Sys/Examples.lean)
+prove that `increment` returns the old word and updates only the specified
+cell, and that an allocation, write, read and free returns the square under
+a reliable allocator. They also show a source certificate for division.
+
+[Source tactics](MLIR/Sys/Automation.lean) can share work with manual
+proofs. `sys_auto` runs symbolic execution and tries simple path conditions.
+`sys_bounds` handles unsigned arithmetic, including wrapping addition.
+`sys_slice rep` uses a `Slice.Models` hypothesis to discharge a length or load,
+or produce the updated list model for an indexed store. `sys_loop inv`
+produces initialization, preservation and exit goals.
+
+The [slice library](MLIR/Sys/Slice.lean) registers the length of a live
+slice with `@[grind →]`. A multi-pattern equates two lists only when both
+describe the same slice in the same heap. A prefix fold advances when its
+successor occurs and the index is in bounds. For arithmetic proofs,
+`open scoped MLIR.Sys.WordBounds` enables rules for guarded subtraction,
+zero tests, division bounds and reduction modulo 2^32. [Pages](Example/Pages.lean)
+uses `sys_wp` and `grind [needed]` to prove its natural-number specification.
+[WordCount](Example/WordCount.lean) and [PrefixSum](Example/PrefixSum.lean)
+provide loop invariants and use `grind` to prove preservation and exit.
+See [the tests](MLIR/Sys/Tests.lean) for examples and counterexamples.
+
+To start from a specification, use [`Builder.Task`](MLIR/Sys/Builder.lean).
+Each refinement builds typed syntax and leaves local safety goals.
+`Builder.branch` provides the relevant condition in each arm. `Builder.step`
+and `Builder.call` carry the callee's result and contract into the next
+step. `Builder.fold` exposes initialization, preservation and exit.
+Finish with `Builder.ret` or a `sys%` fragment via `Builder.finish`.
+The [builder examples](MLIR/Sys/BuilderTests.lean) compile a guarded
+division, a call to sum and a loop via `builder.contract.certify`.
+The initial environment, heap and history stay available to proofs only.
+
+The [compiler](MLIR/Sys/Compile.lean) accepts a `Sys.Certified` program.
+It generates typed SSA, a safety proof and a refinement proof. The following
+uses the source certificate for the example above.
+
+```lean
+import MLIR.Sys.Examples
+open MLIR
+
+def compiled := Sys.compile .p64 Sys.Examples.checkedIncrement
+#eval compiled.target.emit "increment"
+#check compiled.refines
+```
+
+For optimization, use `Sys.compileOptimized .p64 certificate Sys.optimize`.
+[IndexedPass](../MetaCompilation/Program.lean) generalizes passes to typed
+contexts, effectful results and execution configurations. The [Sys instance](MLIR/Sys/Pass.lean)
+requires equality of the entire computation for all inputs, preserving
+every observation budget, heap, fault and possible reply. It also requires
+preservation of target support under each allocation policy. Passes compose
+with `thenP`. The compiler still proves refinement of the original program.
+A [Replacement](MLIR/Sys/Pass.lean) can specialize a particular program
+using its source precondition.
+
+[The optimizer](MLIR/Sys/Optimize.lean) folds literal operations at word
+width, prunes known branches and zero-trip folds, and reuses previously
+bound pure expressions in nested scopes. [Partial renaming](MLIR/Sys/Rename.lean)
+removes unused pure bindings and propagates aliases, including in call
+arguments. It leaves reads and potentially faulting or interactive operations
+intact even when their results are unused. A malformed sum tag still faults.
+
+[Translation validation](MLIR/Sys/Validate.lean) can certify an independently
+proposed replacement of a straight-line word return. The checker collects
+coefficients across additions and right multiplication by constants. It
+treats other subexpressions and terms beyond its depth budget as opaque.
+Equal term lists suffice for equivalence. A failed comparison is inconclusive.
+[Examples](MLIR/Sys/OptimizeTests.lean) accept `x * 7 + 4` in place of
+`x * 3 + (x + 1) * 4` and reject incorrect coefficients.
+
+[Specialization](MLIR/Sys/Specialize.lean) can eliminate a length query
+and a bounds check when the contract proves the descriptor is live and
+the index in range. [Scratch](MLIR/Sys/SpecializeExample.lean) also removes
+the fallback allocation. A reachable allocation request remains observable.
+[Loop fusion](MLIR/Sys/Fusion.lean) combines two independent pure reductions
+over the same range. Each update sees its own accumulator, the common
+index and the original inputs. [Moments](MLIR/Sys/FusionExample.lean)
+uses a nested `let moments ← do` block and combines sums and sums of squares.
+
+[Evaluation](MLIR/Sys/Eval.lean) agrees with the denotation under every
+permitted handler. Each successful run produces the same encoded result
+and final heap in SSA. The source postcondition can mention the request
+history. The SSA evaluator has no event log, so this theorem relates the
+returned values and memory only. Generated allocations assume a reliable
+allocator. A program that can reach an allocation refusal cannot establish
+the required source safety certificate.
+
+The ABI maps `UInt32` to `i32`, `Bool` to `i1` and both `Cell` and
+`Slice` to identity-layout `memref<?xi32>` values. The descriptor covers
+one word for a cell and the entire allocation for a slice. Unit uses a
+zero `i1` internally and is erased on entry-point return. Callers must
+respect the source contract and supply representable descriptors.
+[The ABI bound](MLIR/Sys/ABI.lean) is `4 * size < 2^(indexBits - 1)`
+for a slice. Lean proves every `UInt32` size fits a 64-bit target.
+[Access proofs](MLIR/Sys/Memory.lean) cover exact unsigned casts on both
+targets. [Slice.Models](MLIR/Sys/Slice.lean) relates the allocation to a
+list of initialized words. See [exchangeSpec](MLIR/Sys/Examples.lean)
+for a guard, an in-place update and preservation of unrelated allocations.
+
+### Borrowed windows
+
+The [source type](MLIR/Sys/Program.lean) tracks a backing slice, start
+offset, length and proof that the entire range fits. Window indices start
+at zero. `borrow` creates a shared window, and `borrowMut` creates a
+writable one. `narrow` preserves the parent's access mode. `reborrow`
+always produces a shared child. A shared window cannot be written through
+and neither kind supports `release`. Empty windows at the end are legal.
+
+```lean
+import MLIR
+open MLIR
+
+def right := sys% (s : Slice, i : UInt32) do
+  let pair ← borrowMut s i 2
+  narrow pair 1 1
+
+def update := sys% (s : Slice, i : UInt32, delta : UInt32) do
+  let word ← call right s i
+  let shared ← reborrow word 0 1
+  let x ← peek shared 0
+  poke word 0 (x + delta)
+  get s (i + 1)
+```
+
+Here the shared child ends after `peek`. The write uses the parent and
+ends its loan. The final load can use the original slice. Moving the write
+before the last shared read produces a conflict. The [proofs](MLIR/Sys/WindowExample.lean)
+cover all initialized slices with two words available at `i`. A separate
+example sums a range using its dynamic width and a loop invariant.
+
+[Loan inference](MLIR/Sys/Audit.lean) tracks the origin of each reference
+through assignments, selected branches, calls, returns and loop-carried
+values. It uses the actual allocation identity and absolute word range.
+[Lifetime inference](MLIR/Sys/Lifetime.lean) includes each descendant's
+uses and proves the endpoint is minimal for that trace. A reference
+returned to the caller stays live through the exit. Even an empty live
+window blocks release. [The permission rules](MLIR/Sys/Loan.lean) retain
+access outside the borrowed range and restore the lender's permissions
+when the loan ends.
+
+A proof of `Sys.Loan.Checked` covers every permitted handler and input
+in the precondition. It proves successful execution, a conflict-free
+trace, liveness of returned handles and the supplied postcondition.
+Use `.certify` to compile it. The following example needs no manual
+reasoning about a heap or an MLIR operation.
+
+```lean
+import MLIR
+open MLIR
+
+def temporary := sys% (x : UInt32) do
+  let s ← allocSlice 2
+  set s 1 x
+  let w ← borrowMut s 0 1
+  poke w 0 3
+  let y ← get s 1
+  let z ← peek w 0
+  release s
+  return z + y
+
+theorem checked : Sys.Loan.Checked temporary Policy.reliable
+    (fun _ _ => True) (fun ρ h x after _ => x = 3 + ρ .here ∧ after = h.push none) := by
+  unfold temporary
+  sys_check
+
+def compiled := Sys.compile .p64 checked.certify
+```
+
+For symbolic memory, `sys_trace` exposes source executions. Supply
+memory facts, then run `sys_loans` on the inferred trace. Unsolved
+`Loan.At` goals carry the opening and conflicting event numbers, claim
+and operation. For a concrete run, inspect `Program.analyze` and
+`State.conflict`. Sites count memory events along the executed path
+from zero, including incoming windows. They are independent of source
+line numbers. [Tests](MLIR/Sys/LoanTests.lean) illustrate both modes.
+
+The checker deliberately keeps a parent loan alive while any descendant
+is in use. Symbolic loops may need explicit invariants. Programmers can
+still prove a source contract directly via `sys_wp` and separation rules.
+That route has the same compiler safety and refinement guarantees. It
+does not assert conformance to the optional loan discipline.
+
+[Window lowering](MLIR/Sys/Window.lean) uses `memref.subview` with a
+dynamic offset and unit stride. The backing allocation stays in place.
+For native conversion, run `--expand-strided-metadata --lower-affine`
+before LLVM conversion as in [check.py](check.py).
+
+### Lean data and pattern matching
+
+Use `deriving Representation` on a Lean structure or finite, nonrecursive
+inductive. The [derivation handler](MLIR/Sys/Derive.lean) reads constructor
+signatures and generates an isomorphism to products and sums. Lean checks
+both inverse laws, a packing theorem per constructor, an evaluation theorem
+per structure field and a branch-selection theorem per constructor.
+
+```lean
+import MLIR
+open MLIR.Sys
+
+structure Point where
+  x : UInt32
+  y : UInt32
+  deriving Representation
+
+inductive Message where
+  | missing
+  | point (p : Point)
+  deriving Representation
+
+def unpack := sys% (m : Message) do
+  match m with
+  | Message.missing => return none UInt32
+  | Message.point p => return some (field Point.x p)
+
+def run := sys% (x : UInt32, y : UInt32) do
+  let p := make Point.mk x y
+  let msg := make Message.point p
+  let result ← call unpack msg
+  match result with
+  | none => return 0
+  | some value => return value
+```
+
+The [span example](MLIR/Sys/Span.lean) carries a record through a loop,
+returns an inductive through a call and proves the result against a list fold.
+Use `(x, y)`, `fst p` and `snd p` for products. Use `inl RightType x` or
+`inr LeftType y` for a binary sum and match with `inl x` then `inr y`.
+Named patterns use the qualified constructor and one variable per field.
+They can occur in any order and must cover every constructor exactly once.
+
+[Representations](MLIR/Sys/Representation.lean) are structural. Equal Sys
+shapes can share a runtime value. A domain contract can require that
+`Representation.decode` succeeds or that the input equals the packing of
+a model. Products flatten into multiple SSA operands, including in calls
+and `scf.for`. A binary sum uses a word tag and both payload slots. Larger
+inductives nest sums on the right. An option uses a word tag and one payload.
+Decoding rejects unknown tags and nonzero inactive padding. A [match](MLIR/Sys/Data.lean)
+checks each tag it inspects. Its safety proof rules out invalid tags before
+lowering to `scf.if`. It does not check unused bytes at runtime.
+
+Derivation currently requires a monomorphic type in `Type` with explicit,
+independent data fields. Recursive data needs a separate storage invariant.
+Padding is available for scalar data and products of paddable data. There
+is no dummy address for an inactive slice, cell or window. The loan checker
+tracks both fields of a product independently.
+
+### Owning boxes and stack allocation
+
+[A box](MLIR/Sys/Box.lean) owns an initialized word. `Box.create` initializes
+it, `Box.get` reads it, `Box.replace` returns the previous word and
+`Box.destroy` releases it. The [box example](MLIR/Sys/BoxExample.lean)
+proves that one allocation is added and released while the caller's heap
+entries stay unchanged. Its policy assumes allocation succeeds.
+
+[The arena](MLIR/Sys/Arena.lean) allocates variable-sized regions in a
+writable slice supplied by the caller. The first word holds the next free
+offset. `Arena.format` starts an empty arena in at least one word.
+`Arena.reserve` returns `none` without changing memory for a zero-size
+request or insufficient capacity. Successful requests return a region
+with a start offset and length. `Arena.release` accepts the newest live
+region. The backing allocation stays with the caller.
+
+The [model](MLIR/Sys/ArenaModel.lean) proves that live regions are
+disjoint. A proof-only ticket identifies an allocation lifetime.
+Reusing a range gives it a new ticket and clears the logical initialization
+facts. Bytes are not physically scrubbed. `Arena.get` requires the current
+ticket, a bound and an initialization proof. `Arena.set` establishes that
+the written word is initialized. These are contracts for the arena API.
+Dropping to raw slice operations bypasses the arena's lifetime discipline.
+The [scratch example](MLIR/Sys/ArenaExample.lean) keeps one allocation live
+across two nested scratch calls and releases everything in stack order.
+
+### Fixed-capacity hash map
+
+[The map](MLIR/Sys/HashMap.lean) stores any 32-bit key and value, including
+zero and `0xffffffff`. The caller provides a live slice of at least `5 * n`
+words and a positive bucket count `n`. Initialization accepts uninitialized
+storage. The map keeps the caller's ownership bit and leaves other allocations
+unchanged. The handle is a Lean structure containing the slice and count.
+
+```lean
+import MLIR
+open MLIR.Sys.Hash
+
+def tryInsert := sys% (s : Slice, n : UInt32, key : UInt32, value : UInt32) do
+  let table ← call initTable s n
+  let ok ← call put table key value
+  let found ← call get? table key
+  call erase table key
+  return (ok, found)
+```
+
+Each bucket holds up to two distinct keys. Hashing multiplies by 2654435761
+with word wraparound, then takes the remainder modulo `n`. A third colliding
+key returns `false` and leaves the heap unchanged. An update of an existing
+key always succeeds. Erasing a missing key preserves the logical map.
+Lookup returns an `Option UInt32`. There is no automatic resizing.
+
+The [model](MLIR/Sys/HashModel.lean) describes the map as a function from
+keys to optional values. The [storage proofs](MLIR/Sys/HashMemory.lean)
+connect each five-word row to a [bucket](MLIR/Sys/HashBucket.lean).
+The [table invariant](MLIR/Sys/HashTable.lean) ensures that keys are
+distinct within a row and hash to that row. `Models.unique` proves that
+a concrete table determines one logical map. The [native example](MLIR/Sys/HashExample.lean)
+exposes reset, insert, erase and lookup with a caller-supplied fallback.
+
+### Growable vectors
+
+[Vec.Handle](MLIR/Sys/Handle.lean) bundles storage and logical length.
+Use `create`, `append`, `get?` and `destroy` with a single handle.
+[The example](MLIR/Sys/HandleExample.lean) builds a vector from two words,
+looks up an arbitrary index and frees the buffer before matching on the
+result. The proof relates lookup to Lean's optional list indexing.
+
+
+[Vec](MLIR/Sys/Vector.lean) provides `make`, `push`, `resize`, `atIndex` and
+`dispose`. These lower-level operations pass a slice and a separate logical length.
+Use the slice returned by each push. A push may retire the previous allocation.
+Here the loop index provides the length before the next push.
+
+```lean
+import MLIR
+open MLIR.Sys.Vec
+
+def buildVector := sys% (src : Slice) do
+  let n ← length src
+  let empty ← allocSlice 0
+  fold n empty fun i v => do
+    let x ← get src i
+    call push v i x
+```
+
+[The vector predicate](MLIR/Sys/VectorMemory.lean) relates a live, owned
+buffer to a list. The list covers exactly the initialized prefix. The
+[ownership rules](MLIR/Sys/Ownership.lean) separate the exclusive right to
+release an allocation from permission to access individual words. A token
+can coexist with a borrowed word. The release rule requires the whole
+buffer, so every outstanding word loan must end first.
+
+`allocSlice` requests a word count and faults on refusal. The source policy
+`Sys.allocator t` grants exactly the requests whose byte extent fits the
+target. The compiler discharges the policy check automatically for that
+policy, for any policy on a 64-bit target, and for programs without dynamic
+allocation. A custom policy for dynamic allocation on a 32-bit target
+requires a proof that grants fit. The generated code assumes successful
+allocation on certified paths. Native out-of-memory recovery is still open.
+
+[The full example](MLIR/Sys/VectorExample.lean) builds a vector, computes
+an order-sensitive checksum and disposes of the vector. The proof covers
+every permitted input length for which growth fits. A sufficient bound
+for either target is 2²⁸ input words. To emit the example, use
+`Sys.compile .p32 (Sys.Vec.exampleSpec .p32).certify` or substitute `.p64`
+in both positions.
+
+### Arena-linked lists
+
+[The list representation](MLIR/Sys/Linked.lean) uses one owned slice.
+Word zero stores the root link. Zero as a link means the end of the list.
+Every nonzero link is an odd word offset into that same slice. It points
+at a payload word followed by a next link. The [constructor](MLIR/Sys/LinkedBuild.lean)
+allocates `2 * n + 1` words and prepends each input element. The resulting
+list is in reverse input order.
+
+[The operations](MLIR/Sys/LinkedOps.lean) take the arena and the list
+length. They follow links, so a caller can supply nodes in any physical
+order. Each node owns both words exclusively. The recursive separation
+proof excludes repeated nodes and cycles. A root and heap determine a
+unique sequence of addresses and values. Reversal rewrites links and the
+root while preserving every live word outside the list. Traversal uses
+the root as a cursor and restores it on return.
+
+[The example](MLIR/Sys/LinkedExample.lean) constructs the list, reverses
+it, computes the checksum in input order, then frees the whole arena.
+Its postcondition accounts for exactly one allocation and one retired
+slot. This representation uses relative links. Individually allocated
+nodes and links between allocations remain a separate representation
+problem.
+
+### Choosing a storage policy
+
+The [pool](MLIR/Sys/Pool.lean) reuses the linked arena's two-word slots.
+The second word is the free-list link while a slot is idle and the
+reference count while it is checked out. These operations are sequential.
+
+| Policy | Release point | Caller obligation | Cost in the examples |
+| --- | --- | --- | --- |
+| Arena | All nodes finish together | Keep the arena live for all relative links | One allocation and one release for the list |
+| Free list | Each slot returns independently | Prove the list nonempty when taking its head and separate checked-out slots from it | Two metadata stores for acquire and two for final return |
+| Counted slot | Last handle is dropped | Account for handles, prove a positive count and rule out increment overflow | One additional load and store per retain or nonfinal drop |
+
+Use the arena when the caller knows a common lifetime. The pool permits
+reuse while other slots remain live. Counting helps when the final client
+depends on control flow. The proofs cover the count transitions, list
+separation and preservation of other live words. The caller still has to
+account for every handle. Cycles of shared ownership and concurrent
+reference counting require additional machinery.
 
 ## Verified compilation
 
@@ -97,6 +689,50 @@ preserves the same guarantees across sequential calls, passing the updated
 heap to each callee. Arbitrary subviews and multiple mutable arguments
 remain outside this fragment.
 
+## Byte transfers
+
+[`Source.Bytes`](MLIR/Source/Bytes.lean) describes a transfer between two
+byte ranges. Both must be live, in bounds and the same length. A zero-length
+range may start at the end of its allocation. The destination must be writable.
+
+- `memmove` accepts overlapping ranges. Each destination byte must match
+  the source byte from **before** the move.
+- `memcpy` also requires disjoint ranges. Different allocations suffice.
+  In one allocation, proving that one range ends where the other begins
+  also works.
+
+```lean
+import MLIR.Source.ByteCompile
+open MLIR.Source.Bytes
+
+def copyRight : Certified (fun m dst src =>
+    CanMove m dst src ∧ src.limit ≤ dst.offset) where
+  program := .memcpy
+  safe := by transfer_safety
+
+#eval IO.print ((compile .p64 copyRight).target.emit "copy_right")
+```
+
+The source tactic can use endpoint inequalities or distinct allocation
+identities. A programmer can also supply the source separation proof directly.
+[`Program.lower_success_iff`](MLIR/Source/ByteCompile.lean) proves the source
+conditions are necessary and sufficient for success in the generated SSA
+model on representable inputs with a common length.
+
+The [LLVM dialect operations](MLIR/SSA/ByteOps.lean) compute two byte pointers
+and invoke the nonvolatile copy or move intrinsic. The compiler proves that
+transfers preserve every byte observation outside the destination, allocation
+identities, sizes and storage classes. Raw transfers preserve uninitialized
+and poisoned bytes without interpreting them as scalars. These tag guarantees
+are about the Lean model. The native checks use initialized data.
+
+The native arguments in order are destination base pointer, destination byte
+offset, source base pointer, source byte offset and byte count. Two ranges in
+one allocation use the same base pointer. Callers must supply valid pointers
+and respect the contract. Both range endpoints must fit the nonnegative
+signed range of the selected index width. The emitted functions do not check
+these conditions at runtime.
+
 ## Array summation
 
 [Sum.lean](MLIR/SSA/Sum.lean) is the original handwritten backend example.
@@ -151,6 +787,8 @@ An operation is an ordinary Lean term, so adding one needs no parser change.
 | `foldGuarded`, `foldDivide` | Source division guarded by a conditional or a nonzero input contract |
 | `reverse`, `reverse32` | In-place reversal with 64-bit or 32-bit indices |
 | `reverseTwice` | Two calls on the same mutable slice, restoring the original contents |
+| `memcpy`, `memcpy32` | Non-overlapping byte copies with 64-bit or 32-bit offsets and lengths |
+| `memmove`, `memmove32` | Overlap-safe byte moves with 64-bit or 32-bit offsets and lengths |
 | `weighted` | A private two-result function with typed block arguments, both branch forms, a value-producing `scf.if` and wrapping `i16` arithmetic |
 | `read2d` | A load from a rank-two dynamic memref with a runtime offset and strides |
 | `popcount` | The [math dialect extension](MLIR/SSA/Math.lean) defining `math.ctpop`, its semantics, printing and correctness lemma |
@@ -164,8 +802,11 @@ subset of positive strides, including padding and axis permutations.
 
 `SSA.Verified` requires a successful evaluation for every input satisfying
 the entry contract, including all reachable calls. These programs terminate
-by construction. They reuse Phase 1's variable representation, word heap
-and faults. Phase 1's small-step and byte equivalence theorems currently
+by construction. Blocks and their callees share one heap representation.
+Folds and pair updates use the word heap. Transfers use the byte heap.
+Sys byte access bridges initialized word storage to the byte encoding.
+Raw tagged transfers still use their own source fragment.
+Phase 1's small-step and byte equivalence theorems currently
 apply only to the original `MLIR.Block` language. Each dialect's semantics
 defines what its proof means. We trust its assembly printer, the surrounding
 emitter and downstream compilation. No precondition checks are inserted.
@@ -235,9 +876,10 @@ an unsatisfiable precondition gives a vacuous guarantee.
 
 The contract used by `Verified.emit` assumes well-formed, aligned, contiguous
 MLIR descriptors on a 64-bit target and [successful allocation](#observable-requests).
-Ownership here controls permission
-to free an allocation. There is no general borrow checker yet. The model
-does not cover raw pointers, overlapping subviews, concurrency or leaks.
+Ownership in the original fragment controls permission
+to free an allocation. [Borrow checking](#borrowed-windows) is available
+in Sys. The original fragment does not cover raw pointers, overlapping
+subviews, concurrency or leaks.
 The original `mlir%` syntax has no loop instructions.
 For now we trust [emission](MLIR/Emit.lean) and the downstream compiler
 through executable generation. Phase 7 is deferred.
@@ -305,7 +947,8 @@ and `Frame.safe_reliable` proves the two safety predicates equivalent.
 [`roundTrip_requires_allocation`](MLIR/Examples.lean) shows why that assumption
 matters. A handler that refuses the first allocation can fault in one step.
 The request type also supports external calls. Phase 2 handles internal
-calls directly. External requests remain a model-only feature.
+calls directly. The heap-carrying external request remains a model-only feature.
+Sys uses a separate word-only request for [foreign calls](MLIR/Sys/Link.lean).
 
 ### Byte ranges
 
@@ -336,7 +979,8 @@ and `memcpy` succeed exactly when `CanMove` and `CanCopy` hold respectively.
 A move reads the original source bytes even when the ranges overlap.
 It preserves initialization and poison tags and leaves every byte outside
 the destination unchanged. A successful copy agrees with a disjoint move.
-These transfers and stack scopes are currently available only in Lean.
+[Byte transfers](#byte-transfers) now compile from source. Stack scopes
+remain available only in Lean.
 
 ## Checking the implementation
 
@@ -356,7 +1000,7 @@ nix shell nixpkgs#llvmPackages.mlir -c python3 MLIR/check.py
 
 [check.py](check.py) lowers each example to LLVM IR, compiles it as a shared
 library and calls it on concrete inputs. The host uses 64-bit pointers.
-The `sum32` and `reverse32` paths explicitly set 32-bit indices in each conversion pass.
+Examples ending in `32` explicitly set 32-bit indices in each conversion pass.
 When compiling separately, match the index width printed in the module
 comment. The comment alone does not configure the toolchain.
 Faulting inputs run only in the [Lean checks](MLIR/SSA/Tests.lean).
@@ -418,49 +1062,109 @@ record what ran in the [verification log](#verification-log).
 - [x] Add [modules, internal calls, typed blocks and branches](MLIR/SSA/Func.lean). Exercise them together in [weighted](MLIR/SSA/Examples.lean).
 - [x] Make operation signatures, region types, semantics, safety lemmas and printing extensible by dialect. Add [math.ctpop](MLIR/SSA/Math.lean) through the public interface.
 
-The roadmap's example-driven extensions remain open. Add pointers, aggregates,
-floating point and vectors as programs need them. Extend into `llvm`, `vector`
-and `gpu` as the corresponding semantics become available.
+M3 adds allocation-relative byte pointers and a small LLVM dialect fragment.
+Add further pointer operations, aggregates, floating point and vectors as
+programs need them. Extend into `vector` and `gpu` as their semantics become available.
 
-### Phase 3 — Compositional verification (in progress)
+### Phase 3 — Compositional verification (complete for finite Sys programs)
 
 - [x] [Compile array summation](MLIR/Source/Compile.lean) from a source contract and loop invariant. Derive target safety and refinement without invoking the example-specific `Sum.correct` proof.
 - [x] Prove [verification conditions for scalar expressions and folds](MLIR/Source/Fold.lean) sound. Separate initialization, preservation and exit. Use the remaining slice length as the termination measure.
 - [x] Add mutable slice updates, prove a [store rule](MLIR/SSA/Store.lean) that preserves unaffected cells and compile [M2 in-place reversal](MLIR/Source/Reverse.lean) with source-level proofs.
 - [x] Verify [composition of single-slice calls](MLIR/Source/MutCompile.lean) and prove that calling reversal twice restores the input using only the source contracts.
 - [x] Check pair updates with `pair_safety` and [test unsafe division](MLIR/Source/MutTests.lean). Prove soundness of initialization, preservation and exit obligations for the pair loop.
-- [ ] Derive rules for sequencing, memory operations, branches and calls. Prove verification-condition generation sound against the semantics.
-- [ ] Specify function preconditions, postconditions and which memory stays unchanged. Verify callers using those contracts without unfolding callees.
-- [ ] Support loop invariants and termination measures. Prove the initialization, preservation and exit obligations separately.
-- [ ] Extend automation for symbolic execution, bounds, overflow, initialization and invariants. Report unresolved programmer obligations as source-level Lean goals.
-- [ ] Verify binary search on arbitrary supported lengths, including absence of a match.
+- [x] Compile [M3 byte copies and moves](MLIR/Source/ByteCompile.lean). Check disjointness with `transfer_safety` and prove snapshot semantics, preservation outside the destination and exact index conversion.
+- [x] Prove [verification conditions for sequencing, cell operations and checked division](MLIR/Sys/Safety.lean) sound under every permitted handler.
+- [x] Extend the [rules and soundness theorem](MLIR/Sys/Safety.lean) to branches and typed calls.
+- [x] Specify function preconditions, postconditions and which memory stays unchanged. Verify callers using those contracts without unfolding callees.
+- [x] Prove [initialization, preservation and exit](MLIR/Sys/Safety.lean) sufficient for finite folds and [termination](MLIR/Sys/Eval.lean) by the remaining count.
+- [x] Extend [automation](MLIR/Sys/Automation.lean) for symbolic execution, bounds, overflow, initialization and invariants. Report unresolved programmer obligations as source-level Lean goals.
+- [x] Verify [binary search](MLIR/Sys/Search.lean) on arbitrary supported lengths, including absence of a match.
 
-### Phase 4 — Ownership and borrowing
+### General source language
 
-Separation logic will provide rules for reasoning about disjoint resources.
+Bring the core of Phase 5 forward. M1–M3 established useful lowering and
+memory lemmas in separate source fragments. M4 uses the shared typed source
+language and compiler. Keep the earlier examples as regression
+tests and migrate them as the shared language covers their operations.
+
+1. **Explicit source language.** A program is a typed syntax tree. Build it
+   with constructors or `sys% (...) do ...`. Reuse Lean's parser for the
+   familiar notation and translate only a defined grammar into constructors.
+   Names resolve against the source context. There is no fallback to Lean
+   name resolution, unfolding or compilation of `Lean.Expr`. An ordinary
+   `def square (x : UInt32) := x * x` cannot be called in a source program.
+   Lean functions can generate typed syntax at compile time.
+2. **Semantics.** Interpret each source construct in a Lean monad `Sys α`.
+   Use ordinary Lean `do` for the interpreter, and Lean definitions, structures,
+   inductives and proofs for models and specifications. A computation can
+   fault or run forever. State safety and functional contracts separately.
+   A semantic computation alone cannot enter the compiler.
+3. **Representations.** Give a Lean type an explicit `Representation α`
+   describing runtime values, layout for a target, valid encodings and the
+   relation to Lean values. Allow defaults via type classes and deriving,
+   plus explicit alternatives. Start with scalars, products and tagged sums.
+   Prove field access and case analysis correct, reject invalid tags, and
+   erase proofs only where execution is independent of them. Relate stored
+   data to heap resources separately, including ownership of recursive data.
+4. **Certification and lowering.** Generate source verification conditions
+   from the typed syntax and prove them sound against its denotation. Compile
+   certified code to `SSA.Verified` with behavior refinement. Account for
+   intermediate faults, observable interactions and divergence. Permit
+   different counts of silent steps when relating source and target.
+   Preserve Lean arithmetic semantics, including total operations. A faulting
+   target division needs a nonzero proof, a guard or explicit faulting
+   source semantics.
+5. **Extensions.** Add explicit source constructs for branches, mutation,
+   loops, early returns, function calls and pattern matching. Support Lean
+   data declarations via representations and registered operations.
+   Keep contracts, invariants, termination measures and ghost assertions
+   available for verification. Every runtime feature needs typing rules,
+   semantics and verified lowering before the compiler accepts it.
+
+#### Shared language progress
+
+- [x] Implement [`Sys`](MLIR/Sys/Core.lean) with coherent finite observations, lawful sequencing, visible requests and explicit faults. Prove agreement with the small-step machine, including infinite executions.
+- [x] Define a [typed core](MLIR/Sys/Program.lean) and [`sys%` syntax](MLIR/Sys/Syntax.lean). Check a read/modify/write program and reject ordinary Lean calls.
+- [x] Define [source certificates and `sys_wp`](MLIR/Sys/Safety.lean). [Test](MLIR/Sys/Tests.lean) memory updates, allocation policies, arithmetic and faults.
+- [x] [Compile certified straight-line programs](MLIR/Sys/Compile.lean) through SSA. Prove result and heap agreement for both index widths. Compare native `increment` results with Lean.
+- [x] Lower typed comparisons, branching with results and calls. Verify [bounded division and two updates](MLIR/Sys/Examples.lean).
+- [x] Compile dynamic [slice accesses](MLIR/Sys/Memory.lean) and prove the checked update against a list model.
+- [x] Add [loop-carried state and source invariants](MLIR/Sys/Safety.lean). Compile the [M1 sum](MLIR/Sys/Examples.lean) through the shared language.
+- [x] Connect the word and byte memory models in Sys for general stored values and byte operations.
+- [x] Provide explicit representations and verified derivation for Lean data types.
+- [x] Express [M4](MLIR/Sys/Search.lean) with a source loop invariant and decreasing interval. Check empty inputs, endpoint matches and absent keys.
+
+### Phase 4 — Ownership and borrowing (complete)
+
+Separation logic provides rules for reasoning about disjoint resources.
 Borrow checking is optional proof automation over those rules. A manual
 source proof can discharge the same obligation and receives the same
 compilation guarantees.
 
-- [ ] Define a resource logic for owned cells, arrays, shared reads and exclusive writes. Prove splitting, framing, transfer and recombination sound.
-- [ ] Support lifetimes, reborrowing, partial borrows, slices and returned references.
-- [ ] Implement borrowing as a proof-producing source tactic. Demonstrate that a manual source proof of disjointness for even and odd views compiles without further proof input.
-- [ ] Test the rules on a growable vector and a linked list. Explore alternatives such as arenas, memory pools and reference counting.
+- [x] Define [permissions, separation and the frame rule](MLIR/Sys/Separation.lean) and [read and write rules](MLIR/Sys/PointsTo.lean). Prove shared reads duplicable, exclusive writes disjoint, and splitting and recombination sound.
+- [x] Verify a [strided update](MLIR/Sys/Strided.lean) with a footprint that permits another view of the same allocation to be framed around the call.
+- [x] [Track transfer](MLIR/Sys/Ownership.lean) of the right to deallocate an entire buffer, including empty allocations, independently of per-word writes.
+- [x] Support [lifetimes, reborrowing, partial borrows, slices and returned references](#borrowed-windows).
+- [x] Add [`sys_borrow`](MLIR/Sys/Borrow.lean) for interval disjointness and demonstrate that a [manual parity proof](MLIR/Sys/Parity.lean) compiles without further proof input.
+- [x] [Infer loans](MLIR/Sys/Audit.lean) and their endpoints from programs. Extend [the tactic](MLIR/Sys/LoanAutomation.lean) to discharge those obligations and report remaining goals at the corresponding source operation.
+- [x] Test the rules on a [growable vector](MLIR/Sys/Vector.lean) and an [arena-linked list](MLIR/Sys/Linked.lean).
+- [x] [Compare arena allocation with memory pools and reference counting](#choosing-a-storage-policy).
 
 ### Phase 5 — Systems programming eDSL
 
-- [ ] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
-- [ ] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
-- [ ] Provide a proof-guided builder alongside the separate program and proof interface.
-- [ ] Build a small standard library around slices, `Option`, `Box`, `Vec`, a hash map and an allocator.
+- [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
+- [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
+- [x] Provide a [proof-guided builder](MLIR/Sys/Builder.lean) alongside the separate program and proof interface.
+- [x] Build a small standard library around slices, `Option`, `Box`, `Vec`, a hash map and an allocator.
 
 ### Phase 6 — Verified compilation and optimization
 
-- [ ] Generalize the initial compiler proof to every supported source construct. Automatically derive target safety and behavior refinement from the source certificate and preserve both through optimization.
-- [ ] Generalize [Program and Pass](../MetaCompilation/Program.lean) where the effectful model requires it.
-- [ ] Verify constant folding, dead-code elimination and common subexpression elimination. Account for faults and observable effects.
-- [ ] Prove bounds-check and allocation elimination, loop fusion, vectorization and layout changes under explicit side conditions.
-- [ ] Explore translation validation so an independent checker can certify individual outputs from an untrusted optimizer.
+- [x] Generalize the initial compiler proof to every supported source construct. Automatically derive target safety and behavior refinement from the source certificate and preserve both through optimization.
+- [x] Generalize [Program and Pass](../MetaCompilation/Program.lean) where the effectful model requires it.
+- [x] Verify constant folding, dead-code elimination and common subexpression elimination. Account for faults and observable effects.
+- [x] Prove bounds-check and allocation elimination, loop fusion, vectorization and layout changes under explicit side conditions.
+- [x] Explore translation validation so an independent checker can certify individual outputs from an untrusted optimizer.
 
 ### Phase 7 — From MLIR to machine code (deferred)
 
@@ -486,15 +1190,15 @@ baseline. A milestone can draw on more than one phase.
 | M0 | Complete | [Guarded array access](MLIR/Examples.lean) | Typed SSA, explicit faults, safety and a result proof |
 | M1 | Complete | [Array summation](MLIR/SSA/Sum.lean) | Dynamic lengths, loop-carried values and an invariant |
 | M2 | Complete | [In-place reversal](MLIR/Source/Reverse.lean) | Mutation, disjoint accesses and functional correctness |
-| M3 | Next | `memcpy` and `memmove` | Memory regions, overlap and separation |
-| M4 | Planned | Binary search | Arithmetic safety, invariants and termination |
-| M5 | Planned | Even and odd mutable slices | Borrow automation with an explicit disjointness proof |
-| M6 | Planned | Growable vector | Reallocation, ownership transfer and initialized prefixes |
-| M7 | Planned | Linked list | Recursive ownership and pointers |
-| M8 | Planned | Hash map | Modular proofs of representation invariants |
-| M9 | Planned | Memory allocator | Raw storage and abstraction boundaries |
-| M10 | Planned | Matrix multiplication | Specialization, optimization and vectorization |
-| M11 | Planned | Concurrent queue | Atomics and concurrent ownership |
+| M3 | Complete | [`memcpy` and `memmove`](MLIR/Source/Bytes.lean) | Memory regions, overlap and separation |
+| M4 | Complete | [Binary search](MLIR/Sys/Search.lean) | Arithmetic safety, invariants and termination |
+| M5 | Complete | [Even and odd mutable slices](MLIR/Sys/Parity.lean) | Borrow automation with an explicit disjointness proof |
+| M6 | Complete | [Growable vector](MLIR/Sys/VectorExample.lean) | Reallocation, ownership transfer and initialized prefixes |
+| M7 | Complete | [Linked list](MLIR/Sys/LinkedExample.lean) | Recursive ownership and arena-relative pointers |
+| M8 | Complete | [Hash map](MLIR/Sys/HashMap.lean) | Modular proofs of representation invariants |
+| M9 | Complete | [Stack allocator](MLIR/Sys/Arena.lean) | Raw storage and abstraction boundaries |
+| M10 | Complete | [Matrix multiplication](MLIR/Sys/Matrix.lean) | Specialization, optimization and vectorization |
+| M11 | In progress | Concurrent queue | Atomics and concurrent ownership |
 | M12 | Planned | GPU matrix transpose | Parallel indexing, race freedom and synchronization |
 
 ### M1 acceptance criteria
@@ -510,7 +1214,400 @@ the sum of the first `i` elements modulo 2³².
 - [x] Prove the result equals the mathematical sum modulo 2³².
 - [x] Run the lowered program against an independent reference on empty, singleton, wrapping and multi-element inputs.
 
+### M4 acceptance criteria
+
+[Binary search](MLIR/Sys/Search.lean) accepts a sorted, initialized slice
+and a key. It returns the **first matching index**, or the slice length
+when the key is absent. The 32 iterations determine one bit of the lower
+bound each. After iteration `i`, the interval starting at `lo` has width
+`2^(32-i)` and contains the rank of the key. A subtraction guard prevents
+overflow before computing the next candidate. The search makes at most
+32 probes plus a final equality check, including for short slices.
+
+- [x] Prove all loads in bounds, all shifts defined and the heap unchanged.
+- [x] Prove the rank invariant for all supported lengths and discharge the exit condition when the interval has width one.
+- [x] Use the lower-bound contract to prove first occurrence and absence.
+- [x] Compile for both index widths and compare with an independent native reference.
+
+### M5 acceptance criteria
+
+[addParity](MLIR/Sys/Parity.lean) applies separate wrapping increments to
+even and odd words. Both calls use the same `sys%` loop. The proof splits
+the original array, frames the complementary view around each call and
+recombines the results into a list specified by `mapIdx`. The split is
+logical and requires no runtime copying.
+
+- [x] Discharge simple interval cases with `sys_borrow` and demonstrate that
+  overlapping intervals alone cannot establish the even/odd split.
+- [x] Prove the stronger disjointness property manually and reuse it in
+  the same separation rules. Prove the strided index arithmetic exact.
+- [x] Compile for both targets with only the source certificate. Check the
+  complete array, including empty, singleton and odd-length cases.
+
+### M6 acceptance criteria
+
+- [x] Add dynamic allocation, growth, release and transfer of the backing
+  allocation. Keep allocation refusal explicit in the contract.
+- [x] Distinguish capacity from initialized length. Preserve old contents
+  when growing and initialize each new element before exposing it.
+- [x] Prove that growth arithmetic fits the target, that stale references
+  cannot authorize access, and that the old storage is released exactly once.
+- [x] Provide a reusable source API and native tests for repeated pushes,
+  capacity boundaries and cleanup.
+
+### M7 acceptance criteria
+
+- [x] Define a node representation and a nullable link. Specify how a
+  non-null link identifies a live node and which resource owns that node.
+- [x] Give the list a recursive ownership predicate. Prove distinctness,
+  acyclicity and preservation of unrelated nodes under updates.
+- [x] Verify construction, traversal, in-place reversal and cleanup through
+  the shared Sys compiler. Exercise empty, singleton and longer lists.
+- [x] Test malformed links and repeated nodes in Lean. Compare native
+  traversal order and releases with an independent reference at both widths.
+
+### Phase 4 loan acceptance criteria
+
+- [x] Express a loan as a temporary transfer of permissions. Specify
+  reborrowing, ending a loan, and returning a reference to the caller.
+- [x] Prove that a live loan prevents conflicting access and deallocation.
+  Show that the original permissions become available again at the end.
+- [x] Infer use intervals from the typed source program and generate
+  source-level goals for conflicting paths and arithmetic the tactic cannot
+  discharge. Retain the manual separation proof as an alternative.
+- [x] Exercise nested, partial and escaping loans in the shared compiler
+  and compare the result with a source reference.
+
+### Phase 5 data representation
+
+- [x] Define explicit runtime representations for Lean scalar types, products
+  and tagged sums. Prove encoding and decoding round trips, including
+  rejection of malformed input.
+- [x] Use verified representations for structure fields, constructors and
+  pattern matching. Keep runtime operations in the typed Sys grammar.
+- [x] Add source-level derivation from declared Lean structures and
+  inductives, with tests for unsupported representations.
+- [x] Use a compound handle and optional lookup result in the vector API.
+- [x] Use compound values in the hash map API, including a
+  lookup result that distinguishes absence from every valid value.
+
+### M8 acceptance criteria
+
+- [x] Prove initialization, lookup, insertion, overwriting, failed insertion
+  and deletion correct against a functional map.
+- [x] Preserve unrelated keys, allocation ownership and other heap entries.
+  Prove that a failed insert identifies two distinct colliding bindings.
+- [x] Reject invalid input in Lean and compare both native builds with an
+  independent reference across collisions, deletions and slot reuse.
+
+### M9 and Phase 5 language features
+
+- [x] Provide an owning box with creation, read, update and destruction contracts.
+- [x] Allocate variable-sized regions within caller-supplied raw storage.
+  Distinguish exhaustion from successful allocation. Prove live regions
+  disjoint, track initialization and specify when storage can be reused.
+- [x] Exercise allocation, mutation, exhaustion and reuse against an
+  independent implementation on both targets.
+- [x] Extend the source interface with arrays, methods, generics, iterators,
+  local mutation, early exits and contracts for external calls.
+
+### Phase 6 and M10 acceptance criteria
+
+- [x] Compose verified passes over typed source programs. Reuse the original
+  certificate and target assumptions without any per-program MLIR proof.
+- [x] Check preservation of faults, heap updates, requests and replies.
+  Compare generated operations before and after optimization.
+- [x] Establish a scalar matrix multiplication reference with explicit
+  dimensions, arithmetic and memory conditions. Compare both index widths
+  against an independent implementation including edge cases.
+- [x] Prove the conditions for optimized matrix kernels, including tails.
+  Measure the differences against the scalar baseline.
+
+[Matrix.multiply](MLIR/Sys/Matrix.lean) takes slices A, B and C followed
+by word dimensions m, k and n. A is m by k, B is k by n and C is m by n.
+A and C are row-major. Choose `.rows` or `.columns` at construction time
+for B. [The representation](MLIR/Sys/MatrixModel.lean) requires exact
+extents, initialized inputs and a separate output allocation. Inputs may
+alias. C may start uninitialized. The product wraps modulo 2^32. The proof
+tracks the completed prefix, unchanged heap entries and output ownership.
+
+[The SIMD kernel](MLIR/Sys/MatrixSIMD.lean) uses column-major B.
+It proves the scalar kernel's dot-product contract for any inner dimension,
+including the remaining zero to three terms. `dot4 a i b j` reads four
+contiguous initialized words from each slice, multiplies corresponding
+lanes and sums them. [SSA](MLIR/SSA/SIMD.lean) uses `vector<4xi32>`.
+With 64-bit indices it emits two vector loads. The 32-bit path constructs
+vectors from scalar loads because MLIR 21's vector load conversion uses
+host-width indices on this machine. The optimizer does not select a matrix
+layout or convert buffers automatically.
+
+Run `python3 MLIR/bench_matrix.py` in the same environment as the native
+tests. It checks each kernel first, then rotates timing order over nine
+batches. The table reports median microseconds per call on arm64 Darwin
+with clang -O2, including the Python call and excluding layout conversion.
+Columns denotes the scalar kernel with column-major B. It was fastest at
+all four measured sizes. The vector version remains opt-in.
+
+| Index bits | Square size | Rows | Columns | Vector |
+| --- | --- | --- | --- | --- |
+| 64 | 32 | 18.56 | 6.72 | 8.47 |
+| 64 | 63 | 101.43 | 27.45 | 35.18 |
+| 64 | 128 | 796.46 | 117.90 | 255.31 |
+| 64 | 257 | 6068.38 | 1318.83 | 2305.33 |
+| 32 | 32 | 15.66 | 5.44 | 14.76 |
+| 32 | 63 | 90.27 | 27.44 | 91.48 |
+| 32 | 128 | 797.90 | 120.56 | 776.33 |
+| 32 | 257 | 6318.88 | 1326.12 | 6411.46 |
+
+### M11 acceptance criteria
+
+- [ ] Define a bounded queue with one producer and one consumer. Specify
+  publication, reclamation and the synchronization needed for slot reuse.
+- [ ] Prove FIFO behavior, bounded indices and freedom from conflicting
+  payload accesses under interleaving. Document progress assumptions.
+- [ ] Compile and exercise actual atomic operations. Check emitted memory
+  order and run independent threaded producer and consumer tests.
+
 ## Verification log
+
+### 2026-12-24 — Standalone native examples
+
+- `python3 MLIR/Example/check.py` built and executed three independent
+  Lean sources. Pages covered 30 number pairs and four invalid invocations.
+  WordCount handled UTF-8 bytes, empty input, embedded NUL and streamed
+  input larger than its first buffer. PrefixSum covered empty, singleton,
+  wrapping and longer inputs. The runner also found MLIR through Nix.
+- [Atomic operations](MLIR/Atomic.lean) and their [lowering](MLIR/Sys/Compile.lean)
+  are in progress for M11. A lowering probe for each index width produced
+  acquire-release LLVM atomic OR and exchange. The current compiler theorem
+  covers sequential execution. The concurrent queue proof remains open.
+
+### 2026-12-24 — Stored values and byte access
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and
+  84 native entries passed. Each byte-order and index-width combination
+  performed 2,064 byte exchanges. Each index width also checked 441 record
+  stores and reloads, including nonzero offsets, both tags and sentinels.
+- [Byte tests](MLIR/Sys/ByteTests.lean) check out-of-bounds access,
+  uninitialized partial writes and shift wrapping. [Storage tests](MLIR/Sys/StoredTests.lean)
+  exclude handles and reject malformed booleans and overflowing ranges.
+  The compiler, byte and storage proofs use only `propext`,
+  `Classical.choice` and `Quot.sound`.
+
+### 2026-12-24 — M10 vectorization
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and
+  78 native entries passed. Both vector builds matched Python on all
+  214 shapes. [Lean tests](MLIR/Sys/MatrixTests.lean) cover short,
+  uninitialized and wrapping accesses and both four-word loan events.
+- The compiler, optimizer, validator and matrix proofs depend only on
+  `propext`, `Classical.choice` and `Quot.sound`. The benchmark ran twice
+  with the same ranking for the fastest kernel.
+
+### 2026-12-24 — Specialization, loop fusion and scalar matrices
+
+- The Lean build, tests and all 76 native entries passed. Each index width
+  checked 169 scratch writes and 70 inputs for each reduction kernel.
+  The specialized IR has one store, one load and no length query, branch
+  or allocation. The fused IR has one loop in place of two.
+- Each B layout passed 214 shapes at each index width, including zero
+  dimensions. Python checked every output word, both inputs and sentinels.
+  Lean rejects output aliasing, overflowing extents and uninitialized input.
+
+### 2026-12-24 — Verified optimization
+
+- The Lean build, tests and 66 native entries passed. At each index width
+  both versions of the [example](MLIR/Sys/OptimizeExample.lean) matched the
+  independent formula on 81 pairs. Before downstream optimization, emitted
+  multiplication sites decreased from four to one. The conditional and
+  unreachable division disappeared.
+- [Lean tests](MLIR/Sys/OptimizeTests.lean) cover a repeated expression
+  inside a loop, alias propagation into a call, invalid tags, wrapping,
+  preservation of unused effects and repeated application of the pass.
+
+### 2026-12-24 — Iteration, arrays and foreign contracts
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all 62
+  native entries passed. Each index width ran 335 filtered means, four
+  257-word table fills with a sentinel, and 49 linked remainder cases.
+  The C test aborts on a zero divisor. The IR check counts two call sites
+  and a single declaration.
+- Lean checks shadowing, invalid assignments, mismatched extents, invalid
+  static indices, rejected Lean callbacks, incorrect replies, excluded
+  arguments and reserved names. The compiler and the new specifications
+  depend only on `propext`, `Classical.choice` and `Quot.sound`.
+
+### 2026-12-24 — Owning boxes and M9
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and 56 native
+  entries passed. Each target ran 1,820 arena scenarios over nine capacities,
+  comparing every word and the result against Python. Each box build
+  checked 25 pairs of inputs and exactly one four-byte allocation and free.
+- [Lean tests](MLIR/Sys/ArenaTests.lean) exercise exhaustion, exact fits,
+  overflow, stale tickets, reads before initialization after reuse,
+  out-of-order release, borrowed storage and deallocated boxes.
+- The allocator, box and compiler proofs inspected used only `propext`,
+  `Classical.choice` and `Quot.sound`. The logical reset of initialization
+  facts used no axioms.
+
+
+### 2026-12-24 — Proof-guided construction and M8
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and 52 native
+  entries passed. Each hash map build ran 16,313 calls on eight capacities
+  from one to 257 buckets. The tests checked return values, the affected
+  words, reset contents and trailing guards against Python dictionaries.
+- [Lean tests](MLIR/Sys/HashTests.lean) cover zero buckets, insufficient
+  storage, size overflow, duplicate keys, misplaced keys, malformed occupancy,
+  full buckets and slot reuse. An interpreter run starts with uninitialized
+  storage, fills a bucket and looks up a stored zero after a failed insert.
+- Inspected map proofs used only `propext`, `Classical.choice` and
+  `Quot.sound`. The builder rules used only `propext` and `Quot.sound`.
+
+
+### 2026-12-24 — Data representations and pattern matching
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and 50 native
+  entries passed. On each index width, 399 span runs matched Python and
+  240 vector lookups matched optional list indexing. The allocation shim
+  verified growth and release on every lookup.
+- [Data tests](MLIR/Sys/DataTests.lean) check nested tags, reordered arms,
+  incorrect arity, missing constructors, bad padding, invalid input and
+  rejection of recursive derivation. The loan tests distinguish accessing
+  two fields of the same pair after an intervening write.
+- The inspected compiler and audit proofs used only `propext` and
+  `Quot.sound`. The generated data laws and the example contracts also
+  used `Classical.choice`.
+
+### 2026-12-24 — Borrowed windows, loan inference and pool reuse
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all 46
+  native entries passed. For each index width, 1,192 updates matched
+  [the Sys interpreter](EmitExample.lean) and Python. Range sums matched
+  Python on 34,071 ranges including empty windows. Each pool build
+  restored all words after three consecutive uses of each of 873 layouts.
+- [Loan tests](MLIR/Sys/LoanTests.lean) exercise aliases, shared readers,
+  parent and child writes, last use, control flow, returned windows, loop
+  accumulators, invalid extents and release with a live empty loan.
+  [Pool tests](MLIR/Sys/Tests.lean) cover empty lists, overflow and underflow.
+- The checked compiler, erasure, window example and diagnostic equivalence
+  proofs used only `propext` and `Quot.sound`. The inspected handler
+  completeness, lifetime and pool proofs also used `Classical.choice`.
+
+### 2026-12-24 — Arena ownership and M7
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all
+  40 native entries passed. Each index width covered 48 construction
+  sizes through 65,537 nodes. The [allocation checks](check_alloc.c)
+  measured one arena of the expected byte extent and one matching release.
+- [Standalone reversal](check.py) covered all 874 permutations of zero
+  through six scattered nodes at each width. Every word matched the
+  reference after reversal and again after reversing back.
+- [Lean tests](MLIR/Sys/Tests.lean) reject duplicate links, a null node,
+  an even offset, an out-of-arena traversal and an overflowing extent.
+  The inspected list proofs used only `propext`, `Quot.sound` and
+  `Classical.choice`.
+
+### 2026-12-24 — Dynamic allocation and M6
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all 36
+  entries in [check.py](check.py) passed. Each native vector build matched
+  48 input sizes through 65,537 words. A [test allocator](check_alloc.c)
+  checked the byte size of each allocation, release order and cleanup.
+  The checksum, original input and trailing canary matched on every case.
+- [Lean tests](MLIR/Sys/Tests.lean) cover refusal, byte and doubling limits,
+  borrowed buffers, empty allocations, double release, stale references
+  after growth, uninitialized spare space and incompatible permissions.
+- The compiler and verification-condition proofs used only `propext` and
+  `Quot.sound`. The inspected vector and ownership proofs also used
+  `Classical.choice`.
+
+### 2026-12-24 — Phase 4 separation rules and M5
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all
+  34 entries in [check.py](check.py) passed. Each native parity build
+  matched 156 independent updates covering lengths 0 through 33 and
+  additional cases through 4,096 words. A neighboring word was unchanged.
+- [Lean tests](MLIR/Sys/Tests.lean) cover interval automation, an explicit
+  parity proof, rejected overlap, shared reads and writing an uninitialized
+  slot. The inspected frame, strided update and parity proofs used only
+  `propext`, `Classical.choice` and `Quot.sound` across the checks.
+
+### 2026-12-24 — Sys loops and M4
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and all
+  32 native entries passed. [Tests](MLIR/Sys/Tests.lean) include zero
+  iterations, a fault in the second iteration, large shifts, duplicates,
+  missing keys and the largest unsigned word.
+- [Native search](check.py) matched Python's `bisect_left` with an exact
+  match check on 8,433 probes per index width. Cases included every sorted
+  list of length zero through six over six representative words, plus
+  lengths around 32, 256 and 65,536. Every input buffer remained unchanged.
+  The shared-language sum matched Python's wrapping sum at both widths.
+- `#print axioms` reported only `propext` and `Quot.sound` for fold
+  verification, evaluation, lowering, compilation, summation and exchange.
+  The binary search proofs also used `Classical.choice`.
+
+### 2026-12-24 — Sys slices
+
+- `lake build MLIR.Tests mlirExample` and all 28 native entries passed.
+  Lean tests cover the maximum signed byte extent on the 32-bit target,
+  the first oversized slice, the maximum word count on the 64-bit target,
+  a mismatched descriptor and an out-of-bounds load.
+- [Native checks](check.py) exercised both widths on 282 index and size
+  combinations each, including empty slices and indices through 2³² − 1.
+  Each comparison checked the old value, entire allocation and a canary.
+
+
+### 2026-12-24 — Sys branches and function calls
+
+- `lake build MLIR.Tests mlirExample`, `lake build` and `lake test` passed.
+  [Source tests](MLIR/Sys/Tests.lean) include an unreachable invalid read,
+  a reference selected by a branch, mismatched branch types, calls with
+  incorrect arguments and rejection of a plain Lean function.
+- All 26 native entries passed. `sysBounded` matched Python on 216 triples
+  including zero divisors. `sysTwice` matched the expected intermediate
+  and final words on 81 pairs and preserved the adjacent word.
+- `#print axioms` on evaluation, verification-condition generation,
+  lowering and compilation reported only `propext` and `Quot.sound`.
+  The two example proofs also used `Classical.choice`.
+
+### 2026-12-24 — Verified Sys lowering
+
+- `lake build MLIR.Tests mlirExample` passed. The proofs cover every
+  straight-line constructor, including allocation and deallocation, for
+  arbitrary well-typed inputs satisfying the supplied source contract.
+- All 24 entries in [check.py](check.py) passed. The two native versions
+  of `sysIncrement` matched the original Lean denotation and independent
+  arithmetic on 81 input pairs each, preserving a neighboring word.
+  `sysSquare` exercised allocation, initialization, loading and release.
+  `sysDivide` exercised a nonzero divisor contract.
+
+### 2026-12-24 — Phase 3 shared source language
+
+- `lake build MLIR MLIR.Tests mlirExample`, `lake build` and `lake test` passed.
+  [Source checks](MLIR/Sys/Tests.lean) include the infinite counter, invalid
+  syntax and operands, uninitialized and stale reads, a refused allocation,
+  zero division, and proofs for arbitrary word inputs.
+- `#print axioms` on the monad laws, machine safety agreement, fuel
+  monotonicity, `Program.wp_sound`, triple safety and postcondition rules,
+  and the update, round-trip and division proofs reported only `propext`
+  and `Quot.sound` across the checks.
+- `python3 MLIR/check.py` passed all twenty existing native examples.
+  The new language has Lean tests only at this stage.
+
+### 2026-12-24 — Phase 3 byte transfers and M3
+
+- `lake build MLIR.Tests mlirExample`, `lake build` and `lake test` passed.
+  [Lean checks](MLIR/Source/ByteTests.lean) cover overlap, one-past-end empty
+  ranges, dead allocations, offset and endpoint overflow, uninitialized and
+  poisoned bytes, and rejection of a copy with only a move contract.
+- `#print axioms` on the transfer certificates and key lowering and preservation
+  proofs reported only `propext`, `Classical.choice` and `Quot.sound` across the checks.
+- All twenty entries in [check.py](check.py) passed on arm64 Darwin. For
+  each index width the harness compared 625 copies and 770 moves with Python
+  snapshots for ranges within one or two nine-byte buffers. Overlapping
+  nonempty copies were excluded from native execution.
 
 ### 2026-12-24 — Phase 3 mutable slices and M2
 

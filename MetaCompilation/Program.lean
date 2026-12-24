@@ -71,5 +71,37 @@ def region (p : Program L A B) (opt : Pass L B := .skip) : Program L A B where
     rw [L.eval_bind, compile_correct]
 
 end Program
+
+/-- An optimizer need only know how code is observed and which execution
+configurations it supports. Contexts may be lists of object-language types,
+and an observation can be an entire effectful computation. -/
+structure IndexedLanguage (Ctx : Type u) (Ty : Type v) where
+  Code : Ctx → Ty → Type w
+  Inputs : Ctx → Type x
+  Meaning : Ty → Type y
+  eval : ∀ {Γ a}, Code Γ a → Inputs Γ → Meaning a
+  Config : Type z
+  supports : ∀ {Γ a}, Code Γ a → Config → Prop
+
+structure IndexedPass (L : IndexedLanguage Ctx Ty) where
+  rewrite : ∀ {Γ a}, L.Code Γ a → L.Code Γ a
+  sound : ∀ {Γ a} (e : L.Code Γ a) ρ, L.eval (rewrite e) ρ = L.eval e ρ
+  preserves : ∀ {Γ a} (e : L.Code Γ a) c, L.supports e c → L.supports (rewrite e) c
+
+namespace IndexedPass
+variable {S : IndexedLanguage Ctx Ty}
+
+def skip : IndexedPass S := ⟨fun e => e, fun _ _ => rfl, fun _ _ => id⟩
+
+def thenP (p q : IndexedPass S) : IndexedPass S where
+  rewrite e := q.rewrite (p.rewrite e)
+  sound e ρ := (q.sound _ ρ).trans (p.sound e ρ)
+  preserves e c h := q.preserves _ c (p.preserves e c h)
+
+theorem assoc (p q r : IndexedPass S) : (p.thenP q).thenP r = p.thenP (q.thenP r) := rfl
+theorem left_id (p : IndexedPass S) : skip.thenP p = p := rfl
+theorem right_id (p : IndexedPass S) : p.thenP skip = p := rfl
+
+end IndexedPass
 end
 end MetaCompilation

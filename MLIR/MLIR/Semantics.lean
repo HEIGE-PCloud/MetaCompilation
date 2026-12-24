@@ -34,7 +34,7 @@ abbrev Heap := Array (Option Buffer)
 inductive Fault where
   | invalidRef | wrongSize | outOfBounds | uninitialized | notOwned | divisionByZero
   | misaligned | poison | overlap | allocationFailed
-  | invalidLayout | indexOverflow | invalidLoop
+  | invalidLayout | indexOverflow | invalidLoop | invalidTag | foreignContract
   deriving DecidableEq, Repr
 
 abbrev Exec (α : Type) := Heap → Except Fault (α × Heap)

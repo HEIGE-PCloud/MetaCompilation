@@ -6,7 +6,7 @@ namespace MLIR.SSA.Examples
 open Var
 @[expose] public section
 
-def count : Verified (t := .p64) (I := [word]) (fun _ _ => True) [word] where
+def count : Verified (σ := Heap) (t := .p64) (I := [word]) (fun _ _ => True) [word] where
   code := .single (.letE (Math.ctpop 32) ᵖ[here] (.ret ᵖ[here]))
   safe := by
     intro ρ h _
@@ -51,7 +51,7 @@ theorem weighted_correct (t : Target) (x y : BitVec 16) (c : BitVec 1) (h : Heap
     · right; apply BitVec.eq_of_toNat_eq; change c.toNat = 1; omega
   rcases hc with rfl | rfl <;> rfl
 
-def checkedWeighted : Verified (t := .p64) (I := PairArgs) (fun _ _ => True) [half] where
+def checkedWeighted : Verified (σ := Heap) (t := .p64) (I := PairArgs) (fun _ _ => True) [half] where
   code := weighted
   safe := by
     intro ρ h _

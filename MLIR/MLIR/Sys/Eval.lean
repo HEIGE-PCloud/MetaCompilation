@@ -1,0 +1,196 @@
+module
+
+public import MLIR.Sys.Safety
+
+/-! A total evaluator for finite source programs, justified against observations
+of their denotation. This lets the backend use structural simulation without a
+fuel assumption or a source-level termination obligation for straight-line code. -/
+namespace MLIR.Sys
+@[expose] public section
+
+abbrev Result (α : Type) := History × Except Fault (α × Heap)
+
+def Result.bind (r : Result α) (k : α → Heap → History → Result β) : Result β :=
+  match r with
+  | (hist, .error f) => (hist, .error f)
+  | (hist, .ok (a, h)) => k a h hist
+
+def evalFold (body : Nat → α → Heap → History → Result α) :
+    Nat → Nat → α → Heap → History → Result α
+  | 0, _, x, h, hist => (hist, .ok (x, h))
+  | n + 1, i, x, h, hist => Result.bind (body i x h hist) (evalFold body n (i + 1))
+
+def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hist : History) :
+    Program Γ t → Result (Value t)
+  | .ret x => (hist, .ok (x.eval ρ, h))
+  | .bind a b => Result.bind (a.eval handler ρ h hist) fun x h' hist' =>
+    b.eval handler (Env.push ρ x) h' hist'
+  | .call callee args => callee.eval handler (args.eval ρ) h hist
+  | .fold count init body =>
+    evalFold (fun i x h' hist' => body.eval handler (Env.iter ρ i x) h' hist')
+      (count.eval ρ).toNat 0 (init.eval ρ) h hist
+  | .switch tag left right =>
+    if tag.eval ρ = 0 then left.eval handler ρ h hist else
+    if tag.eval ρ = 1 then right.eval handler ρ h hist else (hist, .error .invalidTag)
+  | .branch test yes no =>
+    if test.eval ρ then yes.eval handler ρ h hist else no.eval handler ρ h hist
+  | .length s => (hist, (s.eval ρ).length h)
+  | .get s i => Result.bind (hist, (s.eval ρ).load (i.eval ρ) h) fun x h' hist' =>
+    (hist', .ok (UInt32.ofBitVec x, h'))
+  | .set s i x => (hist, (s.eval ρ).store (i.eval ρ) (x.eval ρ) h)
+  | .borrow _ s i n => (hist, (s.eval ρ).full.sub (i.eval ρ) (n.eval ρ) h)
+  | .reborrow _ w i n => (hist, (w.eval ρ).sub (i.eval ρ) (n.eval ρ) h)
+  | .width w => (hist, (w.eval ρ).width h)
+  | .peek w i => Result.bind (hist, (w.eval ρ).load (i.eval ρ) h) fun x h' hist' =>
+    (hist', .ok (UInt32.ofBitVec x, h'))
+  | .poke w i x => (hist, (w.eval ρ).store (i.eval ρ) (x.eval ρ) h)
+  | .alloc =>
+    let r := (handler hist (.allocate 1)).val
+    (⟨.allocate 1, r⟩ :: hist, if r then
+      .ok (⟨⟨h.size⟩⟩, h.push (some ⟨1, true, fun _ => none⟩))
+      else .error .allocationFailed)
+  | .allocSlice n =>
+    let count := n.eval ρ
+    let r := (handler hist (.allocate count)).val
+    (⟨.allocate count, r⟩ :: hist, if r then
+      .ok (⟨⟨h.size⟩, count⟩, h.push (some ⟨count, true, fun _ => none⟩))
+      else .error .allocationFailed)
+  | .release s => (hist, Heap.dealloc (s.eval ρ).size (s.eval ρ).base h)
+  | .rmw kind s i x => (hist, (s.eval ρ).rmw kind (i.eval ρ) (x.eval ρ) h)
+  | .dot4 args => (hist, Sys.dot4 (args.eval ρ) h)
+  | .foreign decl x y =>
+    let a := x.eval ρ
+    let b := y.eval ρ
+    let req := Request.foreign decl.symbol a b
+    let reply := (handler hist req).val
+    (⟨req, reply⟩ :: hist, if decl.model a b = some reply then .ok (reply, h)
+      else .error .foreignContract)
+  | .checkedDiv x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
+    else .ok (x.eval ρ / y.eval ρ, h))
+
+/-- The budget spent before reaching the continuation is independent of it.
+A fault short-circuits the continuation and preserves the request history. -/
+def Finishes {p : Policy} (handler : p.Handler) (x : Sys α) (h : Heap) (hist : History)
+    (out : Result α) : Prop :=
+  ∃ cost : Nat, ∀ {β : Type} (k : α → Sys β) (n : Nat),
+    ((x >>= k).observe (n + cost + 1) h).run handler hist =
+    match out with
+    | (hist', .error f) => (hist', some (.error f))
+    | (hist', .ok (a, h')) => ((k a).observe (n + 1) h').run handler hist'
+
+namespace Finishes
+variable {p : Policy} {handler : p.Handler}
+
+theorem pure (a : α) : Finishes handler (Pure.pure a) h hist (hist, .ok (a, h)) :=
+  ⟨0, fun _ _ => rfl⟩
+
+theorem atomic (f : Exec α) : Finishes handler (Sys.atomic f) h hist (hist, f h) := by
+  refine ⟨0, fun {β} k n => ?_⟩
+  change (((Sys.atomic f).observe (n + 1) h).bind k).run handler hist = _
+  cases e : f h <;> simp [Sys.atomic, e, Trace.bind, Trace.run]
+
+theorem bind {x : Sys α} {k : α → Sys β} {r : Result α} {g : α → Heap → History → Result β}
+    (first : Finishes handler x h hist r)
+    (next : ∀ a h' hist', r = (hist', .ok (a, h')) → Finishes handler (k a) h' hist' (g a h' hist')) :
+    Finishes handler (x >>= k) h hist (Result.bind r g) := by
+  obtain ⟨cost, done⟩ := first
+  rcases r with ⟨hist', f | ⟨a,h'⟩⟩
+  · refine ⟨cost, fun {γ} rest n => ?_⟩
+    rw [bind_assoc]
+    exact done _ n
+  · obtain ⟨more, finish⟩ := next a h' hist' rfl
+    refine ⟨more + cost, fun {γ} rest n => ?_⟩
+    rw [bind_assoc, ← Nat.add_assoc n more cost, done]
+    exact finish rest n
+
+theorem fold {body : Nat → α → Sys α} {run : Nat → α → Heap → History → Result α}
+    (step : ∀ i x h hist, Finishes handler (body i x) h hist (run i x h hist))
+    (n i : Nat) (x : α) (h : Heap) (hist : History) :
+    Finishes handler (foldFrom body n i x) h hist (evalFold run n i x h hist) := by
+  induction n generalizing i x h hist with
+  | zero => exact Finishes.pure x
+  | succ n ih =>
+    rw [foldFrom, evalFold]
+    exact (step i x h hist).bind fun _ _ _ _ => ih _ _ _ _
+
+theorem run {x : Sys α} {out : Result α} (fin : Finishes handler x h [] out) :
+    ∃ n, x.run handler n h = (out.1, some out.2) := by
+  obtain ⟨cost, done⟩ := fin
+  specialize done (Pure.pure : α → Sys α) 0
+  rw [bind_pure] at done
+  refine ⟨0 + cost + 1, ?_⟩
+  rcases out with ⟨hist, f | ⟨a,h'⟩⟩ <;> exact done
+
+end Finishes
+
+theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler)
+    (ρ : Env Γ) (h : Heap) (hist : History) :
+    Finishes handler (code.denote ρ) h hist (code.eval handler ρ h hist) := by
+  induction code generalizing h hist with
+  | ret => exact Finishes.pure _
+  | bind a b ia ib =>
+    rw [denote, eval]
+    exact (ia ρ h hist).bind fun _ _ _ _ => ib _ _ _
+  | call callee args ih => exact ih (args.eval ρ) h hist
+  | fold count init body ih =>
+    rw [denote, eval]
+    exact Finishes.fold (fun i x => ih (Env.iter ρ i x)) _ _ _ _ _
+  | switch tag l r il ir =>
+    rw [denote, eval]
+    split
+    · exact il _ _ _
+    split
+    · exact ir _ _ _
+    · exact Finishes.atomic _
+  | branch test yes no iy ino =>
+    rw [denote, eval]
+    split
+    · exact iy _ _ _
+    · exact ino _ _ _
+  | rmw | dot4 | length | width | borrow | reborrow | poke => exact Finishes.atomic _
+  | get | peek =>
+    rw [denote, eval]
+    exact (Finishes.atomic _).bind fun _ _ _ _ => Finishes.pure _
+  | set s i x => exact Finishes.atomic _
+  | release s => exact Finishes.atomic _
+  | foreign decl x y =>
+    refine ⟨1, fun {β} k n => ?_⟩
+    rw [denote, Foreign.invoke, bind_assoc, eval]
+    let reply := (handler hist (.foreign decl.symbol (x.eval ρ) (y.eval ρ))).val
+    change (((if decl.model (x.eval ρ) (y.eval ρ) = some reply then _ else _) >>= k).observe
+      (n + 1) h).run handler _ = _
+    split <;> rfl
+  | checkedDiv x y =>
+    rw [denote, eval, Sys.checkedDiv]
+    split
+    · exact Finishes.atomic _
+    · exact Finishes.pure _
+  | alloc =>
+    refine ⟨1, fun {β} k n => ?_⟩
+    rw [denote, Cell.alloc, bind_assoc, eval]
+    change (((if (handler hist (.allocate 1)).val then _ else _) >>= k).observe
+      (n + 1) h).run handler _ = _
+    cases e : (handler hist (.allocate 1)).val <;> rfl
+
+  | allocSlice count =>
+    refine ⟨1, fun {β} k n => ?_⟩
+    rw [denote, Slice.alloc, bind_assoc, eval]
+    change (((if (handler hist (.allocate (count.eval ρ))).val then _ else _) >>= k).observe
+      (n + 1) h).run handler _ = _
+    cases e : (handler hist (.allocate (count.eval ρ))).val <;> rfl
+
+theorem Certified.eval_correct (src : Certified Γ t p P Q) (handler : p.Handler)
+    (ρ : Env Γ) (h : Heap) (pre : P ρ h) :
+    ∃ x h' hist n, src.program.eval handler ρ h [] = (hist, .ok (x, h')) ∧
+      (src.program.denote ρ).run handler n h = (hist, some (.ok (x, h'))) ∧ Q ρ h x h' hist := by
+  have triple := src.correct ρ h pre
+  obtain ⟨n, done⟩ := (src.program.finishes handler ρ h []).run
+  cases e : src.program.eval handler ρ h [] with
+  | mk hist r =>
+    rw [e] at done
+    rcases r with f | ⟨x,h'⟩
+    · exact False.elim (triple.safe handler n f (congrArg Prod.snd done))
+    · exact ⟨x, h', hist, n, rfl, done, triple.post handler done⟩
+
+end
+end MLIR.Sys

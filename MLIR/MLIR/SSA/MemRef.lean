@@ -1,5 +1,6 @@
 module
 public import MLIR.SSA.Core
+public import MLIR.Atomic
 
 namespace MLIR.SSA
 @[expose] public section
@@ -98,6 +99,28 @@ def store (s : Shape) (l := Layout.identity) : Op t (word :: .memref s l :: indi
     let (_, h') ← Heap.store b.size v.base (BitVec.ofNat 64 j) x h
     return (.nil, h'))
     fun (.cons x (.cons a is)) => s!"memref.store {x}, {a}[{operands is}] : " ++ Ty.text (.memref s l)
+
+abbrev window := Ty.memref [none] .strided
+
+/-- A checked rank-one subview. Restrict both strides to one in this
+fragment. Dynamic stride operands keep the descriptor type uniform. -/
+def subview (l : Layout) : Op t [.memref [none] l, .index, .index, .index] [window] :=
+  .simple (fun ᵖ[v, start, count, stride] h => do
+    let _ ← resolve t [none] l v h
+    let [n] := v.sizes | .error .wrongSize
+    if stride.toNat ≠ 1 ∨ (l = .strided ∧ v.strides ≠ [1]) then .error .invalidLayout
+    else if start.toNat + count.toNat > n then .error .outOfBounds
+    else return (ᵖ[⟨v.base, [count.toNat], v.offset + start.toNat, [1]⟩], h))
+    fun ᵖ[v, start, count, stride] =>
+      s!"memref.subview {v}[{start}] [{count}] [{stride}] : " ++
+        Ty.text (.memref [none] l) ++ " to " ++ Ty.text window
+
+def rmw (kind : Atomic) : Op t [word, vector, .index] [word] :=
+  .simple (fun ᵖ[arg, s, i] h => do
+    let (ᵖ[old], mid) ← (load (t := t) [none]).eval ᵖ[s, i] (fun k => k.elim0) h
+    let (_, after) ← (store (t := t) [none]).eval ᵖ[kind.update old arg, s, i] (fun k => k.elim0) mid
+    return (ᵖ[old], after))
+    fun ᵖ[arg, s, i] => s!"memref.atomic_rmw {kind.mnemonic} {arg}, {s}[{i}] : (i32, memref<?xi32>) -> i32"
 
 def alloc : Op t [.index] [vector] :=
   .simple (fun ᵖ[n] h => do

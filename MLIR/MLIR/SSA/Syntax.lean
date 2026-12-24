@@ -5,8 +5,8 @@ meta import Lean
 namespace MLIR.SSA
 
 /-- Check the number of binders even when the continuation ignores them. -/
-@[expose] public def Block.namedLet (n : Nat) (op : Op t I R) (args : Vars Γ I)
-    (rest : Block t (R ++ Γ) O) (_arity : R.length = n) : Block t Γ O :=
+@[expose] public def Block.namedLet (n : Nat) (op : Op t I R 0 σ) (args : Vars Γ I)
+    (rest : Block t (R ++ Γ) O σ) (_arity : R.length = n) : Block t Γ O σ :=
   .letE op args rest
 
 @[expose] public def Block.namedIf (n : Nat) (c : Var Γ flag) (yes no : Block t Γ R)
@@ -62,6 +62,6 @@ private meta partial def expandBody (vars : List Name) (body : TSyntax `ssaBody)
 macro "ssa% " "(" args:(ident " : " term),* ")" " {" body:ssaBody "}" : term => do
   let vars ← extend [] (args.getElems.map fun x => ⟨x.raw[0]⟩)
   let tys : Array Term := args.getElems.map fun x => ⟨x.raw[2]⟩
-  `(show Block _ [$tys,*] _ from $(← expandBody vars body))
+  `(show Block _ [$tys,*] _ _ from $(← expandBody vars body))
 
 end MLIR.SSA

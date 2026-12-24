@@ -83,7 +83,7 @@ private theorem resolve_updated {m : ByteHeap} {r : Region} {a : Allocation}
   have inside := live_in_bounds (r := r.base) live
   exact resolve_iff.mpr ⟨by simp [inside], limit⟩
 
-private theorem move_result {m m' : ByteHeap} {dst src : Region}
+theorem move_result {m m' : ByteHeap} {dst src : Region}
     (ok : m.memmove dst src = .ok m') :
     ∃ d s, m.resolve dst = .ok d ∧ m.resolve src = .ok s ∧ dst.bytes = src.bytes ∧
       m' = m.setIfInBounds dst.base.id
