@@ -69,8 +69,16 @@ The compiler can erase them once it has the safety certificate. -/
 def check (expected test : Bool) : Sys Unit :=
   if test = expected then pure () else atomic fun _ => .error .assertionFailed
 
+def checkedRem (x y : UInt32) : Sys UInt32 :=
+  if y = 0 then atomic fun _ => .error .divisionByZero else pure (x % y)
+
 def checkedDiv (x y : UInt32) : Sys UInt32 :=
   if y = 0 then atomic fun _ => .error .divisionByZero else pure (x / y)
+
+def checkedIntDiv (k : IntKind) (rem : Bool) (x y : BitVec k.bits) : Sys (BitVec k.bits) :=
+  if y = 0 then atomic fun _ => .error .divisionByZero
+  else if k.divOverflow x y then atomic fun _ => .error .poison
+  else pure (k.divResult rem x y)
 
 /-- A contiguous borrow of a live slice. The static proof excludes a
 wrapped end offset, even for windows supplied by a caller. -/
@@ -273,6 +281,8 @@ inductive Program : List Ty → Ty → (scope : RecScope := none) → Type where
   | dot4 (args : Args Γ DotArgs) : Program Γ .u32 δ
   | foreign (decl : Foreign) (x y : Expr Γ .u32) : Program Γ .u32 δ
   | check (expected : Bool) (test : Expr Γ .bool) : Program Γ .unit δ
+  | intDiv (rem : Bool) (x y : Expr Γ (.int k)) : Program Γ (.int k) δ
+  | checkedRem (x y : Expr Γ .u32) : Program Γ .u32 δ
   | checkedDiv (x y : Expr Γ .u32) : Program Γ .u32 δ
 
 def Program.free (c : Expr Γ .cell) : Program Γ .unit δ := .release (.singleton c)
@@ -324,6 +334,8 @@ def Program.denote (ρ : Env Γ) (code : Program Γ t δ) (self : RecMeaning δ 
   | .dot4 args => atomic (Sys.dot4 (args.eval ρ))
   | .foreign decl x y => decl.invoke (x.eval ρ) (y.eval ρ)
   | .check expected test => Sys.check expected (test.eval ρ)
+  | .intDiv (k := k) rem x y => checkedIntDiv k rem (x.eval ρ) (y.eval ρ)
+  | .checkedRem x y => Sys.checkedRem (x.eval ρ) (y.eval ρ)
   | .checkedDiv x y => Sys.checkedDiv (x.eval ρ) (y.eval ρ)
 
 end

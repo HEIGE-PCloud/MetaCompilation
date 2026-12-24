@@ -201,7 +201,9 @@ An operation is an ordinary Lean term, so adding one needs no parser change.
 | `popcount` | The [math dialect extension](MLIR/SSA/Math.lean) defining `math.ctpop`, its semantics, printing and correctness lemma |
 
 [Integer arithmetic](MLIR/SSA/Arith.lean) includes signed and unsigned
-extension, truncation, unsigned remainder and logical and arithmetic shifts.
+extension, truncation, signed and unsigned quotient and remainder, and both
+logical and arithmetic shifts. Signed division rounds toward zero. The model
+rejects the minimum signed value divided by −1 for both signed operations.
 An excessive shift count produces poison. `Arith.shift_mod` proves that
 reducing the count modulo the width first avoids this fault when the width
 fits in the register. Remainder by zero is a separate fault.

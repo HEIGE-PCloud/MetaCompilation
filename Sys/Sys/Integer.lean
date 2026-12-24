@@ -59,5 +59,14 @@ and preserve the bit pattern on a change of signedness alone. -/
 def IntKind.resize (k : IntKind) (width : Nat) (x : BitVec k.bits) : BitVec width :=
   if k.signed then x.signExtend width else x.setWidth width
 
+/-- Both signed operations require a representable quotient, even when
+only the remainder is requested. -/
+abbrev IntKind.divOverflow (k : IntKind) (x y : BitVec k.bits) : Prop :=
+  k.signed = true ∧ x = BitVec.intMin k.bits ∧ y = -1
+
+def IntKind.divResult (k : IntKind) (rem : Bool) (x y : BitVec k.bits) :=
+  if k.signed then (if rem then x.srem y else x.sdiv y)
+  else (if rem then x % y else x / y)
+
 end
 end Sys

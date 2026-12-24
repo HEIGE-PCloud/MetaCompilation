@@ -42,6 +42,17 @@ example : True := by
 
 private def data : Heap := #[some ⟨4, false, fun i => if i = 3 then none else some 7⟩]
 
+example : (Arith.signedDiv false 8 (t := .p64)).eval ᵖ[249, 3] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[254], data) := rfl
+example : (Arith.signedDiv true 8 (t := .p64)).eval ᵖ[249, 3] (fun i => Fin.elim0 i) data =
+    .ok (ᵖ[255], data) := rfl
+example : (Arith.signedDiv false 8 (t := .p64)).eval ᵖ[128, 255] (fun i => Fin.elim0 i) data =
+    .error .poison := rfl
+example : (Arith.signedDiv true 8 (t := .p64)).eval ᵖ[128, 255] (fun i => Fin.elim0 i) data =
+    .error .poison := rfl
+example : (Arith.signedDiv false 64 (t := .p64)).eval ᵖ[0, 0] (fun i => Fin.elim0 i) data =
+    .error .divisionByZero := rfl
+
 example : (Arith.shift .arithmetic 8 (t := .p64)).eval ᵖ[128, 7] (fun i => Fin.elim0 i) data =
     .ok (ᵖ[255], data) := rfl
 example : (Arith.shift .logical 8 (t := .p64)).eval ᵖ[128, 7] (fun i => Fin.elim0 i) data =

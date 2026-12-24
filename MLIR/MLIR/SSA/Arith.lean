@@ -37,6 +37,16 @@ def remu (w : Nat) (ok : 0 < w ∧ w < 2^24 := by decide) :
   .simple (fun ᵖ[x, y] h => if y = 0 then .error .divisionByZero else .ok (ᵖ[x % y], h))
     fun xs => s!"arith.remui {operands xs} : i{w}"
 
+/-- The signed quotient truncates toward zero. A signed remainder has
+the sign of the dividend. Neither operation admits min / -1. -/
+def signedDiv (rem : Bool) (w : Nat) (ok : 0 < w ∧ w < 2^24 := by decide) :
+    Op t [.int w ok, .int w ok] [.int w ok] 0 σ :=
+  .simple (fun ᵖ[x, y] h =>
+    if y = 0 then .error .divisionByZero
+    else if x = BitVec.intMin w ∧ y = -1 then .error .poison
+    else .ok (ᵖ[if rem then x.srem y else x.sdiv y], h))
+    fun xs => s!"arith.{if rem then "remsi" else "divsi"} {operands xs} : i{w}"
+
 theorem shift_mod (x y : BitVec w) (dir : Shift) (ok : 0 < w ∧ w < 2^24)
     (fits : w < 2^w) (h : σ) (regions) :
     (shift (t := t) dir w ok).eval ᵖ[x, y % BitVec.ofNat w w] regions h =

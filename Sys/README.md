@@ -62,6 +62,7 @@ invocation. The [typed CLI](Sys/Target/MLIR/CLI.lean) adds a trusted native MLIR
 ```sh
 ./Sys/Example/run Pages 4097 4096
 ./Sys/Example/run Gcd 1071 462
+./Sys/Example/run FloorDiv 4294967289 3
 ./Sys/Example/run Binomial 20 10
 ./Sys/Example/run WordCount "one  two three"
 ./Sys/Example/run PrefixSum 3 1 4 1 5
@@ -251,8 +252,31 @@ For shifts, Sys reduces the count's bit pattern modulo the width before
 The [source model](Sys/Integer.lean) uses bit vectors for the added widths.
 The [representations](Sys/Representation.lean) connect them to Lean integers.
 [Record and array storage](#record-and-array-storage) handles casts to and
-from the underlying words. Direct slice and cell access, checked division
-and remainder, loop bounds and numeric CLI arguments still use `UInt32`.
+from the underlying words. Direct slice and cell access, loop bounds and
+numeric CLI arguments still use `UInt32`.
+
+### Checked integer division
+
+`checkedDiv` and `checkedRem` work on all eight integer types. Signed
+division truncates toward zero. A nonzero signed remainder takes the
+dividend's sign. For example, −7 divided by 3 gives quotient −2 and
+remainder −1. Both operations require a nonzero divisor. For signed
+operands the source proof must also rule out the minimum value divided
+by −1, including for remainder. These are proof obligations. A certified
+caller can use a guard to handle either case without executing the operation.
+
+```lean
+def divideOrZero := sys% (x : Int16, y : Int16) do
+  if y == (0 : Int16) then return (0 : Int16)
+  if y == (-1 : Int16) then return (0 : Int16) - x
+  checkedDiv x y
+```
+
+After unfolding the program, `sys_vcgen <;> sys_int` or `sys_wp <;> sys_int`
+can discharge the arithmetic safety conditions for these guards.
+[FloorDiv](Example/FloorDiv.lean) proves a stronger postcondition. It adjusts
+the quotient for opposite signs and a nonzero remainder, then proves the
+returned bit pattern equals Lean's `Int.fdiv` reduced to 32 bits.
 
 ### Tail recursion
 
@@ -948,7 +972,7 @@ tests against an independent model.
 
 - [x] Compute with signed and unsigned integers through 64 bits. Exercise widening, narrowing and signed shifts in [MulHigh](Example/MulHigh.lean) and [Q15](Example/Q15.lean).
 - [x] Store these integers in [derived records and arrays](#record-and-array-storage). Check round trips, boundaries and preservation of neighboring fields.
-- [ ] Generalize checked quotient and remainder beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
+- [x] Generalize [checked quotient and remainder](#checked-integer-division) beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
 - [ ] Extend the stream interface to file input and output with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
 - [ ] Build a multi-module file processing tool with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
 - [ ] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
@@ -1369,6 +1393,22 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Machine division and remainder
+
+- `lake build`, `lake test`, 15 standalone programs, 80 native Sys groups
+  and 20 MLIR groups passed. FloorDiv and `Program.lower_correct` use only
+  `propext`, `Classical.choice` and `Quot.sound`.
+- [Lean tests](Sys/IntegerTests.lean) check zero divisors, signed overflow,
+  mixed operand rejection, signed rounding and the guard proofs with both
+  verification condition generators. [Target tests](Sys/Target/MLIR/Tests.lean)
+  exercise the faulting and guarded paths without executing native UB.
+- [Native tests](check.py) check both results for every valid 8-bit pair
+  (65,280 unsigned and 65,279 signed), plus boundaries through 64 bits.
+  The native caller supplies the proved [preconditions](Sys/Examples.lean).
+- [Standalone checks](Example/check.py) compare FloorDiv with Python floor
+  division on 144 input pairs, including zero, signed overflow and
+  opposite signs. Gcd uses the direct unsigned remainder operation.
 
 ### Integer storage and indexed arrays
 

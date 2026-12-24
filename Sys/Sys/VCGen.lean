@@ -82,6 +82,22 @@ end Allocation
   rw [check, ite_eq_left ok.1]
   exact triple_pure ok.2
 
+@[spec] theorem checkedIntDiv_spec (k : IntKind) (rem : Bool) (x y : BitVec k.bits)
+    (Q : BitVec k.bits → Assertions) :
+    ⦃fun p h hist => y ≠ 0 ∧ ¬ k.divOverflow x y ∧ Q (k.divResult rem x y) p h hist⦄
+      checkedIntDiv k rem x y ⦃Q⦄ := by
+  constructor
+  rintro p h hist ⟨nz, fits, post⟩
+  rw [checkedIntDiv, ite_eq_right nz, ite_eq_right fits]
+  exact triple_pure post
+
+@[spec] theorem checkedRem_spec (x y : UInt32) (Q : UInt32 → Assertions) :
+    ⦃fun p h hist => y ≠ 0 ∧ Q (x % y) p h hist⦄ checkedRem x y ⦃Q⦄ := by
+  constructor
+  intro p h hist ok
+  rw [checkedRem, ite_eq_right ok.1]
+  exact triple_pure ok.2
+
 @[spec] theorem checkedDiv_spec (x y : UInt32) (Q : UInt32 → Assertions) :
     ⦃fun p h hist => y ≠ 0 ∧ Q (x / y) p h hist⦄ checkedDiv x y ⦃Q⦄ := by
   constructor

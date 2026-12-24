@@ -435,7 +435,24 @@ theorem Program.lower_correct (code : Program Γ a δ) {p : Policy} (handler : p
       rw [lower]
       exact Expr.unit.lower_correct env k ρ vs _ rep next
     · cases ok
-  | checkedDiv l r =>
+  | intDiv rem l r =>
+    rw [eval] at ok
+    split at ok
+    · cases ok
+    rename_i nz
+    split at ok
+    · cases ok
+    rename_i fits
+    cases ok
+    rw [lower]
+    apply Expr.lower_correct _ _ _ _ _ _ rep
+    intro Θ σ u ws keep left
+    apply Expr.lower_correct _ _ _ _ _ _ (rep.rename keep)
+    intro Ξ τ v zs keep' right
+    simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, keep' u, left, right, encode,
+      IntKind.divOp_eval _ rem _ _ nz fits, Bind.bind, Except.bind]
+    exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
+  | checkedRem l r | checkedDiv l r =>
     rw [eval] at ok
     split at ok
     · cases ok
@@ -448,7 +465,7 @@ theorem Program.lower_correct (code : Program Γ a δ) {p : Policy} (handler : p
       apply Expr.lower_correct _ _ _ _ _ _ (rep.rename keep)
       intro Ξ τ v zs keep' right
       simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, keep' u, left, right, encode,
-        Arith.binary, SSA.Op.simple, Arith.Binary.apply, ite_eq_right ne, Bind.bind, Except.bind,
+        Arith.remWord, Arith.remu, Arith.binary, SSA.Op.simple, Arith.Binary.apply, ite_eq_right ne, Bind.bind, Except.bind,
         pure, Except.pure]
       exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
 

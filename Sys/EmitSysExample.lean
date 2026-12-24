@@ -64,6 +64,13 @@ private def windowReference : IO String := do
 
 public def main (args : List String) : IO Unit := do
   let text ← match args with
+    | ["sysIntDiv", kind] =>
+      let kinds : List Sys.IntKind := [.u8, .u16, .u64, .i8, .i16, .i32, .i64]
+      let some k := kinds.find? fun k => kind == (if k.signed then "i" else "u") ++ toString k.bits
+        | throw (IO.userError "expected u8, u16, u64, i8, i16, i32 or i64")
+      let build := fun rem => (Sys.Target.MLIR.compile .p64 (Sys.Examples.divisionSpec k rem).certify).target
+      pure (MLIR.SSA.emitModule .p64 ((build false).emitDefs "sys_quotient" ++
+        (build true).emitDefs "sys_remainder"))
     | ["sysReference"] => sysReference
     | ["sysProbe"] =>
       pure ((Sys.Target.MLIR.compile .p64 (Sys.Examples.probeSpec (Sys.fallibleAllocator .p64)).certify).target.emit
@@ -237,7 +244,7 @@ public def main (args : List String) : IO Unit := do
       "sysIncrement|sysIncrement32|sysSquare|sysDivide|sysTwice|sysBounded|" ++
       "sysExchange|sysExchange32|sysSum|sysSum32|sysSearch|sysSearch32|" ++
       "schedule <serial|device> <xy|yx> <xy|yx>|sysLookup|sysLookup32|gpuTranspose|sysTranspose|sysTransposeScalar|sysQueuePush|sysQueuePush32|sysQueuePop|sysQueuePop32|sysQueueAdvance|sysQueueAdvance32|" ++
-      "sysParity|sysParity32|sysStored|sysStored32|sysSampleWrite|sysSampleWrite32|sysSampleRead|sysSampleRead32|sysByteLE|sysByteLE32|sysByteBE|sysByteBE32|sysMatrix|sysMatrix32|sysMatrixColumns|sysMatrixColumns32|sysMatrixVector|sysMatrixVector32|sysSeparate|sysSeparate32|sysFused|sysFused32|sysScratch|sysScratch32|sysBaseline|sysBaseline32|sysOptimized|sysOptimized32|sysForeign|sysForeign32|sysTable|sysTable32|sysMean|sysMean32|sysArena|sysArena32|sysBox|sysBox32|sysHash|sysHash32|sysHandle|sysHandle32|sysSpan|sysSpan32|sysVec|sysVec32|sysList|sysList32|" ++
+      "sysIntDiv KIND|sysParity|sysParity32|sysStored|sysStored32|sysSampleWrite|sysSampleWrite32|sysSampleRead|sysSampleRead32|sysByteLE|sysByteLE32|sysByteBE|sysByteBE32|sysMatrix|sysMatrix32|sysMatrixColumns|sysMatrixColumns32|sysMatrixVector|sysMatrixVector32|sysSeparate|sysSeparate32|sysFused|sysFused32|sysScratch|sysScratch32|sysBaseline|sysBaseline32|sysOptimized|sysOptimized32|sysForeign|sysForeign32|sysTable|sysTable32|sysMean|sysMean32|sysArena|sysArena32|sysBox|sysBox32|sysHash|sysHash32|sysHandle|sysHandle32|sysSpan|sysSpan32|sysVec|sysVec32|sysList|sysList32|" ++
       "sysPool|sysPool32|sysListReverse|sysListReverse32|sysWindow|sysWindow32|" ++
       "sysWindowSum|sysWindowSum32|sysWindowReference|sysReference]"))
   IO.print text

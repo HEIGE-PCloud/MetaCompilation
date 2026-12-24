@@ -186,6 +186,13 @@ def main():
         reject(pages, *args)
     print("Pages passed")
 
+    floor = build("FloorDiv")
+    values = (-2**31, -2**31 + 1, -7, -3, -2, -1, 0, 1, 2, 3, 7, 2**31 - 1)
+    for x in values:
+        for y in values:
+            check(floor, [x % 2**32, y % 2**32], (x // y if y else 0) % 2**32)
+    print("FloorDiv passed")
+
     high = build("MulHigh")
     for x in (0, 1, 65535, 65536, 2**31, 2**32 - 1):
         for y in (0, 1, 2, 65536, 2**31 + 1, 2**32 - 1):

@@ -54,6 +54,8 @@ def optimize (c : Available Γ) : Program Γ a δ → Program Γ a δ
   | .dot4 args => .dot4 args
   | .foreign decl x y => .foreign decl (c.visit x).simplify (c.visit y).simplify
   | .check expected test => .check expected (c.visit test).simplify
+  | .intDiv rem x y => .intDiv rem (c.visit x).simplify (c.visit y).simplify
+  | .checkedRem x y => .checkedRem (c.visit x).simplify (c.visit y).simplify
   | .checkedDiv x y => .checkedDiv (c.visit x).simplify (c.visit y).simplify
 
 theorem optimize_denote {self : RecMeaning δ} {ρ : Env Γ} {c : Available Γ} (hc : c.Valid ρ) (x : Program Γ a δ) :

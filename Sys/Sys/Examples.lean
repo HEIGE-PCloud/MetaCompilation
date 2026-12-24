@@ -8,6 +8,17 @@ open MetaCompilation.Runtime
 namespace Sys.Examples
 @[expose] public section
 
+def division (k : IntKind) (rem : Bool) : Program [.int k, .int k] (.int k) :=
+  .intDiv rem (.var .here) (.var (.there .here))
+
+def divisionSpec (k : IntKind) (rem : Bool) : Contract (division k rem) Policy.unrestricted where
+  pre := fun ρ _ _ => ρ (.there .here) ≠ 0 ∧ ¬ k.divOverflow (ρ .here) (ρ (.there .here))
+  post := fun ρ h hist y after events =>
+    y = k.divResult rem (ρ .here) (ρ (.there .here)) ∧ after = h ∧ events = hist
+  correct := by
+    rintro ρ h hist ⟨nz, fits⟩
+    exact Program.wp_sound _ _ _ _ _ _ ⟨nz, fits, rfl, rfl, rfl⟩
+
 /-- Exercise both outcomes, including a grant of zero words. -/
 def probe := sys% (n : UInt32, value : UInt32) do
   match tryAlloc n with

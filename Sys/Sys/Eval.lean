@@ -111,6 +111,11 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
       else .error .foreignContract)
   | .check expected test =>
     (hist, if test.eval ρ = expected then .ok ((), h) else .error .assertionFailed)
+  | .intDiv (k := k) rem x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
+    else if k.divOverflow (x.eval ρ) (y.eval ρ) then .error .poison
+    else .ok (k.divResult rem (x.eval ρ) (y.eval ρ), h))
+  | .checkedRem x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
+    else .ok (x.eval ρ % y.eval ρ, h))
   | .checkedDiv x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
     else .ok (x.eval ρ / y.eval ρ, h))
 
@@ -261,6 +266,18 @@ theorem Program.finishesWith (code : Program Γ t δ) {p : Policy} (handler : p.
     split
     · exact Finishes.pure _
     · exact Finishes.atomic _
+  | intDiv rem x y =>
+    rw [denote, eval, checkedIntDiv]
+    split
+    · exact Finishes.atomic _
+    split
+    · exact Finishes.atomic _
+    · exact Finishes.pure _
+  | checkedRem x y =>
+    rw [denote, eval, Sys.checkedRem]
+    split
+    · exact Finishes.atomic _
+    · exact Finishes.pure _
   | checkedDiv x y =>
     rw [denote, eval, Sys.checkedDiv]
     split

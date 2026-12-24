@@ -7,6 +7,8 @@ From the repository root, compile and run one file at a time.
 # 2
 ./Sys/Example/run Gcd 1071 462
 # 21
+./Sys/Example/run FloorDiv 4294967289 3
+# 4294967293
 ./Sys/Example/run MulHigh 4294967295 4294967295
 # 4294967294
 ./Sys/Example/run Q15 49152 16384
@@ -53,6 +55,7 @@ binary directly requires neither Lean nor MLIR.
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
 | [Gcd.lean](Gcd.lean) | Computes the greatest common divisor of two unsigned words in a verified decreasing while loop. |
+| [FloorDiv.lean](FloorDiv.lean) | Rounds signed division down. Inputs and output use unsigned 32-bit bit patterns. The example computes −7 divided by 3 and yields −3. A zero divisor yields zero. The quotient wraps on signed overflow. |
 | [MulHigh.lean](MulHigh.lean) | Widens two unsigned inputs to 64 bits, multiplies and returns the high 32 bits. |
 | [Q15.lean](Q15.lean) | Interprets each low 16-bit half as a signed fixed-point sample with 15 fractional bits. Returns the product shifted right by 15, as an unsigned 32-bit bit pattern. The example above encodes −8192. |
 | [Power.lean](Power.lean) | Raises a base to an exponent by repeated squaring with decreasing tail calls. Wraps modulo 2^32. |

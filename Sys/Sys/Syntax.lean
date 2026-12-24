@@ -195,12 +195,8 @@ private meta def actionTerm (ctx : List Name) (e : Term) : MacroM Term := do
     | `peek => return ← `(Program.peek $(← expression ctx x) $(← expression ctx y))
     | `get => return ← `(Program.get $(← expression ctx x) $(← expression ctx y))
     | `write => return ← `(Program.write $(← expression ctx x) $(← expression ctx y))
-    | `checkedRem =>
-      let dividend ← expression (.anonymous :: ctx) x
-      let divisor ← expression (.anonymous :: ctx) y
-      return ← `(Program.bind (Program.checkedDiv $(← expression ctx x) $(← expression ctx y))
-        (Program.ret (Expr.sub $dividend (Expr.mul (Expr.var Var.here) $divisor))))
-    | `checkedDiv => return ← `(Program.checkedDiv $(← expression ctx x) $(← expression ctx y))
+    | `checkedRem => return ← `(sys_arith% Numeric.division true $(← expression ctx x) $(← expression ctx y))
+    | `checkedDiv => return ← `(sys_arith% Numeric.division false $(← expression ctx x) $(← expression ctx y))
     | _ => pure ()
   | `($f:ident $s:term $i:term $x:term) =>
     let op ← match f.getId with

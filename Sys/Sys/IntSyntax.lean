@@ -56,6 +56,11 @@ def cast (b : Ty) [dst : Numeric b] [src : Numeric a] : Expr Γ a → Expr Γ b 
   | .fixed _, .word => Expr.toWord
   | .fixed _, .fixed k => Expr.intCast k
 
+def division [num : Numeric a] (rem : Bool) : Expr Γ a → Expr Γ a → Program Γ a δ :=
+  match num with
+  | .fixed _ => Program.intDiv rem
+  | .word => if rem then Program.checkedRem else Program.checkedDiv
+
 end Numeric
 
 open Lean Elab Term in

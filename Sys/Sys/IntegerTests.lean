@@ -2,6 +2,7 @@ module
 
 import Sys.Syntax
 import Sys.Eval
+import Sys.VCGen
 
 open MetaCompilation.Runtime
 namespace Sys.IntegerTests
@@ -54,6 +55,48 @@ example : True := by
   fail_if_success have _ := sys% (x : Int8, y : Int16) do return x * y
   fail_if_success have _ := sys% (x : Bool) do return intCast UInt32 x
   fail_if_success have _ := sys% (x : UInt32) do return intCast Slice x
+  trivial
+
+def signedQ := sys% (x : Int8, y : Int8) do checkedDiv x y
+def signedR := sys% (x : Int8, y : Int8) do x.checkedRem y
+def unsignedR := sys% (x : UInt64, y : UInt64) do checkedRem x y
+
+private def run (f : Program [.int .i8, .int .i8] (.int .i8)) (x y : BitVec 8) :=
+  f.eval Policy.unrestricted.fallback (Env.push (Env.push Env.empty y) x) #[] []
+
+example : run signedQ (-7) 3 = ([], .ok (-2, #[])) := rfl
+example : run signedR (-7) 3 = ([], .ok (-1, #[])) := rfl
+example : run signedR 7 (-3) = ([], .ok (1, #[])) := rfl
+example : run signedQ 128 (-1) = ([], .error .poison) := rfl
+example : run signedR 128 (-1) = ([], .error .poison) := rfl
+example : run signedQ 1 0 = ([], .error .divisionByZero) := rfl
+example : unsignedR.eval Policy.unrestricted.fallback
+    (Env.push (Env.push Env.empty 0) 42) #[] [] = ([], .error .divisionByZero) := rfl
+
+def guarded := sys% (x : Int16, y : Int16) do
+  if y == (0 : Int16) then return (0 : Int16)
+  if y == (-1 : Int16) then return (0 : Int16) - x
+  let a ← checkedDiv x y
+  let b ← checkedRem x y
+  return a + b
+
+example (ρ : Env [.int .i16, .int .i16]) :
+    (guarded.denote ρ).Triple Policy.unrestricted h hist (fun _ _ _ => True) := by
+  unfold guarded
+  sys_vcgen <;> sys_int
+
+example (ρ : Env [.int .i16, .int .i16]) :
+    (guarded.denote ρ).Triple Policy.unrestricted h hist (fun _ _ _ => True) := by
+  unfold guarded
+  sys_wp <;> sys_int
+
+example : True := by
+  fail_if_success
+    have _ : (signedQ.denote (Env.push (Env.push Env.empty (-1)) 128)).Triple
+        Policy.unrestricted #[] [] (fun _ _ _ => True) := by
+      unfold signedQ
+      sys_wp <;> sys_int
+  fail_if_success have _ := sys% (x : Int32, y : UInt32) do checkedDiv x y
   trivial
 
 end Sys.IntegerTests

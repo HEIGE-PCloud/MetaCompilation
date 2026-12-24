@@ -412,6 +412,35 @@ abbrev Program.stop (body : Program (.u32 :: a :: Γ) a δ) := body.loopGuard.lo
 abbrev RecOp (t : Target) (Γ : List Ty) (a : Ty) :=
   SSA.Op t (Γ.map Ty.lower) [a.lower] 0 World
 
+def IntKind.divOp (kind : IntKind) (rem : Bool) :
+    SSA.Op t [.int kind.bits kind.valid, .int kind.bits kind.valid] [.int kind.bits kind.valid] 0 World :=
+  if kind.signed then Arith.signedDiv rem kind.bits kind.valid
+  else if rem then Arith.remu kind.bits kind.valid
+  else Arith.binary .divu kind.bits kind.valid
+
+theorem IntKind.divOp_eval (kind : IntKind) (rem : Bool) (x y : BitVec kind.bits)
+    (nz : y ≠ 0) (fits : ¬ kind.divOverflow x y) (regions) (h : World) :
+    (kind.divOp (t := t) rem).eval ᵖ[x, y] regions h =
+      .ok (ᵖ[kind.divResult rem x y], h) := by
+  revert regions
+  unfold divOp divResult
+  cases sign : kind.signed
+  · cases rem <;> intro regions
+    · change (Arith.binary (t := t) .divu kind.bits kind.valid).eval ᵖ[x, y] regions h = _
+      simp only [Arith.binary, Arith.Binary.apply, SSA.Op.simple, Bind.bind, Except.bind]
+      erw [ite_eq_right nz]
+      rfl
+    · change (Arith.remu (t := t) kind.bits kind.valid).eval ᵖ[x, y] regions h = _
+      simp only [Arith.remu, SSA.Op.simple]
+      erw [ite_eq_right nz]
+      rfl
+  · have safe : ¬ (x = BitVec.intMin kind.bits ∧ y = -1) := fun bad => fits ⟨sign, bad⟩
+    intro regions
+    change (Arith.signedDiv (t := t) rem kind.bits kind.valid).eval ᵖ[x, y] regions h = _
+    simp only [Arith.signedDiv, SSA.Op.simple]
+    erw [ite_eq_right nz, ite_eq_right safe]
+    rfl
+
 def Program.lower (code : Program Γ a δ) (env : Locals Γ Δ) (k : Cont t Δ a O)
     (self : RecSlot (RecOp t) δ := by exact ()) :
     SSA.Block t Δ O World :=
@@ -492,6 +521,12 @@ def Program.lower (code : Program Γ a δ) (env : Locals Γ Δ) (k : Cont t Δ a
     r.lower (env.rename σ) fun τ v =>
       .letE decl.op ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
   | .check _ _ => Expr.unit.lower env k
+  | .intDiv (k := kind) rem l r => l.lower env fun σ u =>
+    r.lower (env.rename σ) fun τ v =>
+      .letE (kind.divOp rem) ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
+  | .checkedRem l r => l.lower env fun σ u =>
+    r.lower (env.rename σ) fun τ v =>
+      .letE Arith.remWord ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
   | .checkedDiv l r => l.lower env fun σ u =>
     r.lower (env.rename σ) fun τ v =>
       .letE (Arith.binary .divu 32) ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)

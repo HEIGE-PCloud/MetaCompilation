@@ -133,6 +133,35 @@ def check_transpose(root, emitter, tmp):
     print("transpose (PTX generation and 72 CPU shapes) passed")
 
 
+def check_division(root, emitter, tmp):
+    for kind in ("i8", "u8", "i16", "u16", "i32", "i64", "u64"):
+        signed, width = kind[0] == "i", int(kind[1:])
+        scalar = getattr(c, f"c_{'int' if signed else 'uint'}{width}")
+        lib = build_native(root, emitter, tmp, "sysIntDiv", f"sys_division_{kind}", kind)
+        q, r = lib.sys_quotient, lib.sys_remainder
+        for fn in (q, r):
+            fn.argtypes = [scalar, scalar]
+            fn.restype = scalar
+        lo = -(1 << (width - 1)) if signed else 0
+        hi = lo + (1 << width) - 1
+        if width == 8:
+            values = range(lo, hi + 1)
+        else:
+            values = [lo, lo + 1, lo // 2, 0, 1, 2, 3, 7, hi // 2, hi - 1, hi]
+            if signed:
+                values.extend([-7, -3, -2, -1])
+        for x in values:
+            for y in values:
+                # The Lean fault tests cover inputs outside the exported precondition.
+                if y == 0 or (signed and x == lo and y == -1):
+                    continue
+                quotient = abs(x) // abs(y)
+                if (x < 0) != (y < 0):
+                    quotient = -quotient
+                check((q(x, y), r(x, y)), (quotient, x - y * quotient))
+        print(f"sys_division_{kind} passed")
+
+
 def check_samples(root, emitter, tmp, suffix):
     """Compare two separately compiled accessors with a word-level oracle."""
     word = c.c_uint32
@@ -257,6 +286,7 @@ def main():
     updates = [tuple(map(int, row.split())) for row in rows]
     check(len(updates), 1192)
     with tempfile.TemporaryDirectory() as tmp:
+        check_division(root, emitter, tmp)
         check_transpose(root, emitter, tmp)
         for suffix in ("", "32"):
             check_queue(root, emitter, tmp, suffix)

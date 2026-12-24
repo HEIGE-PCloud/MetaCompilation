@@ -48,8 +48,16 @@ theorem mod_word {a : Nat} (h : a < 4294967296) : a % 4294967296 = a :=
 
 scoped grind_pattern mod_word => a % 4294967296
 
-/-- Division followed by multiplication cannot overflow. This also
-identifies the unsigned remainder computed by Sys's checkedRem. -/
+theorem checkedRem_lt (a b : UInt32) (pos : 0 < b) :
+    a % b < b ∧ (a % b).toNat < b.toNat := by
+  rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_mod]
+  exact ⟨Nat.mod_lt _ (UInt32.lt_iff_toNat_lt.mp pos), Nat.mod_lt _ (UInt32.lt_iff_toNat_lt.mp pos)⟩
+
+scoped grind_pattern Nat.mod_lt => x % y
+scoped grind_pattern checkedRem_lt => a % b
+scoped grind_pattern UInt32.toNat_mod => (a % b).toNat
+
+/-- Division followed by multiplication cannot overflow. -/
 theorem remainder_nat (a b : UInt32) :
     (a - a / b * b).toNat = a.toNat % b.toNat := by
   have le := Nat.div_mul_le_self a.toNat b.toNat
@@ -67,6 +75,14 @@ scoped grind_pattern remainder_nat => (a - a / b * b).toNat
 scoped grind_pattern remainder_lt => a - a / b * b
 end WordBounds
 end
+
+/-- Normalize machine integer guards before asking grind to prove the
+side conditions for division, remainder and branches. -/
+macro "sys_int" : tactic => `(tactic|
+  (simp (config := {failIfUnchanged := false})
+     [IntKind.compare, IntKind.signed, IntKind.bits, IntKind.divOverflow,
+      IntKind.divResult, IntKind.resize, IntOp.eval] at *
+   all_goals grind))
 
 /-- Normalize unsigned comparisons, conversions and wrapping arithmetic.
 The goal is solved only if the resulting arithmetic follows from the context. -/

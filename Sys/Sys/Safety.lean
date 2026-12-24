@@ -198,6 +198,9 @@ def Program.wp (p : Policy) (ρ : Env Γ) (h : Heap) (hist : History)
     ∀ reply : UInt32, p.permits hist req reply →
       decl.model a b = some reply ∧ Q reply h (⟨req, reply⟩ :: hist)
   | .check expected test => test.eval ρ = expected ∧ Q () h hist
+  | .intDiv (k := k) rem x y =>
+    y.eval ρ ≠ 0 ∧ ¬ k.divOverflow (x.eval ρ) (y.eval ρ) ∧ Q (k.divResult rem (x.eval ρ) (y.eval ρ)) h hist
+  | .checkedRem x y => y.eval ρ ≠ 0 ∧ Q (x.eval ρ % y.eval ρ) h hist
   | .checkedDiv x y => y.eval ρ ≠ 0 ∧ Q (x.eval ρ / y.eval ρ) h hist
 
 private theorem Program.wp_consequence (code : Program Γ t δ) {self : RecMeaning δ} (p : Policy) (ρ : Env Γ) (h : Heap)
@@ -268,6 +271,14 @@ private theorem Program.wp_consequence (code : Program Γ t δ) {self : RecMeani
   case check expected test =>
     rw [denote, Sys.check, ite_eq_left ok.1]
     exact triple_pure (implies _ _ _ ok.2)
+  case intDiv rem x y =>
+    obtain ⟨nz, fits, post⟩ := ok
+    simp only [denote, checkedIntDiv, ite_eq_right nz, ite_eq_right fits]
+    exact triple_pure (implies _ _ _ post)
+  case checkedRem x y =>
+    obtain ⟨nz, post⟩ := ok
+    simp only [denote, Sys.checkedRem, ite_eq_right nz]
+    exact triple_pure (implies _ _ _ post)
   case checkedDiv x y =>
     obtain ⟨nz, post⟩ := ok
     simp only [denote, Sys.checkedDiv, ite_eq_right nz]
