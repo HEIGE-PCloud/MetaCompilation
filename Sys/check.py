@@ -133,6 +133,47 @@ def check_transpose(root, emitter, tmp):
     print("transpose (PTX generation and 72 CPU shapes) passed")
 
 
+def check_samples(root, emitter, tmp, suffix):
+    """Compare two separately compiled accessors with a word-level oracle."""
+    word = c.c_uint32
+    index = word if suffix else c.c_uint64
+    desc = [c.POINTER(word)] * 2 + [index] * 3
+
+    def function(op):
+        name = "sys_sample_" + op + suffix
+        lib = build_native(root, emitter, tmp, "sysSample" + op.title() + suffix, name)
+        return getattr(lib, name)
+
+    write, read = function("write"), function("read")
+    write.argtypes = desc + [word, c.c_uint64, c.c_int64, c.c_int16, c.c_uint8]
+    write.restype = None
+    read.argtypes = desc + [word, c.c_uint8]
+    read.restype = c.c_uint64
+    samples = [
+        (0, 0, 0, 0),
+        (0x0123456789ABCDEF, -2**63, -32768, 255),
+        (2**64 - 1, 2**63 - 1, 32767, 128),
+        (1, -2, -1, 1),
+        (2**32 - 1, 1, 1, 127),
+    ]
+    expected = [0xBADF00D] * (6 * len(samples) + 2)
+    buf = (word * len(expected))(*expected)
+    start = c.cast(c.byref(buf, c.sizeof(word)), c.POINTER(word))
+    args = (start, start, 0, 6 * len(samples), 1)
+    for i in (4, 1, 2, 0, 3, 1):
+        ticks, correction, fine, channel = samples[i]
+        write(*args, i, ticks, correction, fine, channel)
+        expected[1 + 6*i:7 + 6*i] = [
+            n % 2**32 for n in (ticks, ticks >> 32, correction, correction >> 32, fine, channel)
+        ]
+        check(list(buf), expected)
+    for i, (ticks, correction, fine, channel) in enumerate(samples):
+        check(read(*args, i, channel), (ticks + correction + fine) % 2**64)
+        check(read(*args, i, channel ^ 1), 0)
+    check(list(buf), expected)
+    print(f"sys_samples{suffix} passed")
+
+
 def check_queue(root, emitter, tmp, suffix):
     """Exercise two separate native callers. ctypes.CDLL releases the GIL on each call."""
     word = c.c_uint32
@@ -219,6 +260,7 @@ def main():
         check_transpose(root, emitter, tmp)
         for suffix in ("", "32"):
             check_queue(root, emitter, tmp, suffix)
+            check_samples(root, emitter, tmp, suffix)
         for example, name in [
             ("sysLookup", "sys_lookup"),
             ("sysLookup32", "sys_lookup32"),

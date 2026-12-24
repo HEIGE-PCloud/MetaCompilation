@@ -11,6 +11,13 @@ theorem load_ok (l : WordLayout t) (x : Value t) (ρ : Env [.slice, .u32])
     {Q : Post (Value t)} (ready : l.Holds (ρ .here) (ρ (.there .here)) x h)
     (next : Q x h hist) : (l.load.denote ρ).Triple p h hist Q := by
   induction l generalizing ρ h hist with
+  | integer k words ih =>
+    simp only [load]
+    sys_wp
+    apply ih (k.codec.encode x)
+    · exact ready
+    rw [k.codec.join_eval _ _ x rfl]
+    exact next
   | unit => cases x; exact triple_pure next
   | word =>
     obtain ⟨lt, _, _, raw, ok⟩ := ready
@@ -77,6 +84,16 @@ theorem store_ok (l : WordLayout t) (ρ : Env [.slice, .u32, t]) {Q : Post Unit}
     (next : ∀ after, l.Updated (ρ .here) (ρ (.there .here)) (ρ (.there (.there .here))) h after own f →
       Q () after hist) : (l.store.denote ρ).Triple p h hist Q := by
   induction l generalizing h f Q with
+  | integer k words ih =>
+    simp only [store]
+    sys_wp
+    apply ih
+    · exact space
+    · exact raw
+    intro after written
+    rw [k.codec.split_eval] at written
+    apply next
+    exact ⟨written.frame, written.cells⟩
   | unit => exact triple_pure (next h ⟨.refl _ _, f, raw, trivial, fun _ _ => rfl⟩)
   | word =>
     obtain ⟨_, ok, live, change⟩ := raw.write (ρ (.there .here)) (ρ (.there (.there .here))) rfl space

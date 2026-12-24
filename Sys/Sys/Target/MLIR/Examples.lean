@@ -43,6 +43,9 @@ end Sys.ByteAccess
 
 namespace Sys.StoredExample
 def compiled (t : SSA.Target) := Sys.Target.MLIR.compile t (spec (allocator t)).certify
+def writeCompiled (t : SSA.Target) := Sys.Target.MLIR.compile t (writeSample (allocator t)).certify
+def readCompiled (t : SSA.Target) :=
+  Sys.Target.MLIR.compile t (Contract.snapshots (fun x => readSpec x (allocator t))).certify
 end Sys.StoredExample
 
 namespace Sys.Matrix

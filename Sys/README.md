@@ -69,6 +69,7 @@ invocation. The [typed CLI](Sys/Target/MLIR/CLI.lean) adds a trusted native MLIR
 printf 'hello\nthere' | ./Sys/Example/run FirstLine
 printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
 printf 'aaabbccca' | ./Sys/Example/run Squeeze
+printf '\144\001\376' | ./Sys/Example/run Undelta
 ```
 
 ## The Sys language
@@ -249,8 +250,9 @@ For shifts, Sys reduces the count's bit pattern modulo the width before
 
 The [source model](Sys/Integer.lean) uses bit vectors for the added widths.
 The [representations](Sys/Representation.lean) connect them to Lean integers.
-Slices, cells, checked division and remainder, loop bounds and numeric CLI
-arguments still use `UInt32`. Cross those boundaries with an explicit cast.
+[Record and array storage](#record-and-array-storage) handles casts to and
+from the underlying words. Direct slice and cell access, checked division
+and remainder, loop bounds and numeric CLI arguments still use `UInt32`.
 
 ### Tail recursion
 
@@ -403,10 +405,14 @@ eight bits. A partial write needs an initialized containing word. The proof
 relates the entire final heap to a one-byte store on the encoding in the
 selected byte order, independent of host byte order.
 
+### Record and array storage
+
 [WordLayout](Sys/WordLayout.lean) computes a fixed word layout from
-a Lean type with `Representation`. Words and booleans take one slot each,
-unit takes none, and a product concatenates its components. This also
-stores tags and canonical padding. The [typed storage proof](Sys/Stored.lean)
+a Lean type with `Representation`. Integers up to 32 bits and booleans
+take one slot each. The [integer encoding](Sys/IntCodec.lean) sign-extends
+narrow signed values and zero-extends narrow unsigned values. Both 64-bit
+types use two slots, low word first. Unit takes none. A product concatenates
+its components, including tags and canonical padding. The [typed storage proof](Sys/Stored.lean)
 shows that a subsequent load decodes to the original Lean value. It requires
 evidence that the stored encoding is valid. Raw bytes supplied by a caller
 are not automatically validated. Handles have no layout.
@@ -424,6 +430,30 @@ def layout := Sys.WordLayout.ofType Entry
 [The executable example](Sys/StoredExample.lean) uses `layout.store`
 and `layout.load` at a dynamic word offset. Its contract preserves other
 slots, the ownership flag and other allocations.
+
+For [arrays](Sys/StoredArray.lean), use `layout.getAt` and `layout.setAt`
+with an element index. For example, this stores a whole record at index
+`i`, given the declaration of `Entry` above.
+
+```lean
+def replaceEntry :=
+  let put := layout.setAt
+  sys% (s : Slice, i : UInt32, x : Entry) do
+    call put s i x
+```
+
+`layout.FitsAt s i` requires the entire element to fit, with arithmetic
+over natural numbers. It rules out wraparound when multiplying by the
+record width. `setAtSpec` supports writes to uninitialized space.
+For an initialized array, `layout.Elements s h xs` relates a slice to a
+Lean list. `arrayGetSpec` reads the corresponding element. `arraySetSpec`
+proves the new list is `xs.set i.toNat v` and frames other allocations.
+`Elements.set` uses disjoint word ranges to preserve each other record.
+The [timestamp example](Sys/StoredExample.lean) stores six words per sample
+and reads a channel's corrected 64-bit time.
+
+Stream state uses the scalar register types directly. [Undelta](Example/Undelta.lean)
+keeps a single `UInt8` across reads and reconstructs byte values modulo 256.
 
 The [interpreter](Sys/Program.lean) maps `increment` and an environment
 to a [`Sys UInt32` computation](Sys/Core.lean). Each observation budget
@@ -917,7 +947,7 @@ needs source proofs, verified lowering for any new operations and native
 tests against an independent model.
 
 - [x] Compute with signed and unsigned integers through 64 bits. Exercise widening, narrowing and signed shifts in [MulHigh](Example/MulHigh.lean) and [Q15](Example/Q15.lean).
-- [ ] Store these integers in derived records and arrays. Check round trips, boundaries and preservation of neighboring fields.
+- [x] Store these integers in [derived records and arrays](#record-and-array-storage). Check round trips, boundaries and preservation of neighboring fields.
 - [ ] Generalize checked quotient and remainder beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
 - [ ] Extend the stream interface to file input and output with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
 - [ ] Build a multi-module file processing tool with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
@@ -1339,6 +1369,21 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Integer storage and indexed arrays
+
+- `lake build`, `lake test`, 14 standalone programs, 73 native Sys groups
+  and 20 MLIR groups passed. The array contracts, `load_after_store` and
+  the sample reader use only `propext`, `Classical.choice` and `Quot.sound`.
+- [Source tests](Sys/StoredTests.lean) check signed padding, mixed-width
+  and optional records, zero-sized values, the last complete element and
+  an index whose unchecked word offset would wrap to zero.
+- [Native checks](check.py) compile separate sample readers and writers for
+  both index widths. The tests compare every word after nonsequential writes,
+  including sentinels around the array, then check channel filtering and
+  signed corrections against Python arithmetic.
+- [Undelta tests](Example/check.py) exercise wraparound, empty input, a
+  stream larger than the scratch buffer and separate writes to an open pipe.
 
 ### Machine integer checks
 

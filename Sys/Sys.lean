@@ -14,7 +14,7 @@ public import Sys.Specialize
 public import Sys.Fusion
 public import Sys.MatrixSIMD
 public import Sys.ByteAccess
-public import Sys.Stored
+public import Sys.StoredArray
 public import Sys.Automation
 public import Sys.Borrow
 public import Sys.LoanAutomation

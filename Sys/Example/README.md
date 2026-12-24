@@ -23,6 +23,8 @@ printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
 # HI, SYS!
 printf 'aaabbccca' | ./Sys/Example/run Squeeze
 # abca
+printf '\144\001\376' | ./Sys/Example/run Undelta
+# dec
 ./Sys/Example/run PrefixSum 3 1 4 1 5
 # 3 4 8 9 14
 printf 'hello\nthere' | ./Sys/Example/run FirstLine
@@ -61,6 +63,7 @@ binary directly requires neither Lean nor MLIR.
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |
 | [Upper.lean](Upper.lean) | Converts ASCII lowercase letters to uppercase and copies all other bytes unchanged. Accepts one argument or stdin. Adds no newline. |
 | [Squeeze.lean](Squeeze.lean) | Keeps one byte per run of equal bytes. Preserves state across input chunks, including runs of NUL bytes. |
+| [Undelta.lean](Undelta.lean) | Decodes successive byte differences by adding each one to the preceding result modulo 256. Starts at zero and retains the result across reads. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |
 
 Numeric inputs are decimal integers from 0 through 4294967295. For an

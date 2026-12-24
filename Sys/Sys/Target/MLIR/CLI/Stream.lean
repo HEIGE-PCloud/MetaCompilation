@@ -14,6 +14,7 @@ open MetaCompilation.Runtime MLIR
 namespace Sys.Target.MLIR.CLI
 
 private def constants : {a : Ty} → WordLayout a → Value a → List Nat
+  | _, .integer _ _, x => [x.toNat]
   | _, .word, x => [x.toNat]
   | _, .flag, x => [if x then 1 else 0]
   | _, .unit, _ => [0]
@@ -150,8 +151,7 @@ public theorem stream_refines {σ : Type} [Representation σ] (f : Stream.Step �
 /-- Compile a stateful binary filter. Only states with handle-free
 representations can be kept between calls on the scratch buffer. -/
 public def stream {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
-    (layout : WordLayout (reprTy σ) := by
-      repeat' first | exact .word | exact .flag | exact .unit | apply WordLayout.pair) : String :=
+    (layout : WordLayout (reprTy σ) := by sys_word_layout) : String :=
   let compiled := compile .p64 (Stream.spec step Policy.unrestricted).certify
   SSA.emitModule .p64 (compiled.target.emitDefs "sys_stream" ++ Runtime.common ++
     driver layout (Representation.pack initial))

@@ -84,6 +84,20 @@ def stream_errors(binary):
             raise AssertionError((binary.name, "output error", result.returncode))
 
 
+def check_undelta(binary):
+    live_pipe(binary, [(bytes([255, 2]), bytes([255, 1])), (bytes([254]), bytes([255]))])
+    for source in (b"", b"\x00", bytes([100, 1, 254]), bytes(range(256)) * 65 + b"end"):
+        total = 0
+        expected = bytearray()
+        for delta in source:
+            total = (total + delta) % 256
+            expected.append(total)
+        result = subprocess.check_output([binary], input=source, timeout=10)
+        if result != expected:
+            raise AssertionError(("Undelta", len(source), result[:20]))
+    reject(binary, "one", "two")
+
+
 def check_squeeze(binary):
     def squeezed(data):
         return bytes(k for k, _ in groupby(data))
@@ -219,6 +233,8 @@ def main():
     check_upper(build("Upper"))
     print("Upper passed")
 
+    check_undelta(build("Undelta"))
+    print("Undelta passed")
     check_squeeze(build("Squeeze"))
     print("Squeeze passed")
 

@@ -1,4 +1,5 @@
 module
+public import Sys.IntCodec
 public import Sys.Storage
 public import Sys.Syntax
 public import Sys.Safety
@@ -12,6 +13,7 @@ open Sys.Storage
 @[expose] public section
 
 inductive WordLayout : Ty → Type where
+  | integer (k : IntKind) (words : WordLayout k.codec.shape) : WordLayout (.int k)
   | word : WordLayout .u32
   | flag : WordLayout .bool
   | unit : WordLayout .unit
@@ -19,17 +21,22 @@ inductive WordLayout : Ty → Type where
 
 namespace WordLayout
 
+macro "sys_word_layout" : tactic =>
+  `(tactic| repeat' first | exact .word | exact .flag | exact .unit
+                           | apply WordLayout.pair | apply WordLayout.integer)
+
 def ofType (α : Type) [Representation α]
-    (layout : WordLayout (reprTy α) := by
-      repeat' first | exact .word | exact .flag | exact .unit | apply WordLayout.pair) :=
+    (layout : WordLayout (reprTy α) := by sys_word_layout) :=
   layout
 
 def width : WordLayout t → Nat
+  | .integer _ words => words.width
   | .word | .flag => 1
   | .unit => 0
   | .pair l r => l.width + r.width
 
 def Encoded : WordLayout t → Value t → Cells → Nat → Prop
+  | .integer k words, x, f, i => words.Encoded (k.codec.encode x) f i
   | .word, x, f, i => f i = some x.toBitVec
   | .flag, x, f, i => f i = some (if x then 1 else 0)
   | .unit, _, _, _ => True
@@ -44,6 +51,7 @@ def Outside (f g : Cells) (start width : Nat) :=
 theorem Encoded.stable {l : WordLayout t} {x : Value t} (ok : l.Encoded x f i)
     (same : ∀ j, i ≤ j → j < i + l.width → g j = f j) : l.Encoded x g i := by
   induction l generalizing i with
+  | integer _ _ ih => exact ih ok same
   | word | flag => exact (same i (by omega) (by simp [width])).trans ok
   | unit => trivial
   | pair l r left right =>
@@ -61,6 +69,9 @@ theorem advance_exact {s : Slice} {i : UInt32} (bound : i.toNat + n ≤ s.size.t
     Nat.mod_eq_of_lt (by omega)]
 
 def load : WordLayout t → Program [.slice, .u32] t
+  | .integer k words =>
+    .bind (.call words.load (.cons .here (.cons (.there .here) .nil)))
+      (.ret (k.codec.join (.var .here)))
   | .word => sys% (s : Slice, i : UInt32) do get s i
   | .unit => sys% (s : Slice, i : UInt32) do return ()
   | .flag => sys% (s : Slice, i : UInt32) do
@@ -77,6 +88,9 @@ def load : WordLayout t → Program [.slice, .u32] t
       return (x, y)
 
 def store : WordLayout t → Program [.slice, .u32, t] .unit
+  | .integer k words =>
+    .bind (.ret (k.codec.split (.var (.there (.there .here)))))
+      (.call words.store (.cons (.there .here) (.cons (.there (.there .here)) (.cons .here .nil))))
   | .word => sys% (s : Slice, i : UInt32, x : UInt32) do set s i x
   | .unit => sys% (s : Slice, i : UInt32, x : Unit) do return ()
   | .flag => sys% (s : Slice, i : UInt32, x : Bool) do
