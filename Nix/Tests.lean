@@ -1,6 +1,7 @@
 module
 
 import all Init.Data.List.SplitOn.Basic
+import MLIR.Tests
 import Nix
 import Nixpkgs
 

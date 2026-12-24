@@ -8,7 +8,7 @@ For the same reason a mathematician introduces a definition halfway through a pr
 
 MetaCompilation is a research project in Lean 4 about giving people and agents that freedom. Its premise is that **the abstractions we use to reason about a program and the bits we want the machine to execute are independent design choices.**
 
-The goal is a library of reusable parts for building languages, compilers, and proofs of their correctness. The first working application is a [frontend for the Nix store](Nix/README.md). The systems language, GPU compiler, and agent experiments below are research directions.
+The goal is a library of reusable parts for building languages, compilers, and proofs of their correctness. The first working application is a [frontend for the Nix store](Nix/README.md). A second library embeds a [small fragment of MLIR](MLIR/README.md) in Lean and requires a safety proof to emit a function. The higher-level systems language, GPU compiler, and agent experiments below are research directions.
 
 ## What does a path mean?
 
@@ -88,6 +88,8 @@ MLIR
 Machine code
 ```
 
+The [MLIR examples](MLIR/MLIR/Examples.lean) start with a smaller question. When can we free one buffer and still read another? Both arguments can have type `memref<1xi32>`. The proof uses distinct allocation IDs to show that freeing the first leaves the second intact. A [counterexample](MLIR/MLIR/Tests.lean) passes the same allocation twice.
+
 A proof about MLIR ends at MLIR. To make a claim about the executable, we need to verify the remaining transformations, independently validate the final artifact, or explicitly trust the downstream tools. The same question arises when a Lean definition computes a list of bytes and an external process writes a file.
 
 We want to support both proofs about **every input to a compiler** and evidence about **one particular output**. The latter lets an untrusted optimizer use any search strategy it likes, provided we can independently check its result.
@@ -121,10 +123,11 @@ Run these commands from the repository root with the [pinned Lean toolchain](lea
 ```sh
 lake build Nix
 lake build Nixpkgs
+lake build MLIR
 lake build
 lake test
 ```
 
-The first two commands build the [Nix eDSL](Nix/Nix.lean) and the [Nixpkgs package set](Nix/Nixpkgs.lean) separately. The last two build the full frontend and run tests without a Nix daemon.
+The first three commands build the [Nix eDSL](Nix/Nix.lean), [Nixpkgs package set](Nix/Nixpkgs.lean), and [MLIR eDSL](MLIR/MLIR.lean) independently. The last two build the default targets and run tests without a Nix daemon. Run `lake exe mlirExample` to print the guarded load as MLIR.
 
 To [select and customize packages in Lean](Nix/README.md#use-the-package-set), use the package set API. For an end-to-end example, read the [GNU Hello package definition](Nix/Nixpkgs/Hello.lean) and follow the [Nix build instructions](Nix/README.md). Lean constructs the fetch and build recipes directly. Nix computes the store paths, writes the `.drv` files, and runs the build. The current proofs cover specific properties of plans, dependency tracking, and local validation. JSON encoding and build execution remain outside those proofs.

@@ -7,6 +7,9 @@ package MetaCompilation where version := v!"0.1.0"
 @[default_target] lean_lib MetaCompilation where
   roots := #[`MetaCompilation.Program]
 
+@[default_target] lean_lib MLIR where
+  srcDir := "MLIR"
+
 @[default_target] lean_lib Nix where
   srcDir := "Nix"
 
@@ -93,3 +96,7 @@ lean_exe specializedSynthetic where
   srcDir := "Nix"
   root := `SpecializedSynthetic
   moreLinkObjs := #[benchNativeO]
+
+lean_exe mlirExample where
+  srcDir := "MLIR"
+  root := `EmitExample
