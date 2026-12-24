@@ -20,7 +20,7 @@ theorem alias_rel (ρ : Env Γ) (e : Expr Γ a) :
   intro t v w eq
   cases v <;> cases eq <;> rfl
 
-def prune : Program Γ a → Program Γ a
+def prune : Program Γ a δ → Program Γ a δ
   | .bind (.ret e) next =>
     match next.remap (alias e) with
     | some smaller => smaller
@@ -32,7 +32,7 @@ def prune : Program Γ a → Program Γ a
   | .fold (.const 0) init _ => .ret init
   | x => x
 
-theorem prune_denote (x : Program Γ a) (ρ : Env Γ) : x.prune.denote ρ = x.denote ρ := by
+theorem prune_denote {self : RecMeaning δ} (x : Program Γ a δ) (ρ : Env Γ) : x.prune.denote ρ self = x.denote ρ self := by
   unfold prune
   split
   · split
@@ -48,7 +48,7 @@ theorem prune_denote (x : Program Γ a) (ρ : Env Γ) : x.prune.denote ρ = x.de
   · rfl
   · rfl
 
-theorem prune_supported (x : Program Γ a) (h : x.Supported p t) : x.prune.Supported p t := by
+theorem prune_supported (x : Program Γ a δ) (h : x.Supported p t) : x.prune.Supported p t := by
   unfold prune
   split
   · split

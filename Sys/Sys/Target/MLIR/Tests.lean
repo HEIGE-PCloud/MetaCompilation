@@ -8,6 +8,7 @@ import Sys.LinkExample
 import Sys.Validate
 import all Sys.CoreTests
 import all Sys.FlowTests
+import all Sys.RecursionTests
 import all Sys.FallibleTests
 import all Sys.DataTests
 import all Sys.ArrayTests
@@ -23,6 +24,25 @@ example := Sys.Target.MLIR.compile .p32 selectSpec.certify
 example := Sys.Target.MLIR.compile .p64 selectSpec.certify
 
 private def initial (h : Heap) := World.ofHandler Policy.reliable.fallback h []
+
+example := compileOptimized .p32 RecursionTests.treeSpec.certify optimize
+example := compileOptimized .p64 RecursionTests.treeSpec.certify optimize
+
+example : (RecursionTests.tree.function .p32).eval ᵖ[2] (initial #[]) =
+    .ok (ᵖ[4], initial #[]) := rfl
+example : (RecursionTests.tree.function .p64).eval ᵖ[3] (initial #[]) =
+    .error .assertionFailed := rfl
+
+-- Changing only the bound leaves assembly identical, even at a depth at
+-- which unfolding the call tree would be impractical.
+private def rendered (depth : Nat) : String :=
+  let body : Program [.u32] .u32 (some ([.u32], .u32)) :=
+    .branch (.eq (.var .here) (.const 0)) (.ret (.const 1))
+      (.bind (.ret (.sub (.var .here) (.const 1))) (.selfCall (.cons .here .nil)))
+  let (entry, state) := (((Program.recFun depth body).function .p64).render "f" false).run {}
+  String.join state.functions ++ entry
+
+#guard rendered 3 == rendered 1000000
 
 example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] (initial #[]) =
     .ok (ᵖ[7], (initial #[])) := rfl

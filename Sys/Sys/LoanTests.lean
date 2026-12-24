@@ -229,4 +229,21 @@ def secondField := sys% () do
 #guard conflict firstField == .conflict 2 4
 #guard conflict secondField == .clear
 
+-- A write made by a deeper frame can invalidate a loan held by its caller.
+def overwrite := sys% (s : Slice, n : UInt32) recursion_depth 2 : Unit do
+  if n == 0 then
+    set s 0 7
+  else
+    recur s (n - 1)
+
+def acrossFrames := sys% () do
+  let s ← allocSlice 1
+  set s 0 2
+  let w ← borrow s 0 1
+  let n := 1
+  call overwrite s n
+  peek w 0
+
+#guard conflict acrossFrames == .conflict 1 2
+
 end Sys.Loan.Tests

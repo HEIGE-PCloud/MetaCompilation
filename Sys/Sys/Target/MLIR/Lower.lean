@@ -279,40 +279,48 @@ def Foreign.op (f : Foreign) : SSA.Op t [word, word] [word] 0 World where
     return "func.call @" ++ f.symbol ++ "(" ++ x ++ ", " ++ y ++ ") : (i32, i32) -> i32"
 
 /-- Translate the same termination witness as the interpreter uses. -/
-def LoopGuard.lower {a : Ty} {body : Program (.u32 :: a :: Γ) a} :
+def LoopGuard.lower {a : Ty} {body : Program (.u32 :: a :: Γ) a δ} :
     LoopGuard body → Range.Stop a.lower
   | .never => .never
   | .first => .first
 
-theorem LoopGuard.lower_test {a : Ty} {body : Program (.u32 :: a :: Γ) a}
+theorem LoopGuard.lower_test {a : Ty} {body : Program (.u32 :: a :: Γ) a δ}
     (guard : LoopGuard body) (x : Value a) :
     guard.lower.test (t := t) (encode t (a := a) x) = guard.test x := by
   cases guard with
   | never => rfl
   | first => cases x with | mk flag _ => cases flag <;> rfl
 
-abbrev Program.stop (body : Program (.u32 :: a :: Γ) a) := body.loopGuard.lower
+abbrev Program.stop (body : Program (.u32 :: a :: Γ) a δ) := body.loopGuard.lower
 
-def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) :
+abbrev RecOp (t : Target) (Γ : List Ty) (a : Ty) :=
+  SSA.Op t (Γ.map Ty.lower) [a.lower] 0 World
+
+def Program.lower (code : Program Γ a δ) (env : Locals Γ Δ) (k : Cont t Δ a O)
+    (self : RecSlot (RecOp t) δ := by exact ()) :
     SSA.Block t Δ O World :=
   match code with
   | .ret x => x.lower env k
   | .bind action body =>
-    action.lower env fun σ x =>
-      body.lower (Locals.push (env.rename σ) x) fun τ y => k (fun i => τ (σ i)) y
+    action.lower env (fun σ x =>
+      body.lower (Locals.push (env.rename σ) x) (fun τ y => k (fun i => τ (σ i)) y) self) self
   | .call callee args =>
     .letE (Func.single (callee.lower arguments yieldValue)).call (args.lower env)
       (k there here)
+  | .selfCall args => .letE self (args.lower env) (k there here)
+  | .recursive depth body args =>
+    .letE (SSA.recursiveCall depth (fun op => Func.single (body.lower arguments yieldValue op)))
+      (args.lower env) (k there here)
   | .fold count init body => count.lower env fun σ n =>
     init.lower (env.rename σ) fun τ x =>
       Range.loop body.stop (τ n) x
-        (body.lower (Locals.iter (Locals.rename (env.rename σ) τ)) yieldValue)
+        (body.lower (Locals.iter (Locals.rename (env.rename σ) τ)) yieldValue self)
         (k (fun v => there (there (there (there (τ (σ v)))))) here)
   | .switch tag left right => (Expr.eq tag (.const 0)).lower env fun σ v =>
-    .ifE v (left.lower (env.rename σ) yieldValue) (right.lower (env.rename σ) yieldValue)
+    .ifE v (left.lower (env.rename σ) yieldValue self) (right.lower (env.rename σ) yieldValue self)
       (k (fun i => there (σ i)) here)
   | .branch test yes no => test.lower env fun σ v =>
-    .ifE v (yes.lower (env.rename σ) yieldValue) (no.lower (env.rename σ) yieldValue)
+    .ifE v (yes.lower (env.rename σ) yieldValue self) (no.lower (env.rename σ) yieldValue self)
       (k (fun i => there (σ i)) here)
   | .length s => s.lower env fun σ v =>
     .letE (Arith.index 0) ᵖ[] <|
@@ -355,7 +363,7 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
   | .attempt n yes no => n.lower env fun σ v =>
     let outer : Locals Γ (flag :: MemRef.vector :: _) := Locals.rename (env.rename σ) (fun i => there (there i))
     .letE tryAllocOp ᵖ[v] <|
-    .ifE here (yes.lower (Locals.push outer (there here)) yieldValue) (no.lower outer yieldValue)
+    .ifE here (yes.lower (Locals.push outer (there here)) yieldValue self) (no.lower outer yieldValue self)
       (k (fun i => there (there (there (σ i)))) here)
   | .allocSlice n => n.lower env fun σ v =>
     .letE Arith.toIndex ᵖ[v] <|

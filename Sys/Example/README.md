@@ -9,6 +9,8 @@ From the repository root, compile and run one file at a time.
 # 21
 ./Sys/Example/run Power 3 10
 # 59049
+./Sys/Example/run Binomial 20 10
+# 184756
 ./Sys/Example/run Reserve 4096 64
 # 4096 when the first allocation succeeds
 ./Sys/Example/run WordCount "one  two three"
@@ -41,6 +43,9 @@ binary directly requires neither Lean nor MLIR.
 | --- | --- |
 | [Pages.lean](Pages.lean) | Takes a byte count and page size. Rounds up without overflowing. Returns zero for a zero page size or empty input. |
 | [Gcd.lean](Gcd.lean) | Computes the greatest common divisor of two unsigned words in a verified decreasing while loop. |
+| [Power.lean](Power.lean) | Raises a base to an exponent by repeated squaring with decreasing tail calls. Wraps modulo 2^32. |
+| [Binomial.lean](Binomial.lean) | Computes a binomial coefficient by two recursive calls per step. Returns zero for rows above 20 or columns past the row. |
+| [Reserve.lean](Reserve.lean) | Tries a preferred allocation size and a fallback. Returns the successful size or zero if both fail. |
 | [FirstLine.lean](FirstLine.lean) | Returns the byte index of the first line feed or the full length. The loop exits on a match. |
 | [Decimal.lean](Decimal.lean) | Parses a decimal prefix from an argument or stdin. Skips underscores, stops on other non-digits and wraps modulo 2^32. |
 | [WordCount.lean](WordCount.lean) | Takes one quoted text argument or reads stdin to EOF. Counts runs of bytes greater than ASCII space. This is a byte rule, so Unicode whitespace above ASCII space stays inside a word. |

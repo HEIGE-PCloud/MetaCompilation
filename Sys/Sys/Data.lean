@@ -22,17 +22,17 @@ def Expr.someE (x : Expr Γ a) : Expr Γ (.prod .u32 a) :=
   .pair (.const 1) x
 
 /-- Keep pattern arity in the type even when the body ignores its binders. -/
-structure Arm (Γ : List Ty) (t : Ty) (arity : Nat) where
-  body : Program Γ t
+structure Arm (Γ : List Ty) (t : Ty) (arity : Nat) (scope : RecScope := none) where
+  body : Program Γ t scope
 
-def Arm.binders (n : Nat) (p : Program Γ t) : Arm Γ t n := ⟨p⟩
+def Arm.binders (n : Nat) (p : Program Γ t δ) : Arm Γ t n δ := ⟨p⟩
 
-def Program.matchOption (e : Expr Γ (.prod .u32 a)) (no : Program Γ t)
-    (yes : Program (a :: Γ) t) : Program Γ t :=
+def Program.matchOption (e : Expr Γ (.prod .u32 a)) (no : Program Γ t δ)
+    (yes : Program (a :: Γ) t δ) : Program Γ t δ :=
   .switch (.fst e) no (.bind (.ret (.snd e)) yes)
 
-def Program.matchSum (e : Expr Γ (.prod .u32 (.prod a b))) (l : Program (a :: Γ) t)
-    (r : Program (b :: Γ) t) : Program Γ t :=
+def Program.matchSum (e : Expr Γ (.prod .u32 (.prod a b))) (l : Program (a :: Γ) t δ)
+    (r : Program (b :: Γ) t δ) : Program Γ t δ :=
   .switch (.fst e) (.bind (.ret (.fst (.snd e))) l) (.bind (.ret (.snd (.snd e))) r)
 
 variable {α β : Type} (u : Representation α) (v : Representation β)

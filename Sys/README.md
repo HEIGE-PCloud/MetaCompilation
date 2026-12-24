@@ -50,7 +50,7 @@ milestones live in [the MLIR roadmap](../MLIR/README.md#roadmap).
 
 **M0–M12 implemented.** The four Phase 8 experiments cover specific programs.
 Phase 7 remains deferred. The current Sys compiler supports finite programs
-with bounded loops and decreasing tail calls. See [the language](#the-sys-language) for its scope.
+with bounded loops, decreasing tail calls and bounded self-recursion. See [the language](#the-sys-language) for its scope.
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
@@ -61,6 +61,7 @@ invocation. The [typed CLI](Sys/Target/MLIR/CLI.lean) adds a trusted native MLIR
 ```sh
 ./Sys/Example/run Pages 4097 4096
 ./Sys/Example/run Gcd 1071 462
+./Sys/Example/run Binomial 20 10
 ./Sys/Example/run WordCount "one  two three"
 ./Sys/Example/run PrefixSum 3 1 4 1 5
 ./Sys/Example/run Decimal "1_024KiB"
@@ -94,7 +95,7 @@ The macro only looks up source variables and recognizes these forms.
 | Expressions | Variables, 32-bit unsigned literals, `()`, parentheses, booleans, wrapping `+`, `-`, `*`, unsigned `<`, word equality `==`, bitwise `&&&`, `|||`, `^^^`, shifts `<<<` and `>>>` with counts modulo 32 |
 | Statements | `let x := e`, `let x ← action`, sequenced actions, `assert test`, `if ... then ... else ...`, final action or `return e` |
 | Locals and iteration | `let mut x := e`, `x := e`, `x ← action`, `for i in [:n]`, `for x in s`, `while test decreasing measure do`, `break`, `continue`, one-sided `if` and early returns |
-| Calls | `call f x y`, `x.f y`, `foreign decl x y` |
+| Calls | `call f x y`, `x.f y`, `foreign decl x y`, `return recur x y` with `decreasing`, `let z ← recur x y` with `recursion_depth` |
 | Actions | `alloc`, `read p`, `write p x`, `free p`, `allocSlice n`, `release s`, `length s`, `get s i`, `set s i x`, `checkedDiv x y`, `checkedRem x y`, `atomicOr s i x`, `atomicSwap s i x`, `dot4 a i b j`, `call f x y`, `fold n init fun i acc => do ...` |
 | Borrows | `borrow s start count`, `borrowMut s start count`, `narrow w start count`, `reborrow w start count`, `width w`, `peek w i`, `poke w i x` |
 
@@ -117,8 +118,9 @@ Use `call` with a typed Sys program and named arguments. Bind computed
 arguments to locals first. A [contract](Sys/Safety.lean) takes the
 incoming history, environment and heap. Its postcondition can say which
 memory is unchanged. [The caller proof for twice](Sys/Examples.lean)
-uses `incrementSpec.use` twice without unfolding the callee. Calls currently
-form an acyclic graph. The printer emits a private function per call site.
+uses `incrementSpec.use` twice without unfolding the callee. Ordinary calls
+form an acyclic graph. A [recursive function](#bounded-self-recursion) can
+also invoke itself.
 
 A fold runs over the half-open range from zero to a `UInt32` count.
 The body returns the next carried value. For example, the shared Sys
@@ -243,7 +245,46 @@ base case. Even the maximum word needs no extra bit for the loop count.
 Failure to decrease or to finish within the bound causes an assertion fault,
 so a certified program must rule out both. The MLIR target uses the existing
 early-exit loop with constant call depth. The result needs a `LoopSlot`
-for the inactive answer. Non-tail and mutual recursion remain open.
+for the inactive answer.
+
+### Bounded self-recursion
+
+Use `recursion_depth` with a natural number literal and the result type when
+a caller needs to do work after a recursive call. For example, the two
+recursive results in [Binomial](Example/Binomial.lean) are added together.
+
+```lean
+def choose := sys% (n : UInt32, k : UInt32) recursion_depth 21 : UInt32 do
+  if k == 0 then return 1
+  if n == 0 then return 0
+  let left ← recur (n - 1) (k - 1)
+  let right ← recur (n - 1) k
+  return left + right
+```
+
+The depth counts simultaneously active invocations of this function, including
+the entry. Both children get the same remaining depth. They execute in order
+and the second sees the heap and request history left by the first. Exhaustion
+is an assertion fault, so certification must rule it out. The example checks
+`n ≤ 20` before calling `choose`. A path from row 20 down to row 0 fits
+exactly 21 frames.
+
+The [source rule](Sys/Recursion.lean) `Program.recFun_correct` takes a natural
+rank over arguments, heap and history. Show that the precondition bounds
+the rank strictly below the declared depth, then prove one invocation with
+the contract available on smaller inputs. After `sys_wp`, `sys_recur ih`
+uses this hypothesis, tries `grind` on the decrease and precondition, and
+leaves the continuation and any remaining conditions as Lean goals.
+The typed scope checks the arguments and result of each `recur`. Ordinary
+functions cannot capture the caller's recursive reference. Mutual recursion
+is still unsupported.
+
+The [compiler proof](Sys/Target/MLIR/Compile.lean) relates recursive calls by
+induction on available depth. Each recursive definition emits one private
+MLIR function per ordinary call site. Calls inside the definition refer to
+that same symbol. The native program carries no depth counter. The model
+bounds frames, and the platform must provide sufficient native stack space.
+Use [tail recursion](#tail-recursion) when a constant stack is important.
 
 ### Methods and foreign calls
 
@@ -895,6 +936,7 @@ compilation guarantees.
 ### Phase 5 — Systems programming eDSL
 
 - [x] Support [recoverable allocation](#recovering-from-allocation-failure) with `tryAlloc`, including native null checks and target size limits.
+- [x] Verify [bounded self-recursion](#bounded-self-recursion), including multiple calls per frame, loan tracking, optimization and recursive MLIR calls.
 - [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
@@ -1190,6 +1232,26 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Bounded self-recursion
+
+- [Source tests](Sys/RecursionTests.lean) check sibling calls, exhaustion,
+  optimized execution, writes during unwinding and ill-typed calls. A Lean
+  proof refutes safety for a recursive call with no progress. The [loan
+  tests](Sys/LoanTests.lean) catch a descendant writing through the owner
+  while an ancestor holds a live shared window.
+- [Target tests](Sys/Target/MLIR/Tests.lean) compile an optimized certificate
+  for both index widths and check identical emitted text at depths 3 and
+  1,000,000. [Standalone SSA tests](../MLIR/MLIR/SSA/Tests.lean) also check
+  a recursive function with two results.
+- The [native example harness](Example/check.py) checks that Binomial has
+  one recursive definition and three call sites, then compares 529 input
+  pairs against Python's `math.comb` and the guard on rows above 20.
+- `lake build`, `lake test`, all nine standalone programs, 71 native Sys
+  groups and 20 MLIR groups passed.
+- `#print axioms` for the Binomial contract, `Program.recFun_correct`,
+  `Program.lower_correct` and `compile` reported only `propext`,
+  `Classical.choice` and `Quot.sound`.
 
 ### Fallible allocation and event histories
 

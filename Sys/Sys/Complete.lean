@@ -63,7 +63,7 @@ theorem Program.triple_of_eval (code : Program Γ t) (ρ : Env Γ) (h : Heap) (Q
     cases result with
     | none => trivial
     | some out =>
-      have later := run_mono (x := code.denote ρ) (handler := handler) (h := h) (n := n) e m
+      have later := run_mono (x := code.denote ρ ()) (handler := handler) (h := h) (n := n) e m
       rw [Nat.add_comm, run_mono done n] at later
       change (hist, some (Except.ok (x, after))) = (events, some out) at later
       cases later

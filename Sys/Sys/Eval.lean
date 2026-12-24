@@ -24,16 +24,16 @@ def evalFold (body : Nat → α → Heap → History → Result α) :
 
 /-- A syntactic witness that a stopped body can only return its incoming
 state. The evaluator, loan analysis and compiler share this one test. -/
-inductive LoopGuard : {a : Ty} → Program (.u32 :: a :: Γ) a → Type where
-  | never {a : Ty} {body : Program (.u32 :: a :: Γ) a} : LoopGuard body
-  | first {b : Ty} {rest : Program (.u32 :: .prod .bool b :: Γ) (.prod .bool b)} :
+inductive LoopGuard : {a : Ty} → Program (.u32 :: a :: Γ) a δ → Type where
+  | never {a : Ty} {body : Program (.u32 :: a :: Γ) a δ} : LoopGuard body
+  | first {b : Ty} {rest : Program (.u32 :: .prod .bool b :: Γ) (.prod .bool b) δ} :
     LoopGuard (.branch (.fst (.var (.there .here))) (.ret (.var (.there .here))) rest)
 
-def Program.loopGuard : {a : Ty} → (body : Program (.u32 :: a :: Γ) a) → LoopGuard body
+def Program.loopGuard : {a : Ty} → (body : Program (.u32 :: a :: Γ) a δ) → LoopGuard body
   | .prod .bool _, .branch (.fst (.var (.there .here))) (.ret (.var (.there .here))) _ => .first
   | _, _ => .never
 
-def LoopGuard.test {a : Ty} {body : Program (.u32 :: a :: Γ) a} :
+def LoopGuard.test {a : Ty} {body : Program (.u32 :: a :: Γ) a δ} :
     LoopGuard body → Value a → Bool
   | .never, _ => false
   | .first, x => x.1
@@ -45,20 +45,31 @@ def evalUntil (stop : α → Bool) (body : Nat → α → Heap → History → R
     if stop x then (hist, .ok (x, h))
     else Result.bind (body i x h hist) (evalUntil stop body n (i + 1))
 
-def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hist : History) :
-    Program Γ t → Result (Value t)
+abbrev RecRun (Γ : List Ty) (a : Ty) := Env Γ → Heap → History → Result (Value a)
+abbrev RecEval := RecSlot RecRun
+
+def recursiveEval (step : RecRun Γ a → RecRun Γ a) :=
+  descend (fun _ _ hist => (hist, .error .assertionFailed)) step
+
+def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hist : History)
+    (code : Program Γ t δ) (self : RecEval δ := by exact ()) : Result (Value t) :=
+  match code with
   | .ret x => (hist, .ok (x.eval ρ, h))
-  | .bind a b => Result.bind (a.eval handler ρ h hist) fun x h' hist' =>
-    b.eval handler (Env.push ρ x) h' hist'
+  | .bind a b => Result.bind (a.eval handler ρ h hist self) fun x h' hist' =>
+    b.eval handler (Env.push ρ x) h' hist' self
   | .call callee args => callee.eval handler (args.eval ρ) h hist
+  | .selfCall args => self (args.eval ρ) h hist
+  | .recursive depth body args =>
+    recursiveEval (fun call env heap events => body.eval handler env heap events call)
+      depth (args.eval ρ) h hist
   | .fold count init body =>
-    evalUntil body.loopGuard.test (fun i x h' hist' => body.eval handler (Env.iter ρ i x) h' hist')
+    evalUntil body.loopGuard.test (fun i x h' hist' => body.eval handler (Env.iter ρ i x) h' hist' self)
       (count.eval ρ).toNat 0 (init.eval ρ) h hist
   | .switch tag left right =>
-    if tag.eval ρ = 0 then left.eval handler ρ h hist else
-    if tag.eval ρ = 1 then right.eval handler ρ h hist else (hist, .error .invalidTag)
+    if tag.eval ρ = 0 then left.eval handler ρ h hist self else
+    if tag.eval ρ = 1 then right.eval handler ρ h hist self else (hist, .error .invalidTag)
   | .branch test yes no =>
-    if test.eval ρ then yes.eval handler ρ h hist else no.eval handler ρ h hist
+    if test.eval ρ then yes.eval handler ρ h hist self else no.eval handler ρ h hist self
   | .length s => (hist, (s.eval ρ).length h)
   | .get s i => Result.bind (hist, (s.eval ρ).load (i.eval ρ) h) fun x h' hist' =>
     (hist', .ok (UInt32.ofBitVec x, h'))
@@ -80,8 +91,8 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
     let events := ⟨.allocate count, r⟩ :: hist
     if r then
       yes.eval handler (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩)
-        (h.push (some ⟨count, true, fun _ => none⟩)) events
-    else no.eval handler ρ h events
+        (h.push (some ⟨count, true, fun _ => none⟩)) events self
+    else no.eval handler ρ h events self
   | .allocSlice n =>
     let count := n.eval ρ
     let r := (handler hist (.allocate count)).val
@@ -103,10 +114,10 @@ def Program.eval {p : Policy} (handler : p.Handler) (ρ : Env Γ) (h : Heap) (hi
   | .checkedDiv x y => (hist, if y.eval ρ = 0 then .error .divisionByZero
     else .ok (x.eval ρ / y.eval ρ, h))
 
-theorem LoopGuard.inert {a : Ty} {body : Program (.u32 :: a :: Γ) a}
+theorem LoopGuard.inert {a : Ty} {body : Program (.u32 :: a :: Γ) a δ}
     (guard : LoopGuard body) (x : Value a) (stopped : guard.test x = true)
-    {p : Policy} (handler : p.Handler) (ρ : Env Γ) (i : Nat) (h : Heap) (hist : History) :
-    body.eval handler (Env.iter ρ i x) h hist = (hist, .ok (x, h)) := by
+    {p : Policy} (handler : p.Handler) (ρ : Env Γ) (i : Nat) (h : Heap) (hist : History) (self : RecEval δ) :
+    body.eval handler (Env.iter ρ i x) h hist self = (hist, .ok (x, h)) := by
   cases guard with
   | never => contradiction
   | first =>
@@ -190,31 +201,48 @@ theorem run {x : Sys α} {out : Result α} (fin : Finishes handler x h [] out) :
 
 end Finishes
 
-theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler)
+theorem Program.finishesWith (code : Program Γ t δ) {p : Policy} (handler : p.Handler)
+    {semantic : RecMeaning δ} {exec : RecEval δ}
+    (agrees : RecRel (F := fun Γ a => Env Γ → Sys (Value a)) (G := RecRun)
+      (fun _ _ f g => ∀ ρ h hist, Finishes handler (f ρ) h hist (g ρ h hist)) (δ := δ) semantic exec)
     (ρ : Env Γ) (h : Heap) (hist : History) :
-    Finishes handler (code.denote ρ) h hist (code.eval handler ρ h hist) := by
+    Finishes handler (code.denote ρ semantic) h hist (code.eval handler ρ h hist exec) := by
   induction code generalizing h hist with
   | ret => exact Finishes.pure _
   | bind a b ia ib =>
     rw [denote, eval]
-    exact (ia ρ h hist).bind fun _ _ _ _ => ib _ _ _
-  | call callee args ih => exact ih (args.eval ρ) h hist
+    exact (ia agrees ρ h hist).bind fun _ _ _ _ => ib agrees _ _ _
+  | call callee args ih => exact ih (semantic := ()) (exec := ()) trivial (args.eval ρ) h hist
+  | selfCall args => exact agrees _ _ _
+  | recursive depth body args ih =>
+    rw [denote, eval]
+    suffices ∀ ρ h hist, Finishes handler
+        (recursiveMeaning (fun call env => body.denote env call) depth ρ) h hist
+        (recursiveEval (fun call env heap events => body.eval handler env heap events call)
+          depth ρ h hist) from this _ _ _
+    induction depth with
+    | zero => exact fun _ _ _ => Finishes.atomic (fun _ => .error .assertionFailed)
+    | succ n hyp =>
+      intro env heap events
+      simp only [recursiveMeaning, recursiveEval, descend]
+      apply ih
+      exact hyp
   | fold count init body ih =>
     rw [denote, eval]
-    rw [evalUntil_eq (fun x stop i heap events => body.loopGuard.inert x stop handler ρ i heap events)]
-    exact Finishes.fold (fun i x => ih (Env.iter ρ i x)) _ _ _ _ _
+    rw [evalUntil_eq (fun x stop i heap events => body.loopGuard.inert x stop handler ρ i heap events exec)]
+    exact Finishes.fold (fun i x => ih agrees (Env.iter ρ i x)) _ _ _ _ _
   | switch tag l r il ir =>
     rw [denote, eval]
     split
-    · exact il _ _ _
+    · exact il agrees _ _ _
     split
-    · exact ir _ _ _
+    · exact ir agrees _ _ _
     · exact Finishes.atomic _
   | branch test yes no iy ino =>
     rw [denote, eval]
     split
-    · exact iy _ _ _
-    · exact ino _ _ _
+    · exact iy agrees _ _ _
+    · exact ino agrees _ _ _
   | rmw | dot4 | length | width | borrow | reborrow | poke => exact Finishes.atomic _
   | get | peek =>
     rw [denote, eval]
@@ -250,14 +278,20 @@ theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler
     apply Finishes.request
     split
     · exact (Finishes.atomic _).bind (g := fun base h' hist' =>
-        yes.eval handler (Env.push (t := .slice) ρ ⟨base, count.eval ρ⟩) h' hist') (fun _ _ _ _ => iy _ _ _)
-    · exact ino _ _ _
+        yes.eval handler (Env.push (t := .slice) ρ ⟨base, count.eval ρ⟩) h' hist' exec) (fun _ _ _ _ => iy agrees _ _ _)
+    · exact ino agrees _ _ _
   | allocSlice count =>
     refine ⟨1, fun {β} k n => ?_⟩
     rw [denote, Slice.alloc, bind_assoc, eval]
     change (((if (handler hist (.allocate (count.eval ρ))).val then _ else _) >>= k).observe
       (n + 1) h).run handler _ = _
     cases e : (handler hist (.allocate (count.eval ρ))).val <;> rfl
+
+
+theorem Program.finishes (code : Program Γ t) {p : Policy} (handler : p.Handler)
+    (ρ : Env Γ) (h : Heap) (hist : History) :
+    Finishes handler (code.denote ρ) h hist (code.eval handler ρ h hist) :=
+  code.finishesWith handler (semantic := ()) (exec := ()) trivial ρ h hist
 
 theorem Certified.eval_correct (src : Certified Γ t p P Q) (handler : p.Handler)
     (ρ : Env Γ) (h : Heap) (pre : P ρ h) :

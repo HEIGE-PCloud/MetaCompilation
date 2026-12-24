@@ -69,6 +69,7 @@ private def builders (ind : InductiveVal) (fields : Array (Array Term))
   let ty := mkCIdent ind.name
   let ctx := mkIdent `Γ
   let result := mkIdent `result
+  let scope := mkIdent `scope
   let scrut := mkIdent `scrut
   let mut arms := #[]
   let mut bodies := #[]
@@ -101,7 +102,7 @@ private def builders (ind : InductiveVal) (fields : Array (Array Term))
     let arm := mkIdent (Name.mkSimple ("arm_" ++ ctor.getString!))
     let mut env ← `(reprTy $(payloads[i]!) :: $ctx)
     for t in types do env ← `(reprTy $t :: $env)
-    arms := arms.push (← `(bracketedBinder| ($arm : Arm $env $result $(quote types.size))))
+    arms := arms.push (← `(bracketedBinder| ($arm : Arm $env $result $(quote types.size) $scope)))
     let mut body ← `(Arm.body $arm)
     for j in (Array.range types.size).reverse do
       let mut v ← `(Var.here)
@@ -119,8 +120,8 @@ private def builders (ind : InductiveVal) (fields : Array (Array Term))
     tree ← `(Program.switch $(tests[j]!) $(bodies[j]!) $tree)
   let matchId := mkIdent (`_root_ ++ privateToUserName ind.name ++ `sysMatch)
   elabCommand (← `(
-    @[expose] def $matchId {$ctx : List Ty} {$result : Ty}
-        ($scrut : Sys.Expr $ctx (reprTy $ty)) $arms:bracketedBinder* : Program $ctx $result :=
+    @[expose] def $matchId {$ctx : List Ty} {$result : Ty} {$scope : RecScope}
+        ($scrut : Sys.Expr $ctx (reprTy $ty)) $arms:bracketedBinder* : Program $ctx $result $scope :=
       $tree))
   let run := mkCIdent (ind.name ++ `sysMatch)
   let names := ind.ctors.toArray.map fun c => mkIdent (Name.mkSimple ("arm_" ++ c.getString!))
@@ -134,10 +135,11 @@ private def builders (ind : InductiveVal) (fields : Array (Array Term))
     for t in types, arg in vars do
       env ← `(Env.push (t := reprTy $t) $env (Representation.pack $arg))
     elabCommand (← `(
-      theorem $law {$ctx : List Ty} {$result : Ty} ($ρ : Env $ctx)
+      theorem $law {$ctx : List Ty} {$result : Ty} {$scope : RecScope} ($ρ : Env $ctx)
           ($scrut : Sys.Expr $ctx (reprTy $ty)) $arms:bracketedBinder* $[($vars : $types)]*
-          (h : Sys.Expr.eval $ρ $scrut = Representation.pack ($c $vars*)) :
-          Program.denote $ρ ($run $scrut $names*) = Program.denote $env (Arm.body $arm) := by
+          (h : Sys.Expr.eval $ρ $scrut = Representation.pack ($c $vars*))
+          {self : RecMeaning $scope} :
+          Program.denote $ρ ($run $scrut $names*) self = Program.denote $env (Arm.body $arm) self := by
         simp only [$run:term, Program.denote, Sys.Expr.eval, h, pure_bind] <;> rfl))
 
 private def deriveRepresentation (declNames : Array Name) : CommandElabM Bool := do

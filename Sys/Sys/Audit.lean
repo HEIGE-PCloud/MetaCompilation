@@ -119,10 +119,10 @@ open Loan
 /-- Primitive effects are computed using evaluated operands, so aliases
 of the same underlying allocation are checked against each other. -/
 def Program.effect (ρ : Env Γ) (names : Names Γ) (log : List Loan.Event) :
-    Program Γ t → Value t → State
+    Program Γ t δ → Value t → State
   | .ret e, _ => ⟨names.expr e, log⟩
   | .borrow m _ _ _, w => State.lend log [] w m
-  | @Program.reborrow _ m shared parent _ _, w =>
+  | @Program.reborrow _ m _ shared parent _ _, w =>
     State.lend log (names.expr parent).paths w (if shared then false else m)
   | .dot4 args, _ =>
     let values : Env DotArgs := args.eval ρ
@@ -141,59 +141,94 @@ def Program.effect (ρ : Env Γ) (names : Names Γ) (log : List Loan.Event) :
   | .release s, _ => ⟨.leaf [], ⟨[], .release (s.eval ρ).base⟩ :: log⟩
   | _, _ => ⟨.leaf [], log⟩
 
+abbrev RecLog (Γ : List Ty) (t : Ty) :=
+  Env Γ → Names Γ → Heap → History → List Loan.Event → Result (Value t × State)
+
+def recursiveAudit (step : RecLog Γ t → RecLog Γ t) :=
+  descend (fun _ _ _ hist _ => (hist, .error .assertionFailed)) step
+
+-- Only used for primitive leaves. Calls are audited explicitly below.
+def noCalls : (δ : RecScope) → RecEval δ
+  | none => ()
+  | some _ => fun _ _ hist => (hist, .error .assertionFailed)
+
 def Program.audit {p : Policy} (handler : p.Handler) (ρ : Env Γ) (names : Names Γ)
-    (h : Heap) (hist : History) (log : List Loan.Event) :
-    Program Γ t → Result (Value t × State)
+    (h : Heap) (hist : History) (log : List Loan.Event)
+    (code : Program Γ t δ) (self : RecSlot RecLog δ := by exact ()) : Result (Value t × State) :=
+  match code with
   | .bind a b =>
-    Result.bind (a.audit handler ρ names h hist log) fun (x, st) mid events =>
-      b.audit handler (Env.push ρ x) (Names.push names st.origin) mid events st.log
+    Result.bind (a.audit handler ρ names h hist log self) fun (x, st) mid events =>
+      b.audit handler (Env.push ρ x) (Names.push names st.origin) mid events st.log self
   | .call callee args => callee.audit handler (args.eval ρ) (names.args args) h hist log
+  | .selfCall args => self (args.eval ρ) (names.args args) h hist log
+  | .recursive depth body args =>
+    recursiveAudit (fun call env ns heap events trace =>
+      body.audit handler env ns heap events trace call) depth (args.eval ρ) (names.args args) h hist log
   | .switch tag left right =>
-    if tag.eval ρ = 0 then left.audit handler ρ names h hist log else
-    if tag.eval ρ = 1 then right.audit handler ρ names h hist log else (hist, .error .invalidTag)
+    if tag.eval ρ = 0 then left.audit handler ρ names h hist log self else
+    if tag.eval ρ = 1 then right.audit handler ρ names h hist log self else (hist, .error .invalidTag)
   | .attempt n yes no =>
     let count := n.eval ρ
     let r := (handler hist (.allocate count)).val
     let events := ⟨.allocate count, r⟩ :: hist
     if r then
       yes.audit handler (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩) (Names.push names (.leaf []))
-        (h.push (some ⟨count, true, fun _ => none⟩)) events log
-    else no.audit handler ρ names h events log
-  | .branch test yes no => if test.eval ρ then yes.audit handler ρ names h hist log
-    else no.audit handler ρ names h hist log
+        (h.push (some ⟨count, true, fun _ => none⟩)) events log self
+    else no.audit handler ρ names h events log self
+  | .branch test yes no => if test.eval ρ then yes.audit handler ρ names h hist log self
+    else no.audit handler ρ names h hist log self
   | .fold n init body =>
     evalUntil (fun pair => body.loopGuard.test pair.1) (fun i pair mid events =>
       body.audit handler (Env.iter ρ i pair.1) (Names.push (Names.push names pair.2.origin) (.leaf []))
-        mid events pair.2.log)
+        mid events pair.2.log self)
       (n.eval ρ).toNat 0 (init.eval ρ, ⟨names.expr init, log⟩) h hist
-  | code => attach (code.eval handler ρ h hist) (code.effect ρ names log)
+  | code => attach (code.eval handler ρ h hist (noCalls _)) (code.effect ρ names log)
 
-theorem Program.erase_audit (code : Program Γ t) {p : Policy} (handler : p.Handler)
+theorem Program.erase_auditWith (code : Program Γ t δ) {p : Policy} (handler : p.Handler)
+    {self : RecSlot RecLog δ} {exec : RecEval δ}
+    (agrees : RecRel (F := RecLog) (G := RecRun)
+      (fun _ _ f g => ∀ ρ names h hist log, erase (f ρ names h hist log) = g ρ h hist)
+      (δ := δ) self exec)
     (ρ : Env Γ) (names : Names Γ) (h : Heap) (hist : History) (log : List Loan.Event) :
-    erase (code.audit handler ρ names h hist log) = code.eval handler ρ h hist := by
+    erase (code.audit handler ρ names h hist log self) = code.eval handler ρ h hist exec := by
   induction code generalizing h hist log with
   | bind action body first next =>
-    rw [audit, eval, ← first ρ names h hist log]
+    rw [audit, eval, ← first agrees ρ names h hist log]
     apply erase_bind
-    exact fun _ _ _ => next _ _ _ _ _
-  | call callee args ih => exact ih _ _ _ _ _
+    exact fun _ _ _ => next agrees _ _ _ _ _
+  | call callee args ih => exact ih (self := ()) (exec := ()) trivial _ _ _ _ _
+  | selfCall args => exact agrees _ _ _ _ _
+  | recursive depth body args ih =>
+    suffices ∀ ρ names h hist log,
+        erase (recursiveAudit (fun call env ns heap events trace =>
+          body.audit handler env ns heap events trace call) depth ρ names h hist log) =
+        recursiveEval (fun call env heap events => body.eval handler env heap events call)
+          depth ρ h hist from this _ _ _ _ _
+    induction depth with
+    | zero => exact fun _ _ _ _ _ => rfl
+    | succ _ hyp => exact fun _ _ _ _ _ => ih hyp _ _ _ _ _
   | switch tag l r il ir =>
     rw [audit, eval]
     split
-    · exact il _ _ _ _ _
+    · exact il agrees _ _ _ _ _
     split
-    · exact ir _ _ _ _ _
+    · exact ir agrees _ _ _ _ _
     · rfl
   | branch test yes no left right | attempt test yes no left right =>
     rw [audit, eval]
     split
-    · exact left _ _ _ _ _
-    · exact right _ _ _ _ _
+    · exact left agrees _ _ _ _ _
+    · exact right agrees _ _ _ _ _
   | fold count init body ih =>
     rw [audit, eval]
     apply erase_fold
-    exact fun _ _ _ _ => ih _ _ _ _ _
+    exact fun _ _ _ _ => ih agrees _ _ _ _ _
   | _ => exact erase_attach _ _
+
+theorem Program.erase_audit (code : Program Γ t) {p : Policy} (handler : p.Handler)
+    (ρ : Env Γ) (names : Names Γ) (h : Heap) (hist : History) (log : List Loan.Event) :
+    erase (code.audit handler ρ names h hist log) = code.eval handler ρ h hist := by
+  exact code.erase_auditWith handler (self := ()) (exec := ()) trivial ρ names h hist log
 
 /-- The trace includes any incoming borrowed arguments, even for empty
 windows that still need the allocation to outlive a returned reference. -/

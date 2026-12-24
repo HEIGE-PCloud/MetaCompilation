@@ -204,53 +204,84 @@ def dot4 (ρ : Env DotArgs) : Exec UInt32 := fun h => do
   let y ← Quad.load b.size b.base (ρ (.there (.there (.there .here)))).toNat h
   return ((x.mul y).sum, h)
 
-inductive Program : List Ty → Ty → Type where
-  | ret (x : Expr Γ t) : Program Γ t
-  | bind (action : Program Γ a) (next : Program (a :: Γ) b) : Program Γ b
-  | call (callee : Program Δ a) (args : Args Γ Δ) : Program Γ a
+/-- A recursive body has exactly one typed function in scope. Ordinary
+programs are closed. The parameter is independent of the local variables. -/
+abbrev RecScope := Option (List Ty × Ty)
+
+abbrev RecSlot (F : List Ty → Ty → Type) : RecScope → Type
+  | none => Unit
+  | some (args, result) => F args result
+
+def RecRel {F G : List Ty → Ty → Type} (R : ∀ Γ a, F Γ a → G Γ a → Prop) :
+    {δ : RecScope} → RecSlot F δ → RecSlot G δ → Prop
+  | none, _, _ => True
+  | some (Γ, a), x, y => R Γ a x y
+
+/-- The budget counts live frames, including the entry frame. Sibling
+calls each receive the same remaining depth. -/
+def descend (empty : α → β) (step : (α → β) → α → β) : Nat → α → β
+  | 0, x => empty x
+  | n + 1, x => step (descend empty step n) x
+
+abbrev RecMeaning := RecSlot (fun Γ a => Env Γ → Sys (Value a))
+
+def recursiveMeaning (step : (Env Γ → Sys (Value a)) → Env Γ → Sys (Value a)) :=
+  descend (fun _ => atomic fun _ => .error .assertionFailed) step
+
+inductive Program : List Ty → Ty → (scope : RecScope := none) → Type where
+  | ret (x : Expr Γ t) : Program Γ t δ
+  | bind (action : Program Γ a δ) (next : Program (a :: Γ) b δ) : Program Γ b δ
+  | call (callee : Program Δ a) (args : Args Γ Δ) : Program Γ a δ
+  | selfCall (args : Args Γ Δ) : Program Γ a (some (Δ, a))
+  | recursive (depth : Nat) (body : Program Δ a (some (Δ, a))) (args : Args Γ Δ) : Program Γ a δ
   | fold (count : Expr Γ .u32) (init : Expr Γ a)
-      (body : Program (.u32 :: a :: Γ) a) : Program Γ a
-  | switch (tag : Expr Γ .u32) (left right : Program Γ a) : Program Γ a
-  | branch (test : Expr Γ .bool) (yes no : Program Γ a) : Program Γ a
-  | length (s : Expr Γ .slice) : Program Γ .u32
-  | get (s : Expr Γ .slice) (i : Expr Γ .u32) : Program Γ .u32
-  | set (s : Expr Γ .slice) (i x : Expr Γ .u32) : Program Γ .unit
-  | borrow (writable : Bool) (s : Expr Γ .slice) (i n : Expr Γ .u32) : Program Γ (.window writable)
+      (body : Program (.u32 :: a :: Γ) a δ) : Program Γ a δ
+  | switch (tag : Expr Γ .u32) (left right : Program Γ a δ) : Program Γ a δ
+  | branch (test : Expr Γ .bool) (yes no : Program Γ a δ) : Program Γ a δ
+  | length (s : Expr Γ .slice) : Program Γ .u32 δ
+  | get (s : Expr Γ .slice) (i : Expr Γ .u32) : Program Γ .u32 δ
+  | set (s : Expr Γ .slice) (i x : Expr Γ .u32) : Program Γ .unit δ
+  | borrow (writable : Bool) (s : Expr Γ .slice) (i n : Expr Γ .u32) : Program Γ (.window writable) δ
   | reborrow (shared : Bool) (w : Expr Γ (.window m)) (i n : Expr Γ .u32) :
-      Program Γ (.window (if shared then false else m))
-  | width (w : Expr Γ (.window m)) : Program Γ .u32
-  | peek (w : Expr Γ (.window m)) (i : Expr Γ .u32) : Program Γ .u32
-  | poke (w : Expr Γ (.window true)) (i x : Expr Γ .u32) : Program Γ .unit
-  | alloc : Program Γ .cell
-  | allocSlice (n : Expr Γ .u32) : Program Γ .slice
+      Program Γ (.window (if shared then false else m)) δ
+  | width (w : Expr Γ (.window m)) : Program Γ .u32 δ
+  | peek (w : Expr Γ (.window m)) (i : Expr Γ .u32) : Program Γ .u32 δ
+  | poke (w : Expr Γ (.window true)) (i x : Expr Γ .u32) : Program Γ .unit δ
+  | alloc : Program Γ .cell δ
+  | allocSlice (n : Expr Γ .u32) : Program Γ .slice δ
   /-- Only the success arm obtains a handle to the new allocation. -/
-  | attempt (n : Expr Γ .u32) (yes : Program (.slice :: Γ) a) (no : Program Γ a) : Program Γ a
-  | release (s : Expr Γ .slice) : Program Γ .unit
-  | rmw (kind : Atomic) (s : Expr Γ .slice) (i arg : Expr Γ .u32) : Program Γ .u32
-  | dot4 (args : Args Γ DotArgs) : Program Γ .u32
-  | foreign (decl : Foreign) (x y : Expr Γ .u32) : Program Γ .u32
-  | check (expected : Bool) (test : Expr Γ .bool) : Program Γ .unit
-  | checkedDiv (x y : Expr Γ .u32) : Program Γ .u32
+  | attempt (n : Expr Γ .u32) (yes : Program (.slice :: Γ) a δ) (no : Program Γ a δ) : Program Γ a δ
+  | release (s : Expr Γ .slice) : Program Γ .unit δ
+  | rmw (kind : Atomic) (s : Expr Γ .slice) (i arg : Expr Γ .u32) : Program Γ .u32 δ
+  | dot4 (args : Args Γ DotArgs) : Program Γ .u32 δ
+  | foreign (decl : Foreign) (x y : Expr Γ .u32) : Program Γ .u32 δ
+  | check (expected : Bool) (test : Expr Γ .bool) : Program Γ .unit δ
+  | checkedDiv (x y : Expr Γ .u32) : Program Γ .u32 δ
 
-def Program.free (c : Expr Γ .cell) : Program Γ .unit := .release (.singleton c)
+def Program.free (c : Expr Γ .cell) : Program Γ .unit δ := .release (.singleton c)
 
-def Program.read (c : Expr Γ .cell) : Program Γ .u32 := .get (.singleton c) (.const 0)
+def Program.read (c : Expr Γ .cell) : Program Γ .u32 δ := .get (.singleton c) (.const 0)
 
-def Program.write (c : Expr Γ .cell) (x : Expr Γ .u32) : Program Γ .unit :=
+def Program.write (c : Expr Γ .cell) (x : Expr Γ .u32) : Program Γ .unit δ :=
   .set (.singleton c) (.const 0) x
 
-def Program.denote (ρ : Env Γ) : Program Γ t → Sys (Value t)
+def Program.denote (ρ : Env Γ) (code : Program Γ t δ) (self : RecMeaning δ := by exact ()) :
+    Sys (Value t) :=
+  match code with
   | .ret x => pure (x.eval ρ)
   | .bind action next => do
-    let x ← action.denote ρ
-    next.denote (Env.push ρ x)
+    let x ← action.denote ρ self
+    next.denote (Env.push ρ x) self
   | .call callee args => callee.denote (args.eval ρ)
+  | .selfCall args => self (args.eval ρ)
+  | .recursive depth body args =>
+    recursiveMeaning (fun recCall env => body.denote env recCall) depth (args.eval ρ)
   | .fold count init body =>
-    foldFrom (fun i x => body.denote (Env.iter ρ i x)) (count.eval ρ).toNat 0 (init.eval ρ)
+    foldFrom (fun i x => body.denote (Env.iter ρ i x) self) (count.eval ρ).toNat 0 (init.eval ρ)
   | .switch tag left right =>
-    if tag.eval ρ = 0 then left.denote ρ else
-    if tag.eval ρ = 1 then right.denote ρ else atomic fun _ => .error .invalidTag
-  | .branch test yes no => if test.eval ρ then yes.denote ρ else no.denote ρ
+    if tag.eval ρ = 0 then left.denote ρ self else
+    if tag.eval ρ = 1 then right.denote ρ self else atomic fun _ => .error .invalidTag
+  | .branch test yes no => if test.eval ρ then yes.denote ρ self else no.denote ρ self
   | .length s => atomic (s.eval ρ).length
   | .get s i => do
     let x ← atomic ((s.eval ρ).load (i.eval ρ))
@@ -269,8 +300,8 @@ def Program.denote (ρ : Env Γ) : Program Γ t → Sys (Value t)
     let count := n.eval ρ
     if ← ask (.allocate count) then
       let base ← atomic (Heap.alloc count)
-      yes.denote (Env.push (t := .slice) ρ ⟨base, count⟩)
-    else no.denote ρ
+      yes.denote (Env.push (t := .slice) ρ ⟨base, count⟩) self
+    else no.denote ρ self
   | .release s => (s.eval ρ).release
   | .rmw kind s i x => atomic ((s.eval ρ).rmw kind (i.eval ρ) (x.eval ρ))
   | .dot4 args => atomic (Sys.dot4 (args.eval ρ))

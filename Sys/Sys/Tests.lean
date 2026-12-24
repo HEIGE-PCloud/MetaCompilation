@@ -8,6 +8,7 @@ import Sys.ArenaTests
 import Sys.FlowTests
 import Sys.FallibleTests
 import Sys.TailRecTests
+import Sys.RecursionTests
 import Sys.ArrayTests
 import Sys.LinkTests
 import Sys.OptimizeTests

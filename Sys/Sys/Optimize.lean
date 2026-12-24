@@ -8,16 +8,16 @@ namespace Sys
 @[expose] public section
 namespace Program
 
-def known : Program Γ a → Option (Expr Γ a)
+def known : Program Γ a δ → Option (Expr Γ a)
   | .ret e => some e
   | _ => none
 
 /-- The cache can assume the result of a pure binding. Every other
 action requires the continuation proof for arbitrary returned values. -/
-theorem bind_known (action : Program Γ a) (ρ : Env Γ)
+theorem bind_known {self : RecMeaning δ} (action : Program Γ a δ) (ρ : Env Γ)
     (f g : Value a → Sys (Value b))
     (eq : ∀ x, (∀ e, action.known = some e → e.eval ρ = x) → f x = g x) :
-    (action.denote ρ >>= f) = (action.denote ρ >>= g) := by
+    (action.denote ρ self >>= f) = (action.denote ρ self >>= g) := by
   cases h : action.known with
   | none => rw [funext fun x => eq x (by simp [h])]
   | some e =>
@@ -29,9 +29,11 @@ theorem bind_known (action : Program Γ a) (ρ : Env Γ)
     simp only [denote, pure_bind]
     exact eq _ (by simp [known])
 
-def optimize (c : Available Γ) : Program Γ a → Program Γ a
+def optimize (c : Available Γ) : Program Γ a δ → Program Γ a δ
   | .ret x => .ret (c.visit x).simplify
   | .bind action next => prune (.bind (action.optimize c) (next.optimize (c.push action.known)))
+  | .selfCall args => .selfCall args
+  | .recursive depth body args => .recursive depth (body.optimize .empty) args
   | .call callee args => .call (callee.optimize .empty) args
   | .fold count init body => prune (.fold (c.visit count).simplify (c.visit init).simplify (body.optimize ((c.push none).push none)))
   | .switch tag left right => prune (.switch (c.visit tag).simplify (left.optimize c) (right.optimize c))
@@ -54,14 +56,18 @@ def optimize (c : Available Γ) : Program Γ a → Program Γ a
   | .check expected test => .check expected (c.visit test).simplify
   | .checkedDiv x y => .checkedDiv (c.visit x).simplify (c.visit y).simplify
 
-theorem optimize_denote {ρ : Env Γ} {c : Available Γ} (hc : c.Valid ρ) (x : Program Γ a) :
-    (x.optimize c).denote ρ = x.denote ρ := by
+theorem optimize_denote {self : RecMeaning δ} {ρ : Env Γ} {c : Available Γ} (hc : c.Valid ρ) (x : Program Γ a δ) :
+    (x.optimize c).denote ρ self = x.denote ρ self := by
   induction x <;> simp only [optimize, prune_denote, denote, Expr.eval_simplify, hc.visit]
   case bind action next ih ik =>
     rw [ih hc]
     apply bind_known
     intro x hx
     exact ik (hc.push hx)
+  case recursive depth body args ih =>
+    congr 2
+    funext call env
+    exact ih (Available.empty_valid _)
   case call _ _ ih => exact ih (Available.empty_valid _)
   case fold _ _ _ ih =>
     congr 1
@@ -81,13 +87,13 @@ theorem optimize_denote {ρ : Env Γ} {c : Available Γ} (hc : c.Valid ρ) (x : 
     · rfl
   case branch _ _ _ ih ik | switch _ _ _ ih ik => rw [ih hc, ik hc]
 
-theorem optimize_supported (x : Program Γ a) (c : Available Γ) (h : x.Supported p t) :
+theorem optimize_supported (x : Program Γ a δ) (c : Available Γ) (h : x.Supported p t) :
     (x.optimize c).Supported p t := by
   induction x <;> simp only [optimize, Supported] at * <;> try trivial
   case bind _ _ ih ik | branch _ _ _ ih ik | switch _ _ _ ih ik =>
     exact prune_supported _ ⟨ih _ h.1, ik _ h.2⟩
   case attempt _ _ _ ih ik => exact ⟨h.1, ih _ h.2.1, ik _ h.2.2⟩
-  case call _ _ ih => exact ih _ h
+  case call _ _ ih | recursive _ _ _ ih => exact ih _ h
   case fold _ _ _ ih => exact prune_supported _ (ih _ h)
 
 end Program

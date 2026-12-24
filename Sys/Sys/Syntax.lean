@@ -2,6 +2,7 @@ module
 
 public import Sys.Derive
 public import Sys.TailRec
+public import Sys.Recursion
 public meta import Lean.Parser.Do
 meta import Lean
 
@@ -116,6 +117,18 @@ private meta def methodTerm (ctx : List Name) (e : Term) : MacroM Term := do
 
 private meta def actionTerm (ctx : List Name) (e : Term) : MacroM Term := do
   let e ← methodTerm ctx e
+  if let `($op:ident $args:term*) := e then
+    if op.getId == `recur then
+      -- Bind arguments once, in order. Anonymous temporaries cannot shadow
+      -- parameters when elaborating a later argument.
+      let mut vs ← `(Args.nil)
+      for i in [:args.size] do
+        vs ← `(Args.cons $(← refAt i) $vs)
+      let mut code ← `(Program.selfCall $vs)
+      for i in (Array.range args.size).reverse do
+        let value ← expression (List.replicate i .anonymous ++ ctx) args[i]!
+        code ← `(Program.bind (Program.ret $value) $code)
+      return code
   if let `($op:ident $a:ident $i:ident $b:ident $j:ident) := e then
     if op.getId == `dot4 then
       return ← `(Program.dot4 (.cons $(← variableRef ctx a) (.cons $(← variableRef ctx i)
@@ -169,8 +182,8 @@ private meta def actionTerm (ctx : List Name) (e : Term) : MacroM Term := do
   Macro.throwErrorAt e "unsupported sys action"
 
 /-- Reassignment introduces a fresh binder of the original type. -/
-public abbrev Program.assign (_ : Var Γ a) (rhs : Program Γ a)
-    (next : Program (a :: Γ) b) : Program Γ b := .bind rhs next
+public abbrev Program.assign (_ : Var Γ a) (rhs : Program Γ a δ)
+    (next : Program (a :: Γ) b δ) : Program Γ b δ := .bind rhs next
 
 private meta structure Local where
   name : Name
@@ -520,7 +533,8 @@ private meta partial def bodyTerm (recursion : Option Recursion) (s : Scope) (fl
     | `(doElem| $act:term) => sequence (← actionTerm ctx act)
     | _ => Macro.throwErrorAt stmt "unsupported sys statement"
 
-macro "sys% " "(" args:(ident " : " term),* ")" measure:(group(" decreasing " term:arg))? " do " body:doSeq : term => do
+macro "sys% " "(" args:(ident " : " term),* ")" measure:(group(" decreasing " term:arg))?
+    frames:(group(" recursion_depth " num " : " term:arg))? " do " body:doSeq : term => do
   let mut names := #[]
   let mut types := #[]
   for arg in args.getElems do
@@ -530,6 +544,12 @@ macro "sys% " "(" args:(ident " : " term),* ")" measure:(group(" decreasing " te
     types := types.push (← sourceType ⟨arg.raw[2]⟩)
   let scope := names.toList.reverse.foldl (fun (s : Scope) name => s.push name) []
   let stmts := (Parser.Term.getDoElems body).toList
+  if let some clause := frames then
+    if measure.isSome then Macro.throwErrorAt clause "choose either decreasing or recursion_depth"
+    let depth : Term := ⟨clause.raw[1]⟩
+    let result ← sourceType ⟨clause.raw[3]⟩
+    let code ← bodyTerm none scope none none stmts
+    return ← `(show Program [$types,*] $result from Program.recFun $depth $code)
   let code ← match measure with
     | none => bodyTerm none scope none none stmts
     | some clause => do

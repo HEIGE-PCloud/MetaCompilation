@@ -1,6 +1,6 @@
 """Compile and run the standalone examples, including boundary inputs."""
 
-from math import gcd
+from math import comb, gcd
 from pathlib import Path
 import subprocess
 import tempfile
@@ -84,6 +84,15 @@ def main():
         for n in (0, 1, 2, 3, 10, 31, 32, 2**31, 2**32 - 1):
             check(power, [base, n], pow(base, n, 2**32))
     print("Power passed")
+
+    binomial = build("Binomial")
+    assembly = binomial.with_suffix(".mlir").read_text()
+    if assembly.count("func.func private @recursive$") != 1 or assembly.count("func.call @recursive$") != 3:
+        raise AssertionError("Binomial must share one function across both recursive calls")
+    for n in (*range(21), 21, 2**32 - 1):
+        for k in (*range(22), 2**32 - 1):
+            check(binomial, [n, k], comb(n, k) if n <= 20 else 0)
+    print("Binomial passed")
 
     check_reserve(build("Reserve"))
     print("Reserve passed")

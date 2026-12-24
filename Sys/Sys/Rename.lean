@@ -70,9 +70,11 @@ theorem Args.remap_eval {ρ : Env Γ} {η : Env Δ} {σ : Renaming Γ Δ}
     obtain ⟨w, hw, r, hr, rfl⟩ := ok
     simp only [eval, h v w hw, ih hr]
 
-def Program.remap (σ : Renaming Γ Δ) : Program Γ t → Option (Program Δ t)
+def Program.remap (σ : Renaming Γ Δ) : Program Γ t δ → Option (Program Δ t δ)
   | .ret x => do return .ret (← x.remap σ)
   | .bind action next => do return .bind (← action.remap σ) (← next.remap σ.lift)
+  | .selfCall args => do return .selfCall (← args.remap σ)
+  | .recursive depth body args => do return .recursive depth body (← args.remap σ)
   | .call callee args => do return .call callee (← args.remap σ)
   | .fold count init body => do return .fold (← count.remap σ) (← init.remap σ) (← body.remap (Renaming.lift (Renaming.lift σ)))
   | .switch tag left right => do return .switch (← tag.remap σ) (← left.remap σ) (← right.remap σ)
@@ -95,7 +97,7 @@ def Program.remap (σ : Renaming Γ Δ) : Program Γ t → Option (Program Δ t)
   | .check expected test => do return .check expected (← test.remap σ)
   | .checkedDiv x y => do return .checkedDiv (← x.remap σ) (← y.remap σ)
 
-theorem Program.remap_supported {σ : Renaming Γ Δ} {x : Program Γ a} {y : Program Δ a}
+theorem Program.remap_supported {σ : Renaming Γ Δ} {x : Program Γ a δ} {y : Program Δ a δ}
     (ok : x.remap σ = some y) : x.Supported p t → y.Supported p t := by
   induction x generalizing Δ <;>
     simp only [remap, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ok
@@ -116,9 +118,9 @@ theorem Program.remap_supported {σ : Renaming Γ Δ} {x : Program Γ a} {y : Pr
     rename_i ih ik _ _ _ ha _ hb
     exact fun h => ⟨ih ha h.1, ik hb h.2⟩
 
-theorem Program.remap_denote {σ : Renaming Γ Δ} {ρ : Env Γ} {η : Env Δ}
-    (h : σ.Rel ρ η) {x : Program Γ a} {y : Program Δ a} (ok : x.remap σ = some y) :
-    y.denote η = x.denote ρ := by
+theorem Program.remap_denote {self : RecMeaning δ} {σ : Renaming Γ Δ} {ρ : Env Γ} {η : Env Δ}
+    (h : σ.Rel ρ η) {x : Program Γ a δ} {y : Program Δ a δ} (ok : x.remap σ = some y) :
+    y.denote η self = x.denote ρ self := by
   induction x generalizing Δ <;>
     simp only [remap, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ok
   all_goals
@@ -130,7 +132,7 @@ theorem Program.remap_denote {σ : Renaming Γ Δ} {ρ : Env Γ} {η : Env Δ}
     rename_i ih ik _ ha _ hb
     rw [ih h ha]
     exact congrArg (fun k => _ >>= k) (funext fun x => ik (h.lift x) hb)
-  case call | dot4 =>
+  case call | recursive | selfCall | dot4 =>
     rename_i _ ha
     rw [Args.remap_eval h ha]
   case fold =>

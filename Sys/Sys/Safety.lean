@@ -148,66 +148,71 @@ theorem LoopVC.sound (vc : LoopVC body p n x h hist Q inv) :
 
 /-- Each successful primitive must establish the continuation's precondition.
 Allocation must work for every permitted reply, including refusal. -/
-def Program.wp (p : Policy) (ρ : Env Γ) (h : Heap) (hist : History) :
-    Program Γ t → Post (Value t) → Prop
-  | .ret x, Q => Q (x.eval ρ) h hist
-  | .bind action next, Q => action.wp p ρ h hist fun x h' hist' =>
-    next.wp p (Env.push ρ x) h' hist' Q
-  | .call callee args, Q => (callee.denote (args.eval ρ)).Triple p h hist Q
-  | .fold count init body, Q =>
-    ∃ inv, LoopVC (fun i x => body.denote (Env.iter ρ i x)) p (count.eval ρ).toNat
+def Program.wp (p : Policy) (ρ : Env Γ) (h : Heap) (hist : History)
+    (code : Program Γ t δ) (Q : Post (Value t)) (self : RecMeaning δ := by exact ()) : Prop :=
+  match code with
+  | .ret x => Q (x.eval ρ) h hist
+  | .bind action next => action.wp p ρ h hist (fun x h' hist' =>
+    next.wp p (Env.push ρ x) h' hist' Q self) self
+  | .call callee args => (callee.denote (args.eval ρ)).Triple p h hist Q
+  | .selfCall args => (self (args.eval ρ)).Triple p h hist Q
+  | .recursive depth body args =>
+    (recursiveMeaning (fun recCall env => body.denote env recCall) depth (args.eval ρ)).Triple p h hist Q
+  | .fold count init body =>
+    ∃ inv, LoopVC (fun i x => body.denote (Env.iter ρ i x) self) p (count.eval ρ).toNat
       (init.eval ρ) h hist Q inv
-  | .switch tag l r, Q =>
-    (tag.eval ρ = 0 ∧ l.wp p ρ h hist Q) ∨ (tag.eval ρ = 1 ∧ r.wp p ρ h hist Q)
-  | .branch test yes no, Q =>
-    (test.eval ρ = true → yes.wp p ρ h hist Q) ∧ (test.eval ρ = false → no.wp p ρ h hist Q)
-  | .length s, Q => ∃ x h', (s.eval ρ).length h = .ok (x, h') ∧ Q x h' hist
-  | .get s i, Q => ∃ x h', (s.eval ρ).load (i.eval ρ) h = .ok (x, h') ∧
+  | .switch tag l r =>
+    (tag.eval ρ = 0 ∧ l.wp p ρ h hist Q self) ∨ (tag.eval ρ = 1 ∧ r.wp p ρ h hist Q self)
+  | .branch test yes no =>
+    (test.eval ρ = true → yes.wp p ρ h hist Q self) ∧ (test.eval ρ = false → no.wp p ρ h hist Q self)
+  | .length s => ∃ x h', (s.eval ρ).length h = .ok (x, h') ∧ Q x h' hist
+  | .get s i => ∃ x h', (s.eval ρ).load (i.eval ρ) h = .ok (x, h') ∧
     Q (UInt32.ofBitVec x) h' hist
-  | .set s i x, Q => ∃ h', (s.eval ρ).store (i.eval ρ) (x.eval ρ) h = .ok ((), h') ∧
+  | .set s i x => ∃ h', (s.eval ρ).store (i.eval ρ) (x.eval ρ) h = .ok ((), h') ∧
     Q () h' hist
-  | .borrow _ s i n, Q => ∃ x h', (s.eval ρ).full.sub (i.eval ρ) (n.eval ρ) h = .ok (x, h') ∧ Q x h' hist
-  | .reborrow _ w i n, Q => ∃ x h', (w.eval ρ).sub (i.eval ρ) (n.eval ρ) h = .ok (x, h') ∧ Q x h' hist
-  | .width w, Q => ∃ x h', (w.eval ρ).width h = .ok (x, h') ∧ Q x h' hist
-  | .peek w i, Q => ∃ x h', (w.eval ρ).load (i.eval ρ) h = .ok (x, h') ∧
+  | .borrow _ s i n => ∃ x h', (s.eval ρ).full.sub (i.eval ρ) (n.eval ρ) h = .ok (x, h') ∧ Q x h' hist
+  | .reborrow _ w i n => ∃ x h', (w.eval ρ).sub (i.eval ρ) (n.eval ρ) h = .ok (x, h') ∧ Q x h' hist
+  | .width w => ∃ x h', (w.eval ρ).width h = .ok (x, h') ∧ Q x h' hist
+  | .peek w i => ∃ x h', (w.eval ρ).load (i.eval ρ) h = .ok (x, h') ∧
     Q (UInt32.ofBitVec x) h' hist
-  | .poke w i x, Q => ∃ h', (w.eval ρ).store (i.eval ρ) (x.eval ρ) h = .ok ((), h') ∧ Q () h' hist
-  | .alloc, Q => ∀ ok : Bool, p.permits hist (.allocate 1) ok →
+  | .poke w i x => ∃ h', (w.eval ρ).store (i.eval ρ) (x.eval ρ) h = .ok ((), h') ∧ Q () h' hist
+  | .alloc => ∀ ok : Bool, p.permits hist (.allocate 1) ok →
     ok = true ∧ Q ⟨⟨h.size⟩⟩ (h.push (some ⟨1, true, fun _ => none⟩)) (⟨.allocate 1, ok⟩ :: hist)
-  | .attempt n yes no, Q =>
+  | .attempt n yes no =>
     let count := n.eval ρ
     ∀ reply : Bool, p.permits hist (.allocate count) reply →
       let events := ⟨.allocate count, reply⟩ :: hist
       if reply then
-        yes.wp p (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩) (h.push (some ⟨count, true, fun _ => none⟩)) events Q
-      else no.wp p ρ h events Q
-  | .allocSlice n, Q => ∀ ok : Bool, p.permits hist (.allocate (n.eval ρ)) ok →
+        yes.wp p (Env.push (t := .slice) ρ ⟨⟨h.size⟩, count⟩) (h.push (some ⟨count, true, fun _ => none⟩)) events Q self
+      else no.wp p ρ h events Q self
+  | .allocSlice n => ∀ ok : Bool, p.permits hist (.allocate (n.eval ρ)) ok →
     ok = true ∧ Q ⟨⟨h.size⟩, n.eval ρ⟩ (h.push (some ⟨n.eval ρ, true, fun _ => none⟩))
       (⟨.allocate (n.eval ρ), ok⟩ :: hist)
-  | .release s, Q => ∃ h', Heap.dealloc (s.eval ρ).size (s.eval ρ).base h = .ok ((), h') ∧ Q () h' hist
-  | .rmw kind s i arg, Q => ∃ x h', (s.eval ρ).rmw kind (i.eval ρ) (arg.eval ρ) h = .ok (x, h') ∧ Q x h' hist
-  | .dot4 args, Q => ∃ x h', Sys.dot4 (args.eval ρ) h = .ok (x, h') ∧ Q x h' hist
-  | .foreign decl x y, Q =>
+  | .release s => ∃ h', Heap.dealloc (s.eval ρ).size (s.eval ρ).base h = .ok ((), h') ∧ Q () h' hist
+  | .rmw kind s i arg => ∃ x h', (s.eval ρ).rmw kind (i.eval ρ) (arg.eval ρ) h = .ok (x, h') ∧ Q x h' hist
+  | .dot4 args => ∃ x h', Sys.dot4 (args.eval ρ) h = .ok (x, h') ∧ Q x h' hist
+  | .foreign decl x y =>
     let a := x.eval ρ
     let b := y.eval ρ
     let req := Request.foreign decl.symbol a b
     ∀ reply : UInt32, p.permits hist req reply →
       decl.model a b = some reply ∧ Q reply h (⟨req, reply⟩ :: hist)
-  | .check expected test, Q => test.eval ρ = expected ∧ Q () h hist
-  | .checkedDiv x y, Q => y.eval ρ ≠ 0 ∧ Q (x.eval ρ / y.eval ρ) h hist
+  | .check expected test => test.eval ρ = expected ∧ Q () h hist
+  | .checkedDiv x y => y.eval ρ ≠ 0 ∧ Q (x.eval ρ / y.eval ρ) h hist
 
-private theorem Program.wp_consequence (code : Program Γ t) (p : Policy) (ρ : Env Γ) (h : Heap)
-    (hist : History) (Q : Post (Value t)) (ok : code.wp p ρ h hist Q) :
-    ∀ R : Post (Value t), (∀ a h' hist', Q a h' hist' → R a h' hist') → (code.denote ρ).Triple p h hist R := by
+private theorem Program.wp_consequence (code : Program Γ t δ) {self : RecMeaning δ} (p : Policy) (ρ : Env Γ) (h : Heap)
+    (hist : History) (Q : Post (Value t)) (ok : code.wp p ρ h hist Q self) :
+    ∀ R : Post (Value t), (∀ a h' hist', Q a h' hist' → R a h' hist') → (code.denote ρ self).Triple p h hist R := by
   induction code generalizing h hist <;> intro R implies
   case ret => exact triple_pure (implies _ _ _ ok)
   case bind action next ih₁ ih₂ =>
     apply Triple.bind
-    apply ih₁ ρ h hist _ ok
+    apply ih₁ (self := self) ρ h hist _ ok
     intro a h' hist' pre
     exact ih₂ _ h' hist' _ pre R implies
-  case call callee args _ =>
-    exact Triple.mono (x := callee.denote (args.eval ρ)) ok implies
+  case call | selfCall | recursive =>
+    rw [denote]
+    exact Triple.mono ok implies
   case fold count init body _ =>
     rw [denote]
     obtain ⟨inv, vc⟩ := ok
@@ -268,9 +273,9 @@ private theorem Program.wp_consequence (code : Program Γ t) (p : Policy) (ρ : 
     simp only [denote, Sys.checkedDiv, ite_eq_right nz]
     exact triple_pure (implies _ _ _ post)
 
-theorem Program.wp_sound (code : Program Γ t) (p : Policy) (ρ : Env Γ) (h : Heap)
-    (hist : History) (Q : Post (Value t)) (ok : code.wp p ρ h hist Q) :
-    (code.denote ρ).Triple p h hist Q :=
+theorem Program.wp_sound (code : Program Γ t δ) {self : RecMeaning δ} (p : Policy) (ρ : Env Γ) (h : Heap)
+    (hist : History) (Q : Post (Value t)) (ok : code.wp p ρ h hist Q self) :
+    (code.denote ρ self).Triple p h hist Q :=
   code.wp_consequence p ρ h hist Q ok Q fun _ _ _ => id
 
 /-- A certificate is indexed by a source contract and a policy. The proof

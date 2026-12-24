@@ -10,20 +10,21 @@ namespace Sys
 open SSA Var
 @[expose] public section
 
-theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
-    (handler : p.Handler) (env : Locals Γ Δ) (ρ : Env Γ) (vs : Vals t Δ) (n : Word)
+theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a δ} {p : Policy}
+    (handler : p.Handler) {exec : RecEval δ} {self : RecSlot (RecOp t) δ}
+    (calls : RecFits t (δ := δ) exec) (env : Locals Γ Δ) (ρ : Env Γ) (vs : Vals t Δ) (n : Word)
     (fit : Env.Fits t ρ) (support : body.Supported p t)
     (step : ∀ i (x : Value a) h hist y h' hist', Fits t (a := a) x →
-      body.eval handler (Env.iter ρ i x) h hist = (hist', .ok (y, h')) →
-      (body.lower (Locals.iter env) yieldValue).eval
+      body.eval handler (Env.iter ρ i x) h hist exec = (hist', .ok (y, h')) →
+      (body.lower (Locals.iter env) yieldValue self).eval
         (.cons (BitVec.ofNat 32 i) (.cons (BitVec.ofNat 64 i)
           (.cons (encode t (a := a) x) (Range.bounds n vs)))) (World.ofHandler handler h hist) =
         .ok (ᵖ[encode t (a := a) y], World.ofHandler handler h' hist'))
     (remaining i : Nat) (bound : i + remaining ≤ 2^32) {x y : Value a}
     (initial : Fits t (a := a) x)
-    (ok : evalUntil body.loopGuard.test (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
+    (ok : evalUntil body.loopGuard.test (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events exec)
       remaining i x h hist = (hist', .ok (y, h'))) :
-    Range.iterate body.stop (Range.region (body.lower (Locals.iter env) yieldValue) (Range.bounds n vs))
+    Range.iterate body.stop (Range.region (body.lower (Locals.iter env) yieldValue self) (Range.bounds n vs))
       remaining i ᵖ[encode t (a := a) x] (World.ofHandler handler h hist) = .ok (ᵖ[encode t (a := a) y], World.ofHandler handler h' hist') := by
   induction remaining generalizing i x h hist with
   | zero => rw [evalUntil] at ok; cases ok; rfl
@@ -38,7 +39,7 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
       rfl
     rename_i live
     simp only [live]
-    cases e : body.eval handler (Env.iter ρ i x) h hist with
+    cases e : body.eval handler (Env.iter ρ i x) h hist exec with
     | mk mid result =>
       rw [e] at ok
       rcases result with f | ⟨z, heap⟩
@@ -48,17 +49,58 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
         rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
       simp only [Range.region, SSA.Block.letE, SSA.Block.eval, Range.narrow, SSA.Op.simple,
         Pack.select, Pack.append, Pack.get, exact64, Bind.bind, Except.bind, done]
-      exact ih (i + 1) (by omega) (body.fits support (Env.Fits.iter fit i initial) e) ok
+      exact ih (i + 1) (by omega) (body.fits calls support (Env.Fits.iter fit i initial) e) ok
+
+/-- A recursive reference simulates all successful calls, including their effects. -/
+def CallSimulates {p : Policy} (t : Target) (handler : p.Handler)
+    (run : RecRun Γ a) (op : RecOp t Γ a) : Prop :=
+  ∀ ρ h hist x h' hist', Env.Fits t ρ → run ρ h hist = (hist', .ok (x, h')) →
+    ∀ regions, op.eval (inputs t ρ) regions (World.ofHandler handler h hist) =
+      .ok (ᵖ[encode t (a := a) x], World.ofHandler handler h' hist')
+
+theorem Program.recursive_simulates {p : Policy} (handler : p.Handler)
+    (body : Program Γ a (some (Γ, a))) (support : body.Supported p t)
+    (step : ∀ (exec : RecRun Γ a) (self : RecOp t Γ a),
+      RunFits t exec → CallSimulates t handler exec self →
+      ∀ ρ h hist x h' hist', Env.Fits t ρ →
+        body.eval handler ρ h hist exec = (hist', .ok (x, h')) →
+        (body.lower arguments yieldValue self).eval (inputs t ρ) (World.ofHandler handler h hist) =
+          .ok (ᵖ[encode t (a := a) x], World.ofHandler handler h' hist'))
+    (depth : Nat) :
+    CallSimulates t handler (recursiveEval (fun call env heap events =>
+      body.eval handler env heap events call) depth)
+      (SSA.recursiveCall depth (fun op => Func.single (body.lower arguments yieldValue op))) := by
+  let run := recursiveEval (fun call env heap events => body.eval handler env heap events call)
+  let build := fun op : RecOp t Γ a => Func.single (body.lower arguments yieldValue op)
+  have fits_all (n : Nat) : RunFits t (run n) := by
+    induction n with
+    | zero => intro _ _ _ _ _ _ _ bad; cases bad
+    | succ m ih =>
+      intro ρ h hist x h' hist' fit ok
+      exact body.fits (exec := run m) ih support fit ok
+  induction depth with
+  | zero => intro _ _ _ _ _ _ _ bad; cases bad
+  | succ n ih =>
+    intro ρ h hist x h' hist' fit ok regions
+    have smaller : CallSimulates t handler (run n) (SSA.recursiveRef "" (SSA.recursiveRun build n)) := by
+      intro env heap events y heap' events' valid done _
+      exact ih _ _ _ _ _ _ valid done (fun k => Fin.elim0 k)
+    have done := step _ _ (fits_all n) smaller ρ h hist x h' hist' fit ok
+    simp only [SSA.recursiveCall, SSA.recursiveRun, Func.single, Func.eval, Bind.bind, Except.bind]
+    erw [done]
+    rfl
 
 /-- Each successful source execution is simulated through any enclosing
 continuation. The target preserves allocation identities and the full request history. -/
-theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Handler)
+theorem Program.lower_correct (code : Program Γ a δ) {p : Policy} (handler : p.Handler)
+    {exec : RecEval δ} {self : RecSlot (RecOp t) δ} (calls : RecFits t (δ := δ) exec)
+    (agrees : RecRel (F := RecRun) (G := RecOp t) (fun _ _ => CallSimulates t handler) (δ := δ) exec self)
     (env : Locals Γ Δ) (k : Cont t Δ a O) (ρ : Env Γ) (vs : Vals t Δ)
     (h : Heap) (hist : History) (rep : Represents env ρ vs) (fit : Env.Fits t ρ)
     {x : Value a} {h' : Heap} {hist' : History}
-    (support : code.Supported p t) (ok : code.eval handler ρ h hist = (hist', .ok (x, h')))
+    (support : code.Supported p t) (ok : code.eval handler ρ h hist exec = (hist', .ok (x, h')))
     (next : Continues k vs (World.ofHandler handler h' hist') x out) :
-    (code.lower env k).eval vs (World.ofHandler handler h hist) = out := by
+    (code.lower env k self).eval vs (World.ofHandler handler h hist) = out := by
   induction code generalizing Δ O h hist h' hist' with
   | ret e =>
     rw [eval] at ok
@@ -66,24 +108,38 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     exact e.lower_correct env k ρ vs _ rep next
   | bind action body ia ib =>
     rw [eval] at ok
-    cases ea : action.eval handler ρ h hist with
+    cases ea : action.eval handler ρ h hist exec with
     | mk mid r =>
       rw [ea] at ok
       rcases r with f | ⟨a, heap⟩
       · cases ok
       rw [lower]
-      apply ia _ _ _ _ _ _ rep fit support.1 ea
+      apply ia calls agrees _ _ _ _ _ _ rep fit support.1 ea
       intro Θ σ v ws keep value
-      apply ib _ _ _ _ _ _ (Represents.push (rep.rename keep) value)
-        (Env.Fits.push fit (action.fits support.1 fit ea)) support.2 ok
+      apply ib calls agrees _ _ _ _ _ _ (Represents.push (rep.rename keep) value)
+        (Env.Fits.push fit (action.fits calls support.1 fit ea)) support.2 ok
       intro Ξ τ w zs keep' result
       exact next (fun i => τ (σ i)) w zs (fun i => (keep' (σ i)).trans (keep i)) result
   | call callee args ih =>
     rw [eval] at ok
-    have callee_run := ih arguments yieldValue (args.eval ρ) _ h hist
+    have callee_run := ih (exec := ()) (self := ()) trivial trivial arguments yieldValue (args.eval ρ) _ h hist
       (inputs_rep t _) (args.fits fit) support ok (yieldValue_ok _ _ _)
     simp only [lower, SSA.Block.letE, SSA.Block.eval, args.select env vs rep, Func.call,
       Func.single, Func.eval, callee_run, Bind.bind, Except.bind]
+    exact next there here (.cons (encode t x) vs) (fun _ => rfl) rfl
+  | selfCall args =>
+    rw [eval] at ok
+    have sim : CallSimulates t handler _ self := agrees
+    have run := sim _ _ _ _ _ _ (args.fits fit) ok
+    simp only [lower, SSA.Block.letE, SSA.Block.eval, args.select env vs rep, run, Bind.bind, Except.bind]
+    exact next there here (.cons (encode t x) vs) (fun _ => rfl) rfl
+  | recursive depth body args ih =>
+    rw [eval] at ok
+    have sim := recursive_simulates handler body support (fun exec op fitCall sim ρ h hist x h' hist' fit ok =>
+      ih (exec := exec) (self := op) fitCall sim arguments yieldValue ρ _ h hist
+        (inputs_rep t _) fit support ok (yieldValue_ok _ _ _)) depth
+    have run := sim _ _ _ _ _ _ (args.fits fit) ok
+    simp only [lower, SSA.Block.letE, SSA.Block.eval, args.select env vs rep, run, Bind.bind, Except.bind]
     exact next there here (.cons (encode t x) vs) (fun _ => rfl) rfl
   | fold count init body ih =>
     rw [eval] at ok
@@ -94,9 +150,9 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     intro Ξ τ x₀ zs keep' initVal
     have locals : Represents (Locals.rename (env.rename σ) τ) ρ zs :=
       Represents.rename (rep.rename keep) keep'
-    have run := Program.fold_correct handler (Locals.rename (env.rename σ) τ) ρ zs (zs.get (τ n)) fit support
+    have run := Program.fold_correct handler (self := self) calls (Locals.rename (env.rename σ) τ) ρ zs (zs.get (τ n)) fit support
       (body := body) (fun i v heap events y h' hist' vf step =>
-        ih _ _ _ _ _ _ (Represents.iter locals (zs.get (τ n)) i v) (Env.Fits.iter fit i vf) support step (yieldValue_ok _ _ _))
+        ih calls agrees _ _ _ _ _ _ (Represents.iter locals (zs.get (τ n)) i v) (Env.Fits.iter fit i vf) support step (yieldValue_ok _ _ _))
       (count.eval ρ).toNat 0 (by have := (count.eval ρ).toNat_lt; omega) (init.fits fit) ok
     have len : (zs.get (τ n)).toNat = (count.eval ρ).toNat := by
       rw [keep' n, countVal]; rfl
@@ -108,19 +164,19 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
-    have chosen : (if ws.get v = 1 then l.lower (env.rename σ) yieldValue
-        else r.lower (env.rename σ) yieldValue).eval ws (World.ofHandler handler h hist) =
+    have chosen : (if ws.get v = 1 then l.lower (env.rename σ) yieldValue self
+        else r.lower (env.rename σ) yieldValue self).eval ws (World.ofHandler handler h hist) =
         .ok (ᵖ[encode t x], World.ofHandler handler h' hist') := by
       rw [val, encode, Expr.eval, Expr.eval]
       rw [eval] at ok
       split at ok
       · rename_i zero
         simp only [zero, decide_true, ite_true]
-        exact il _ _ _ _ _ _ (rep.rename keep) fit support.1 ok (yieldValue_ok _ _ _)
+        exact il calls agrees _ _ _ _ _ _ (rep.rename keep) fit support.1 ok (yieldValue_ok _ _ _)
       · rename_i nz
         split at ok
         · simp [nz]
-          exact ir _ _ _ _ _ _ (rep.rename keep) fit support.2 ok (yieldValue_ok _ _ _)
+          exact ir calls agrees _ _ _ _ _ _ (rep.rename keep) fit support.2 ok (yieldValue_ok _ _ _)
         · cases ok
     rw [SSA.Block.eval_ifE chosen]
     exact next (fun i => there (σ i)) here _ (fun i => keep i) rfl
@@ -128,18 +184,18 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
-    have chosen : (if ws.get v = 1 then yes.lower (env.rename σ) yieldValue
-        else no.lower (env.rename σ) yieldValue).eval ws (World.ofHandler handler h hist) =
+    have chosen : (if ws.get v = 1 then yes.lower (env.rename σ) yieldValue self
+        else no.lower (env.rename σ) yieldValue self).eval ws (World.ofHandler handler h hist) =
         .ok (ᵖ[encode t x], World.ofHandler handler h' hist') := by
       rw [val, encode]
       rw [eval] at ok
       cases e : test.eval ρ with
       | true =>
         simp only [e, ite_true] at ok
-        exact iy _ _ _ _ _ _ (rep.rename keep) fit support.1 ok (yieldValue_ok _ _ _)
+        exact iy calls agrees _ _ _ _ _ _ (rep.rename keep) fit support.1 ok (yieldValue_ok _ _ _)
       | false =>
         simp only [e, Bool.false_eq_true, ite_false] at ok
-        exact ino _ _ _ _ _ _ (rep.rename keep) fit support.2 ok (yieldValue_ok _ _ _)
+        exact ino calls agrees _ _ _ _ _ _ (rep.rename keep) fit support.2 ok (yieldValue_ok _ _ _)
     rw [SSA.Block.eval_ifE chosen]
     exact next (fun i => there (σ i)) here _ (fun i => keep i) rfl
   | length s =>
@@ -301,7 +357,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       have permit := (handler hist (.allocate count)).property
       rw [grant] at permit
       have size := support.1.1 hist _ permit
-      have run := iy (Locals.push outer (there here)) yieldValue _ _ _ _
+      have run := iy calls agrees (Locals.push outer (there here)) yieldValue _ _ _ _
         (Represents.push (locals 1 (encode t (a := .slice) s)) rfl)
         (Env.Fits.push (a := .slice) (x := s) fit size) support.2.1 ok (yieldValue_ok _ _ _)
       simp only [grant] at run
@@ -312,7 +368,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       erw [run]
       exact next (fun i => there (there (there (σ i)))) here _ (fun i => keep i) rfl
     · rename_i deny
-      have run := ino outer yieldValue _ _ _ _ (locals 0 (View.vector ⟨h.size⟩ 0))
+      have run := ino calls agrees outer yieldValue _ _ _ _ (locals 0 (View.vector ⟨h.size⟩ 0))
         fit support.2.2 ok (yieldValue_ok _ _ _)
       simp only [Bool.not_eq_true _ |>.mp deny] at run
       simp only [SSA.Block.letE, SSA.Block.ifE, SSA.Block.eval, Pack.select, Pack.append,
@@ -322,7 +378,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       erw [run]
       exact next (fun i => there (there (there (σ i)))) here _ (fun i => keep i) rfl
   | allocSlice n =>
-    have bound := (Program.allocSlice n).fits support fit ok
+    have bound := (Program.allocSlice n).fits calls support fit ok
     simp only [eval] at ok
     split at ok
     · rename_i grant
@@ -434,7 +490,7 @@ theorem Program.simulate (code : Program Γ a) (t : Target) {p : Policy} (handle
     (fit : Env.Fits t ρ) (support : code.Supported p t) (ok : code.eval handler ρ h [] = (hist, .ok (x, h'))) :
     (code.function t).eval (inputs t ρ) (World.ofHandler handler h []) =
       .ok (output t (a := a) x, World.ofHandler handler h' hist) := by
-  have exec := code.lower_correct handler arguments finish ρ _ h [] (inputs_rep t ρ) fit support ok
+  have exec := code.lower_correct handler (exec := ()) (self := ()) trivial trivial arguments finish ρ _ h [] (inputs_rep t ρ) fit support ok
     (finish_ok _ _ _)
   simp only [function, Func.single, Func.eval, exec, Bind.bind, Except.bind]
   cases a <;> rfl
