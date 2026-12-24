@@ -17,6 +17,7 @@ public import MLIR.Sys.Syntax
 public import MLIR.Sys.Compile
 public import MLIR.Sys.QueueRefinement
 public import MLIR.Sys.Transpose
+public import MLIR.Sys.Interrupt
 public import MLIR.Sys.Optimize
 public import MLIR.Sys.Validate
 public import MLIR.Sys.Specialize

@@ -250,6 +250,8 @@ def main():
             ("memcpy32", "copy_bytes32"),
             ("memmove", "move_bytes"),
             ("memmove32", "move_bytes32"),
+            ("sysLookup", "sys_lookup"),
+            ("sysLookup32", "sys_lookup32"),
             ("sysIncrement", "sys_increment"),
             ("sysIncrement32", "sys_increment32"),
             ("sysSquare", "sys_square"),
@@ -321,7 +323,22 @@ def main():
             library = build_native(root, emitter, tmp, example, name)
             fn = getattr(library, name)
             fn.restype = c.c_uint32
-            if example in ("read", "guarded"):
+            if example in ("sysLookup", "sysLookup32"):
+                word = c.c_uint32
+                index = word if example.endswith("32") else c.c_uint64
+                fn.argtypes = [c.POINTER(word)] * 2 + [index] * 3 + [word]
+                entries = [0, 3, 4096, 4097, 4098, 4099, 0xFFFFF003, 2**32 - 1]
+                for values in ([], entries):
+                    table = (word * len(values))(*values)
+                    for page in [*range(len(entries) + 1), 2**20 - 1]:
+                        for offset in (0, 1, 255, 4095):
+                            addr = 4096 * page + offset
+                            entry = values[page] if page < len(values) else 0
+                            frame = entry & 0xFFFFF000
+                            expected = frame | offset if entry & 3 == 3 and frame else 0
+                            check(fn(table, table, 0, len(values), 1, addr), expected)
+                    check(list(table), values)
+            elif example in ("read", "guarded"):
                 # Identity-layout memref descriptor followed by the index.
                 fn.argtypes = descriptor + [c.c_uint64]
                 a = (c.c_uint32 * 16)(*range(1, 17))

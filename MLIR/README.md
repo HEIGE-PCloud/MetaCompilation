@@ -1186,8 +1186,23 @@ compilation guarantees.
 
 - [x] **Concurrency, first protocol.** Model acquire-release flag handoff and prove bounded single-producer/single-consumer attempts. General weak memory and multi-producer queues remain future work.
 - [x] **GPU programming, tiled transpose.** Verify indexing, shared memory, barrier placement, tiling and equivalence to the scalar result.
-- [ ] **Operating systems.** Explore virtual memory, interrupts, device access, privileged instructions and long-running services.
+- [x] **Operating systems, executable model.** Check page-table lookup, privilege checks, a one-word input device and finite prefixes of an interrupt service.
 - [ ] **Agent-generated compilers.** Let agents propose representations, compilers and optimizations. Check proofs against the original specification before benchmarking candidates.
+
+[Page-table translation](MLIR/Sys/VM.lean) takes an initialized table
+and a 32-bit virtual address. Each page is 4096 bytes. The two low
+entry bits grant present and user access. Physical frame zero is reserved.
+An absent, out-of-range or denied mapping returns zero. Successful lookups
+preserve the page offset. The table and request history stay unchanged.
+
+The [interrupt model](MLIR/Sys/Interrupt.lean) restricts table installation,
+device reads and interrupt return to handler mode. User-mode attempts
+are denied without changing state. The device reports busy when its
+single pending slot is occupied. At every finite prefix the accepted
+sequence equals the delivered sequence followed by the pending word,
+if any. The paging operation compiles to native code. The device and
+privilege transitions run in Lean and make no host hardware changes.
+The model assumes a trusted handler and gives no scheduler fairness guarantee.
 
 ## Program milestones
 
@@ -1423,6 +1438,15 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### 2026-12-24 — Virtual memory and interrupts
+
+- `lake build MLIR.Tests mlirExample`, `lake build`, `lake test` and
+  `python3 MLIR/check.py` passed. Both index widths checked 80 translations
+  each against an independent bit-mask calculation, including empty tables,
+  each permission combination and UINT32_MAX.
+- Lean checked the user privilege restrictions, page translation and
+  preservation of accepted device input through arbitrary service prefixes.
 
 ### 2026-12-24 — Tiled transpose
 
