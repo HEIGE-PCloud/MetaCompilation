@@ -31,6 +31,10 @@ Each target consumes
 source certificates and supplies its own translation and simulation theorem.
 The [MLIR implementation](Sys/Target/MLIR/Compile.lean) exposes the verified
 function as `compiled.target` and the proof as `compiled.refines`.
+The target evaluator takes `World.ofHandler handler heap []`. The proof
+relates its result, final heap and complete request history to the source
+for every handler permitted by the policy. The history and handler exist
+only in the model and add no parameters to the native function.
 
 ```sh
 lake build Sys Sys.Tests

@@ -17,14 +17,14 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
       body.eval handler (Env.iter ρ i x) h hist = (hist', .ok (y, h')) →
       (body.lower (Locals.iter env) yieldValue).eval
         (.cons (BitVec.ofNat 32 i) (.cons (BitVec.ofNat 64 i)
-          (.cons (encode t (a := a) x) (Range.bounds n vs)))) h =
-        .ok (ᵖ[encode t (a := a) y], h'))
+          (.cons (encode t (a := a) x) (Range.bounds n vs)))) (World.ofHandler handler h hist) =
+        .ok (ᵖ[encode t (a := a) y], World.ofHandler handler h' hist'))
     (remaining i : Nat) (bound : i + remaining ≤ 2^32) {x y : Value a}
     (initial : Fits t (a := a) x)
     (ok : evalUntil body.loopGuard.test (fun j v heap events => body.eval handler (Env.iter ρ j v) heap events)
       remaining i x h hist = (hist', .ok (y, h'))) :
     Range.iterate body.stop (Range.region (body.lower (Locals.iter env) yieldValue) (Range.bounds n vs))
-      remaining i ᵖ[encode t (a := a) x] h = .ok (ᵖ[encode t (a := a) y], h') := by
+      remaining i ᵖ[encode t (a := a) x] (World.ofHandler handler h hist) = .ok (ᵖ[encode t (a := a) y], World.ofHandler handler h' hist') := by
   induction remaining generalizing i x h hist with
   | zero => rw [evalUntil] at ok; cases ok; rfl
   | succ rest ih =>
@@ -51,18 +51,19 @@ theorem Program.fold_correct {body : Program (.u32 :: a :: Γ) a} {p : Policy}
       exact ih (i + 1) (by omega) (body.fits support (Env.Fits.iter fit i initial) e) ok
 
 /-- Each successful source execution is simulated through any enclosing
-continuation. The same heap is passed on, including all allocation identities. -/
+continuation. The target preserves allocation identities and the full request history. -/
 theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Handler)
     (env : Locals Γ Δ) (k : Cont t Δ a O) (ρ : Env Γ) (vs : Vals t Δ)
     (h : Heap) (hist : History) (rep : Represents env ρ vs) (fit : Env.Fits t ρ)
     {x : Value a} {h' : Heap} {hist' : History}
     (support : code.Supported p t) (ok : code.eval handler ρ h hist = (hist', .ok (x, h')))
-    (next : Continues k vs h' x out) : (code.lower env k).eval vs h = out := by
+    (next : Continues k vs (World.ofHandler handler h' hist') x out) :
+    (code.lower env k).eval vs (World.ofHandler handler h hist) = out := by
   induction code generalizing Δ O h hist h' hist' with
   | ret e =>
     rw [eval] at ok
     cases ok
-    exact e.lower_correct env k ρ vs h rep next
+    exact e.lower_correct env k ρ vs _ rep next
   | bind action body ia ib =>
     rw [eval] at ok
     cases ea : action.eval handler ρ h hist with
@@ -108,8 +109,8 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
     have chosen : (if ws.get v = 1 then l.lower (env.rename σ) yieldValue
-        else r.lower (env.rename σ) yieldValue).eval ws h =
-        .ok (ᵖ[encode t x], h') := by
+        else r.lower (env.rename σ) yieldValue).eval ws (World.ofHandler handler h hist) =
+        .ok (ᵖ[encode t x], World.ofHandler handler h' hist') := by
       rw [val, encode, Expr.eval, Expr.eval]
       rw [eval] at ok
       split at ok
@@ -128,8 +129,8 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
     have chosen : (if ws.get v = 1 then yes.lower (env.rename σ) yieldValue
-        else no.lower (env.rename σ) yieldValue).eval ws h =
-        .ok (ᵖ[encode t x], h') := by
+        else no.lower (env.rename σ) yieldValue).eval ws (World.ofHandler handler h hist) =
+        .ok (ᵖ[encode t x], World.ofHandler handler h' hist') := by
       rw [val, encode]
       rw [eval] at ok
       cases e : test.eval ρ with
@@ -143,11 +144,13 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     exact next (fun i => there (σ i)) here _ (fun i => keep i) rfl
   | length s =>
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.index, Arith.ofIndex, SSA.Op.simple,
-      Pack.select, Pack.append, Pack.get, val, encode, Slice.dim_ok (s.fits fit) ok.2,
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.index, Arith.ofIndex, SSA.Op.simple,
+      Pack.select, Pack.append, Pack.get, val, encode, Slice.dim_ok (s.fits fit) ok,
       Bind.bind, Except.bind, index_exact]
     apply next (fun j => there (there (there (σ j)))) here _ (fun j => keep j)
     exact congrArg UInt32.toBitVec (UInt32.ofNat_toNat (x := x))
@@ -164,13 +167,15 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       intro Θ σ v ws keep val
       apply Expr.lower_correct _ _ _ _ _ _ (rep.rename keep)
       intro Ξ τ idx zs keep' num
-      simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, SSA.Op.simple, Pack.select,
+      simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+        Pure.pure, Except.pure, Arith.toIndex, SSA.Op.simple, Pack.select,
         Pack.append, Pack.get, keep' v, val, num, encode, UInt32.toNat_toBitVec,
         Slice.load_ok (s.fits fit) load, Bind.bind, Except.bind]
       exact next (fun j => there (there (τ (σ j)))) here _
         (fun j => (keep' (σ j)).trans (keep j)) rfl
   | rmw kind s i e =>
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
@@ -178,14 +183,16 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     intro Ξ τ idx zs keep' num
     apply Expr.lower_correct _ _ _ _ _ _ (Represents.rename (rep.rename keep) keep')
     intro Λ υ u ls keep'' stored
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, SSA.Op.simple,
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.toIndex, SSA.Op.simple,
       Pack.select, Pack.append, Pack.get, keep'' idx, keep'' (τ v), keep' v, val, num, stored,
-      encode, UInt32.toNat_toBitVec, Slice.rmw_ok (s.fits fit) ok.2, Bind.bind, Except.bind]
+      encode, UInt32.toNat_toBitVec, Slice.rmw_ok (s.fits fit) ok, Bind.bind, Except.bind]
     exact next (fun j => there (there (υ (τ (σ j))))) here _
       (fun j => (keep'' (τ (σ j))).trans ((keep' (σ j)).trans (keep j))) rfl
   | set s i e =>
     cases x
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
@@ -193,13 +200,15 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     intro Ξ τ idx zs keep' num
     apply Expr.lower_correct _ _ _ _ _ _ (Represents.rename (rep.rename keep) keep')
     intro Λ υ u ls keep'' stored
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, Arith.const, SSA.Op.simple,
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.toIndex, Arith.const, SSA.Op.simple,
       Pack.select, Pack.append, Pack.get, keep'' idx, keep'' (τ v), keep' v, val, num, stored,
-      encode, UInt32.toNat_toBitVec, Slice.store_ok (s.fits fit) ok.2, Bind.bind, Except.bind]
+      encode, UInt32.toNat_toBitVec, Slice.store_ok (s.fits fit) ok, Bind.bind, Except.bind]
     exact next (fun j => there (there (υ (τ (σ j))))) here _
       (fun j => (keep'' (τ (σ j))).trans ((keep' (σ j)).trans (keep j))) rfl
   | borrow m s i n | reborrow m s i n =>
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
@@ -207,21 +216,24 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     intro Ξ τ idx zs keep' num
     apply Expr.lower_correct _ _ _ _ _ _ (Represents.rename (rep.rename keep) keep')
     intro Λ υ u ls keep'' stored
-    simp only [lowerSub, SSA.Block.letE, SSA.Block.eval, Arith.toIndex, Arith.index, SSA.Op.simple,
+    simp only [lowerSub, SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.toIndex, Arith.index, SSA.Op.simple,
       Pack.select, Pack.append, Pack.get, keep'' idx, keep'' (τ v), keep' v, val, num, stored,
       encode, UInt32.toNat_toBitVec, Bind.bind, Except.bind]
     first
-    | erw [Window.borrow_ok (s.fits fit) ok.2]
-    | erw [Window.reborrow_ok (s.fits fit) ok.2]
+    | erw [Window.borrow_ok (s.fits fit) ok]
+    | erw [Window.reborrow_ok (s.fits fit) ok]
     exact next (fun j => there (there (there (there (υ (τ (σ j))))))) here _
       (fun j => (keep'' (τ (σ j))).trans ((keep' (σ j)).trans (keep j))) rfl
   | width s =>
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.index, Arith.ofIndex, SSA.Op.simple,
-      Pack.select, Pack.append, Pack.get, val, encode, Window.dim_ok (s.fits fit) ok.2,
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.index, Arith.ofIndex, SSA.Op.simple,
+      Pack.select, Pack.append, Pack.get, val, encode, Window.dim_ok (s.fits fit) ok,
       Bind.bind, Except.bind, index_exact]
     apply next (fun j => there (there (there (σ j)))) here _ (fun j => keep j)
     exact congrArg UInt32.toBitVec (UInt32.ofNat_toNat (x := x))
@@ -238,7 +250,8 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       intro Θ σ v ws keep val
       apply Expr.lower_correct _ _ _ _ _ _ (rep.rename keep)
       intro Ξ τ idx zs keep' num
-      simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, SSA.Op.simple, Pack.select,
+      simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+        Pure.pure, Except.pure, Arith.toIndex, SSA.Op.simple, Pack.select,
         Pack.append, Pack.get, keep' v, val, num, encode, UInt32.toNat_toBitVec,
         Window.load_ok (s.fits fit) load, Bind.bind, Except.bind]
       exact next (fun j => there (there (τ (σ j)))) here _
@@ -246,6 +259,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
   | poke s i e =>
     cases x
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
@@ -253,45 +267,58 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     intro Ξ τ idx zs keep' num
     apply Expr.lower_correct _ _ _ _ _ _ (Represents.rename (rep.rename keep) keep')
     intro Λ υ u ls keep'' stored
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, Arith.const, SSA.Op.simple,
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.toIndex, Arith.const, SSA.Op.simple,
       Pack.select, Pack.append, Pack.get, keep'' idx, keep'' (τ v), keep' v, val, num, stored,
-      encode, UInt32.toNat_toBitVec, Window.store_ok (s.fits fit) ok.2, Bind.bind, Except.bind]
+      encode, UInt32.toNat_toBitVec, Window.store_ok (s.fits fit) ok, Bind.bind, Except.bind]
     exact next (fun j => there (there (υ (τ (σ j))))) here _
       (fun j => (keep'' (τ (σ j))).trans ((keep' (σ j)).trans (keep j))) rfl
   | release c =>
     cases x
     rw [eval, Prod.mk.injEq] at ok
+    obtain ⟨rfl, ok⟩ := ok
     rw [lower]
     apply Expr.lower_correct _ _ _ _ _ _ rep
     intro Θ σ v ws keep val
-    simp only [SSA.Block.letE, SSA.Block.eval, Arith.const, SSA.Op.simple, Pack.select,
-      Pack.append, val, encode, Slice.release_ok (c.fits fit) ok.2, Bind.bind, Except.bind]
+    simp only [SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, Arith.const, SSA.Op.simple, Pack.select,
+      Pack.append, val, encode, Slice.release_ok (c.fits fit) ok, Bind.bind, Except.bind]
     exact next (fun i => there (σ i)) here _ (fun i => keep i) rfl
   | allocSlice n =>
     have bound := (Program.allocSlice n).fits support fit ok
     simp only [eval] at ok
     split at ok
-    · cases ok
+    · rename_i grant
+      cases ok
+      simp only [grant] at next
       rw [lower]
       apply Expr.lower_correct _ _ _ _ _ _ rep
       intro Θ σ v ws keep val
-      simp only [SSA.Block.letE, SSA.Block.eval, Arith.toIndex, SSA.Op.simple,
+      simp only [SSA.Block.letE, SSA.Block.eval, granted, World.ofHandler,
+        Pure.pure, Except.pure, Arith.toIndex, SSA.Op.simple,
         Pack.select, Pack.append, Pack.get, val, encode, UInt32.toNat_toBitVec,
         Slice.alloc_ok (n := n.eval ρ) bound, Bind.bind, Except.bind]
+      erw [index_exact t (n.eval ρ), UInt32.ofNat_toNat]
       exact next (fun i => there (there (σ i))) here _ (fun i => keep i) rfl
     · cases ok
   | alloc =>
     simp only [eval] at ok
     split at ok
-    · cases ok
-      simp only [lower, SSA.Block.letE, SSA.Block.eval, Arith.index, SSA.Op.simple,
+    · rename_i grant
+      cases ok
+      simp only [grant] at next
+      simp only [lower, SSA.Block.letE, SSA.Block.eval, granted, World.ofHandler,
+        Pure.pure, Except.pure, Arith.index, SSA.Op.simple,
         Pack.select, Pack.append, Pack.get, Cell.alloc_ok, Bind.bind, Except.bind]
+      erw [show (1 : BitVec t.bits).toNat = 1 by cases t <;> decide]
       exact next (fun i => there (there i)) here _ (fun i => rfl) rfl
     · cases ok
   | dot4 args =>
     rw [eval, Prod.mk.injEq] at ok
-    have run := dot4_ok (args.fits fit) ok.2
-    simp only [lower, SSA.Block.letE, SSA.Block.eval, args.select env vs rep, Func.call,
+    obtain ⟨rfl, ok⟩ := ok
+    have run := dot4_ok (args.fits fit) ok
+    simp only [lower, SSA.Block.letE, SSA.Block.eval, onHeap, World.ofHandler,
+      Pure.pure, Except.pure, args.select env vs rep, Func.call,
       run, Bind.bind, Except.bind]
     exact next there here (.cons (encode t (a := .u32) x) vs) (fun _ => rfl) rfl
   | foreign decl l r =>
@@ -304,7 +331,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
       intro Θ σ u ws keep left
       apply Expr.lower_correct _ _ _ _ _ _ (rep.rename keep)
       intro Ξ τ v zs keep' right
-      simp only [SSA.Block.letE, SSA.Block.eval, Pack.select, keep' u, left, right, encode,
+      simp only [SSA.Block.letE, SSA.Block.eval, World.ofHandler, Pack.select, keep' u, left, right, encode,
         Foreign.op, UInt32.ofBitVec_toBitVec, agree, Bind.bind, Except.bind]
       exact next (fun i => there (τ (σ i))) here _ (fun i => (keep' (σ i)).trans (keep i)) rfl
     · cases ok
@@ -313,7 +340,7 @@ theorem Program.lower_correct (code : Program Γ a) {p : Policy} (handler : p.Ha
     split at ok
     · cases ok
       rw [lower]
-      exact Expr.unit.lower_correct env k ρ vs h rep next
+      exact Expr.unit.lower_correct env k ρ vs _ rep next
     · cases ok
   | checkedDiv l r =>
     rw [eval] at ok
@@ -356,35 +383,38 @@ def finish : {a : Ty} → Cont t Δ a (results a)
   | .slice, _, _, v => .ret ᵖ[v]
   | .cell, _, _, v => .ret ᵖ[v]
 
-theorem finish_ok (vs : Vals t Δ) (h : Heap) (x : Value a) :
+theorem finish_ok (vs : Vals t Δ) (h : World) (x : Value a) :
     Continues (finish (a := a)) vs h x (.ok (output t (a := a) x, h)) := by
   intro Θ σ v ws keep eq
   cases a <;> simp only [finish, SSA.Block.eval, Pack.select, eq, output]
 
 def Program.function (code : Program Γ a) (t : Target) :
-    Func t (Γ.map Ty.lower) (results a) :=
+    Func t (Γ.map Ty.lower) (results a) World :=
   .single (code.lower arguments finish)
 
 theorem Program.simulate (code : Program Γ a) (t : Target) {p : Policy} (handler : p.Handler)
     (ρ : Env Γ) (h : Heap) {x : Value a} {h' hist}
     (fit : Env.Fits t ρ) (support : code.Supported p t) (ok : code.eval handler ρ h [] = (hist, .ok (x, h'))) :
-    (code.function t).eval (inputs t ρ) h = .ok (output t (a := a) x, h') := by
+    (code.function t).eval (inputs t ρ) (World.ofHandler handler h []) =
+      .ok (output t (a := a) x, World.ofHandler handler h' hist) := by
   have exec := code.lower_correct handler arguments finish ρ _ h [] (inputs_rep t ρ) fit support ok
     (finish_ok _ _ _)
   simp only [function, Func.single, Func.eval, exec, Bind.bind, Except.bind]
   cases a <;> rfl
 
 /-- The ABI precondition requires the source contract and representable input extents. -/
-def requires (t : Target) (P : Env Γ → Heap → Prop) : SSA.Pre t (Γ.map Ty.lower) :=
-  fun args h => ∃ ρ, P ρ h ∧ Env.Fits t ρ ∧ args = inputs t ρ
+def requires (t : Target) (p : Policy) (P : Env Γ → Heap → Prop) : SSA.Pre t (Γ.map Ty.lower) World :=
+  fun args w => ∃ (handler : p.Handler) (ρ : Env Γ) (h : Heap), P ρ h ∧ Env.Fits t ρ ∧ args = inputs t ρ ∧
+    w = World.ofHandler handler h []
 
 structure Target.MLIR.Compiled (t : Target) (src : Certified Γ a p P Q) where
-  target : SSA.Verified (requires t P) (results a)
+  target : SSA.Verified (requires t p P) (results a)
   refines : ∀ (handler : p.Handler) (ρ : Env Γ) (h : Heap), P ρ h → Env.Fits t ρ →
     ∃ n x h' hist,
       (src.program.denote ρ).run handler n h = (hist, some (.ok (x, h'))) ∧
       Q ρ h x h' hist ∧
-      target.code.eval (inputs t ρ) h = .ok (output t (a := a) x, h')
+      target.code.eval (inputs t ρ) (World.ofHandler handler h []) =
+        .ok (output t (a := a) x, World.ofHandler handler h' hist)
 
 macro "sys_support" : tactic => `(tactic|
       first
@@ -398,9 +428,9 @@ def Target.MLIR.compile (t : Target) (src : Certified Γ a p P Q)
   target := {
     code := src.program.function t
     safe := by
-      rintro _ h ⟨ρ, pre, fit, rfl⟩
-      obtain ⟨x, h', _, _, ok, _⟩ := src.eval_correct p.fallback ρ h pre
-      exact ⟨_, h', src.program.simulate t p.fallback ρ h fit support ok⟩
+      rintro _ _ ⟨handler, ρ, h, pre, fit, rfl, rfl⟩
+      obtain ⟨x, h', _, _, ok, _⟩ := src.eval_correct handler ρ h pre
+      exact ⟨_, _, src.program.simulate t handler ρ h fit support ok⟩
   }
   refines := by
     intro handler ρ h pre fit

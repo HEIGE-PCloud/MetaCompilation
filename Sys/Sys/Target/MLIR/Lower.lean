@@ -65,15 +65,43 @@ theorem Represents.push {env : Locals Γ Δ} {vs : Vals t Δ} {x : Value a} {v :
   | here => exact val
   | there i => exact rep i
 
-abbrev Cont (t : Target) (Δ : Ctx) (a : Ty) (O : Ctx) :=
-  ∀ {Θ : Ctx}, Ren Δ Θ → Var Θ a.lower → SSA.Block t Θ O
+/-- The allocator may consult replies to earlier requests. This state is
+part of the semantics only. It adds no registers to the emitted ABI. -/
+structure World where
+  heap : Heap
+  history : History
+  grant : History → UInt32 → Bool
 
-def Continues (k : Cont t Δ a O) (vs : Vals t Δ) (h : Heap) (x : Value a)
-    (out : Except Fault (Vals t O × Heap)) : Prop :=
+def World.ofHandler {p : Policy} (handler : p.Handler) (heap : Heap) (history : History) : World :=
+  ⟨heap, history, fun events n => (handler events (.allocate n)).val⟩
+
+/-- Lift a heap operation without changing its printer or recording a request. -/
+def onHeap (op : SSA.Op t I O) : SSA.Op t I O 0 World where
+  region := op.region
+  eval xs _ w := do
+    let (ys, heap) ← op.eval xs (fun i => Fin.elim0 i) w.heap
+    return (ys, {w with heap})
+  render := op.render
+
+/-- Ordinary allocation can only succeed on certified paths. Record that
+success so later requests see the same history as the source. -/
+def granted : SSA.Op t [.index] [MemRef.vector] 0 World where
+  region := MemRef.alloc (t := t) |>.region
+  eval xs _ w := do
+    let (ys, heap) ← MemRef.alloc.eval xs (fun i => Fin.elim0 i) w.heap
+    let event : Event := ⟨.allocate (UInt32.ofNat (xs.get .here).toNat), true⟩
+    return (ys, {w with heap, history := event :: w.history})
+  render := MemRef.alloc (t := t) |>.render
+
+abbrev Cont (t : Target) (Δ : Ctx) (a : Ty) (O : Ctx) :=
+  ∀ {Θ : Ctx}, Ren Δ Θ → Var Θ a.lower → SSA.Block t Θ O World
+
+def Continues (k : Cont t Δ a O) (vs : Vals t Δ) (h : World) (x : Value a)
+    (out : Except Fault (Vals t O × World)) : Prop :=
   ∀ {Θ} (σ : Ren Δ Θ) (v : Var Θ a.lower) (ws : Vals t Θ),
     Preserves σ vs ws → ws.get v = encode t (a := a) x → (k σ v).eval ws h = out
 
-def Expr.lower (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) : SSA.Block t Δ O :=
+def Expr.lower (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) : SSA.Block t Δ O World :=
   match e with
   | .var v => k (fun i => i) (env v)
   | .const x => .letE (Arith.const 32 x.toBitVec) ᵖ[] (k there here)
@@ -132,7 +160,7 @@ def Expr.lower (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) : SSA.Bl
         .letE (Arith.binary .mul 32) ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)
 
 theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
-    (ρ : Env Γ) (vs : Vals t Δ) (h : Heap) (rep : Represents env ρ vs)
+    (ρ : Env Γ) (vs : Vals t Δ) (h : World) (rep : Represents env ρ vs)
     (next : Continues k vs h (e.eval ρ) out) : (e.lower env k).eval vs h = out := by
   induction e generalizing Δ with
   | var i => exact next (fun j => j) (env i) vs (fun _ => rfl) (rep i)
@@ -205,7 +233,7 @@ theorem Expr.lower_correct (e : Expr Γ a) (env : Locals Γ Δ) (k : Cont t Δ a
 
 def yieldValue : Cont t Δ a [a.lower] := fun _ v => .ret ᵖ[v]
 
-theorem yieldValue_ok (vs : Vals t Δ) (h : Heap) (x : Value a) :
+theorem yieldValue_ok (vs : Vals t Δ) (h : World) (x : Value a) :
     Continues (yieldValue (a := a)) vs h x (.ok (ᵖ[encode t (a := a) x], h)) := by
   intro Θ σ v ws keep eq
   simp only [yieldValue, SSA.Block.eval, Pack.select, eq]
@@ -257,19 +285,21 @@ theorem Represents.iter {env : Locals Γ Δ} {vs : Vals t Δ} (rep : Represents 
     | there v => exact rep v
 
 def lowerSub (layout : Layout) (base : Var Δ (.memref [none] layout))
-    (start count : Var Δ word) (k : Cont t Δ (.window m) O) : SSA.Block t Δ O :=
+    (start count : Var Δ word) (k : Cont t Δ (.window m) O) : SSA.Block t Δ O World :=
   .letE Arith.toIndex ᵖ[start] <|
   .letE Arith.toIndex ᵖ[there count] <|
   .letE (Arith.index 1) ᵖ[] <|
-  .letE (MemRef.subview layout) ᵖ[there (there (there base)), there (there here), there here, here]
+  .letE (onHeap (MemRef.subview layout)) ᵖ[there (there (there base)), there (there here), there here, here]
     (k (fun j => there (there (there (there j)))) here)
 
-def Foreign.op (f : Foreign) : SSA.Op t [word, word] [word] 0 where
+def Foreign.op (f : Foreign) : SSA.Op t [word, word] [word] 0 World where
   region := Fin.elim0
   eval := fun ᵖ[x, y] _ h =>
     match f.model (UInt32.ofBitVec x) (UInt32.ofBitVec y) with
     | none => .error .foreignContract
-    | some r => .ok (ᵖ[r.toBitVec], h)
+    | some r =>
+      let event : Event := ⟨.foreign f.symbol (UInt32.ofBitVec x) (UInt32.ofBitVec y), r⟩
+      .ok (ᵖ[r.toBitVec], {h with history := event :: h.history})
   render := fun ᵖ[x, y] _ _ => do
     let decl := "  func.func private @" ++ f.symbol ++ "(i32, i32) -> i32\n"
     unless (← get).imports.contains decl do
@@ -292,7 +322,7 @@ theorem LoopGuard.lower_test {a : Ty} {body : Program (.u32 :: a :: Γ) a}
 abbrev Program.stop (body : Program (.u32 :: a :: Γ) a) := body.loopGuard.lower
 
 def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O) :
-    SSA.Block t Δ O :=
+    SSA.Block t Δ O World :=
   match code with
   | .ret x => x.lower env k
   | .bind action body =>
@@ -314,20 +344,20 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
       (k (fun i => there (σ i)) here)
   | .length s => s.lower env fun σ v =>
     .letE (Arith.index 0) ᵖ[] <|
-    .letE (MemRef.dim [none]) ᵖ[there v, here] <|
+    .letE (onHeap (MemRef.dim [none])) ᵖ[there v, here] <|
     .letE Arith.ofIndex ᵖ[here] (k (fun j => there (there (there (σ j)))) here)
   | .get s i => s.lower env fun σ v => i.lower (env.rename σ) fun τ index =>
     .letE Arith.toIndex ᵖ[index] <|
-    .letE (MemRef.load [none]) ᵖ[there (τ v), here] (k (fun j => there (there (τ (σ j)))) here)
+    .letE (onHeap (MemRef.load [none])) ᵖ[there (τ v), here] (k (fun j => there (there (τ (σ j)))) here)
   | .rmw kind s i x => s.lower env fun σ v => i.lower (env.rename σ) fun τ index =>
     x.lower (Locals.rename (env.rename σ) τ) fun υ u =>
       .letE Arith.toIndex ᵖ[υ index] <|
-      .letE (MemRef.rmw kind) ᵖ[there u, there (υ (τ v)), here]
+      .letE (onHeap (MemRef.rmw kind)) ᵖ[there u, there (υ (τ v)), here]
         (k (fun j => there (there (υ (τ (σ j))))) here)
   | .set s i x => s.lower env fun σ v => i.lower (env.rename σ) fun τ index =>
     x.lower (Locals.rename (env.rename σ) τ) fun υ u =>
       .letE Arith.toIndex ᵖ[υ index] <|
-      .letE (MemRef.store [none]) ᵖ[there u, there (υ (τ v)), here] <|
+      .letE (onHeap (MemRef.store [none])) ᵖ[there u, there (υ (τ v)), here] <|
       .letE (Arith.const 1 0) ᵖ[] (k (fun j => there (there (υ (τ (σ j))))) here)
   | .borrow _ s i n => s.lower env fun σ v => i.lower (env.rename σ) fun τ start =>
     n.lower (Locals.rename (env.rename σ) τ) fun υ count =>
@@ -337,26 +367,26 @@ def Program.lower (code : Program Γ a) (env : Locals Γ Δ) (k : Cont t Δ a O)
       lowerSub .strided (υ (τ v)) (υ start) count (fun ξ => k (fun j => ξ (υ (τ (σ j)))))
   | .width w => w.lower env fun σ v =>
     .letE (Arith.index 0) ᵖ[] <|
-    .letE (MemRef.dim [none] .strided) ᵖ[there v, here] <|
+    .letE (onHeap (MemRef.dim [none] .strided)) ᵖ[there v, here] <|
     .letE Arith.ofIndex ᵖ[here] (k (fun j => there (there (there (σ j)))) here)
   | .peek w i => w.lower env fun σ v => i.lower (env.rename σ) fun τ index =>
     .letE Arith.toIndex ᵖ[index] <|
-    .letE (MemRef.load [none] .strided) ᵖ[there (τ v), here] (k (fun j => there (there (τ (σ j)))) here)
+    .letE (onHeap (MemRef.load [none] .strided)) ᵖ[there (τ v), here] (k (fun j => there (there (τ (σ j)))) here)
   | .poke w i x => w.lower env fun σ v => i.lower (env.rename σ) fun τ index =>
     x.lower (Locals.rename (env.rename σ) τ) fun υ u =>
       .letE Arith.toIndex ᵖ[υ index] <|
-      .letE (MemRef.store [none] .strided) ᵖ[there u, there (υ (τ v)), here] <|
+      .letE (onHeap (MemRef.store [none] .strided)) ᵖ[there u, there (υ (τ v)), here] <|
       .letE (Arith.const 1 0) ᵖ[] (k (fun j => there (there (υ (τ (σ j))))) here)
   | .alloc =>
     .letE (Arith.index 1) ᵖ[] <|
-    .letE MemRef.alloc ᵖ[here] (k (fun i => there (there i)) here)
+    .letE granted ᵖ[here] (k (fun i => there (there i)) here)
   | .allocSlice n => n.lower env fun σ v =>
     .letE Arith.toIndex ᵖ[v] <|
-    .letE MemRef.alloc ᵖ[here] (k (fun i => there (there (σ i))) here)
+    .letE granted ᵖ[here] (k (fun i => there (there (σ i))) here)
   | .release c => c.lower env fun σ v =>
-    .letE MemRef.dealloc ᵖ[v] <|
+    .letE (onHeap MemRef.dealloc) ᵖ[v] <|
     .letE (Arith.const 1 0) ᵖ[] (k (fun i => there (σ i)) here)
-  | .dot4 args => .letE SIMD.dot.call (args.lower env) (k there here)
+  | .dot4 args => .letE (onHeap SIMD.dot.call) (args.lower env) (k there here)
   | .foreign decl l r => l.lower env fun σ u =>
     r.lower (env.rename σ) fun τ v =>
       .letE decl.op ᵖ[τ u, v] (k (fun i => there (τ (σ i))) here)

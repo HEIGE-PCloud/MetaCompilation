@@ -21,32 +21,48 @@ namespace Sys.Tests
 example := Sys.Target.MLIR.compile .p32 selectSpec.certify
 example := Sys.Target.MLIR.compile .p64 selectSpec.certify
 
-example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] #[] =
-    .ok (ᵖ[7], #[]) := rfl
+private def initial (h : Heap) := World.ofHandler Policy.reliable.fallback h []
 
-example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 1] #[] =
+example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] (initial #[]) =
+    .ok (ᵖ[7], (initial #[])) := rfl
+
+example : (guarded.function .p64).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 1] (initial #[]) =
     .error .invalidRef := rfl
 
 private def writeResult (x : Word) := do
   let (_, h) ← (chooseCell.function .p32).eval
-    ᵖ[SSA.View.vector ⟨0⟩ 1, SSA.View.vector ⟨1⟩ 1, x] twoCells
-  let (a, _) ← Heap.load 1 ⟨0⟩ 0 h
-  let (b, _) ← Heap.load 1 ⟨1⟩ 0 h
+    ᵖ[SSA.View.vector ⟨0⟩ 1, SSA.View.vector ⟨1⟩ 1, x] (initial twoCells)
+  let (a, _) ← Heap.load 1 ⟨0⟩ 0 h.heap
+  let (b, _) ← Heap.load 1 ⟨1⟩ 0 h.heap
   return (a, b)
 
 example : writeResult 0 = .ok (4294967295, 9) := rfl
 example : writeResult 3 = .ok (7, 2) := rfl
 
-example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 2] twoCells =
+example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 2] (initial twoCells) =
     .error .outOfBounds := rfl
 
-example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] twoCells =
-    .ok (ᵖ[], twoCells) := rfl
+example : (fill.function .p32).eval ᵖ[SSA.View.vector ⟨0⟩ 1, 0] (initial twoCells) =
+    .ok (ᵖ[], (initial twoCells)) := rfl
 
 -- Shifts follow UInt32 semantics, even where a raw MLIR shift is poison.
 def shift := sys% (n : UInt32) do return 1 <<< n
-example : (shift.function .p32).eval ᵖ[32] #[] = .ok (ᵖ[1], #[]) := rfl
-example : (shift.function .p64).eval ᵖ[63] #[] = .ok (ᵖ[2147483648], #[]) := rfl
+example : (shift.function .p32).eval ᵖ[32] (initial #[]) = .ok (ᵖ[1], (initial #[])) := rfl
+example : (shift.function .p64).eval ᵖ[63] (initial #[]) = .ok (ᵖ[2147483648], (initial #[])) := rfl
+
+private def allocateAndRelease := sys% (n : UInt32) do
+  let s ← allocSlice n
+  release s
+
+private def twice := sys% () do
+  for i in [:2] do
+    call allocateAndRelease i
+  return 7
+
+-- Through a loop and a call, events are newest first and retain the size.
+example : (twice.function .p64).eval ᵖ[] (initial #[]) =
+    .ok (ᵖ[7], World.ofHandler Policy.reliable.fallback #[none, none]
+      [⟨.allocate 1, true⟩, ⟨.allocate 0, true⟩]) := by rfl
 
 -- The same semantic domain includes the infinite counter from Phase 1.
 example (x : Word) (h : Heap) :
@@ -78,7 +94,7 @@ def stopped (body : LoopBody) : Bool :=
 
 -- An inert branch permits stopping even when the skipped body would fault.
 #guard match SSA.Range.iterate (a := .prod SSA.flag SSA.word) (t := .p32)
-    .first (fun _ _ => .error .divisionByZero) (2^32 - 1) 0 ᵖ[(1, 7)] #[] with
+    .first (fun _ _ => .error .divisionByZero) (2^32 - 1) 0 ᵖ[(1, 7)] (#[] : Heap) with
   | .ok (ᵖ[(_, v)], _) => v == 7
   | .error _ => false
 
