@@ -9,7 +9,9 @@ The verified compiler supports [typed Sys programs](#the-sys-language), folds ov
 [in-place pair updates](#in-place-reversal) and [byte transfers](#byte-transfers).
 It uses the repository's Lean toolchain and has no external Lean dependencies.
 
-**Phase 5 complete for the initial language · Phase 6 and M10 complete for the initial optimization rules · M11 concurrent queue complete for the SPSC protocol · M12 tiled transpose implemented.**
+**M0–M12 implemented.** The four Phase 8 experiments cover specific programs.
+Phase 7 remains deferred. The current Sys compiler supports finite programs
+with bounded loops. See [the language](#the-sys-language) for its scope.
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
@@ -1187,7 +1189,7 @@ compilation guarantees.
 - [x] **Concurrency, first protocol.** Model acquire-release flag handoff and prove bounded single-producer/single-consumer attempts. General weak memory and multi-producer queues remain future work.
 - [x] **GPU programming, tiled transpose.** Verify indexing, shared memory, barrier placement, tiling and equivalence to the scalar result.
 - [x] **Operating systems, executable model.** Check page-table lookup, privilege checks, a one-word input device and finite prefixes of an interrupt service.
-- [ ] **Agent-generated compilers.** Let agents propose representations, compilers and optimizations. Check proofs against the original specification before benchmarking candidates.
+- [x] **External proposals, first experiment.** Accept candidate tile schedules as data, check their proofs against the scalar specification and benchmark certified variants. The proposal language only selects lane orders. General compiler synthesis remains open.
 
 [Page-table translation](MLIR/Sys/VM.lean) takes an initialized table
 and a 32-bit virtual address. Each page is 4096 bytes. The two low
@@ -1203,6 +1205,24 @@ sequence equals the delivered sequence followed by the pending word,
 if any. The paging operation compiles to native code. The device and
 privilege transitions run in Lean and make no host hardware changes.
 The model assumes a trusted handler and gives no scheduler fairness guarantee.
+
+[Schedule validation](MLIR/Sys/Schedule.lean) gives an external optimizer
+or agent a small proposal interface. Propose a load order and a store order
+for a tiled transpose. The first letter selects the row lane and the second
+the column lane. Each must be a permutation of x and y. The checker constructs
+a `Kernel` with a proof for both passes. The proof covers the whole input
+domain, independently of benchmark shapes. Invalid submissions produce
+no MLIR. An agent supplies no executable Lean code.
+
+```sh
+lake build mlirExample
+.lake/build/bin/mlirExample schedule device yx xy | mlir-opt
+python3 MLIR/bench_transpose.py --proposal yx xy --proposal yx yx
+```
+
+Omit `--proposal` to measure all four CPU schedules against scalar Sys.
+The benchmark checks a separate reference result and the source buffer
+before timing. It excludes compilation, checking, allocation and GPU launch.
 
 ## Program milestones
 
@@ -1438,6 +1458,20 @@ lake build mlirExample
 ```
 
 ## Verification log
+
+### 2026-12-24 — Schedule validation
+
+- The [benchmark](bench_transpose.py) checked all four proposals. CPU median
+  microseconds per call in one Apple Silicon run over ten batches were
+
+  | Shape | Scalar | xy/xy | xy/yx | yx/xy | yx/yx |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | 31×49 | 2.49 | 3.53 | 3.55 | 3.21 | 3.28 |
+  | 256×256 | 45.58 | 56.23 | 56.81 | 44.26 | 44.85 |
+  | 1024×1024 | 902.12 | 1099.71 | 1022.73 | 918.42 | 809.00 |
+
+  The fastest schedule differed across sizes. These CPU measurements do
+  not predict device performance.
 
 ### 2026-12-24 — Virtual memory and interrupts
 

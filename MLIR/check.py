@@ -11,8 +11,8 @@ from threading import Barrier
 from time import monotonic, sleep
 
 
-def build_native(root, emitter, tmp, example, name):
-    ir = subprocess.check_output([emitter, example])
+def build_native(root, emitter, tmp, example, name, *args):
+    ir = subprocess.check_output([emitter, example, *args])
     if example in ("sysForeign", "sysForeign32"):
         check(ir.count(b"func.func private @sys_import_remainder("), 1)
         check(ir.count(b"func.call @sys_import_remainder("), 2)
@@ -123,6 +123,11 @@ def check_transpose(root, emitter, tmp):
     for op in (b"ld.global.", b"st.shared.", b"bar.sync", b"ld.shared.", b"st.global."):
         position = ptx.index(op, position) + len(op)
 
+    for load, store in (("xx", "yx"), ("xy", "yy"), ("invalid", "xy")):
+        bad = subprocess.run([emitter, "schedule", "serial", load, store], capture_output=True)
+        if bad.returncode == 0 or bad.stdout or b"permutation" not in bad.stderr:
+            raise AssertionError(("should reject schedule", load, store))
+    check(subprocess.check_output([emitter, "schedule", "device", "yx", "xy"]), ir)
     fn = build_native(root, emitter, tmp, "sysTranspose", "sys_transpose").sys_transpose
     scalar = build_native(root, emitter, tmp, "sysTransposeScalar",
                           "sys_transpose_scalar").sys_transpose_scalar

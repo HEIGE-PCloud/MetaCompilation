@@ -2,7 +2,7 @@ module
 
 import MLIR.Sys.Examples
 import MLIR.Sys.QueueNative
-import MLIR.Sys.Transpose
+import MLIR.Sys.Schedule
 import MLIR.Sys.VM
 import MLIR.Sys.WindowExample
 import MLIR.Sys.Search
@@ -116,6 +116,13 @@ public def main (args : List String) : IO Unit := do
       pure ((MLIR.Sys.compile .p32 MLIR.Sys.Linked.reverseChecked.certify).target.emit "sys_list_reverse32")
     | ["sysLookup"] => pure ((MLIR.Sys.VM.compiled .p64).target.emit "sys_lookup")
     | ["sysLookup32"] => pure ((MLIR.Sys.VM.compiled .p32).target.emit "sys_lookup32")
+    | ["schedule", target, loadAxes, storeAxes] => do
+      let some kernel := MLIR.Sys.GPU.Search.check loadAxes storeAxes
+        | throw (IO.userError "each lane order must be a permutation of x and y")
+      match target with
+      | "serial" => pure (kernel.emit .serial)
+      | "device" => pure (kernel.emit .device)
+      | _ => throw (IO.userError "expected serial or device")
     | ["gpuTranspose"] => pure (MLIR.Sys.GPU.transposeKernel.emit .device)
     | ["sysTransposeScalar"] =>
       pure ((MLIR.Sys.GPU.compiled .p64).target.emit "sys_transpose_scalar")
@@ -242,7 +249,7 @@ public def main (args : List String) : IO Unit := do
       "memcpy|memcpy32|memmove|memmove32|weighted|read2d|popcount|" ++
       "sysIncrement|sysIncrement32|sysSquare|sysDivide|sysTwice|sysBounded|" ++
       "sysExchange|sysExchange32|sysSum|sysSum32|sysSearch|sysSearch32|" ++
-      "sysLookup|sysLookup32|gpuTranspose|sysTranspose|sysTransposeScalar|sysQueuePush|sysQueuePush32|sysQueuePop|sysQueuePop32|sysQueueAdvance|sysQueueAdvance32|" ++
+      "schedule <serial|device> <xy|yx> <xy|yx>|sysLookup|sysLookup32|gpuTranspose|sysTranspose|sysTransposeScalar|sysQueuePush|sysQueuePush32|sysQueuePop|sysQueuePop32|sysQueueAdvance|sysQueueAdvance32|" ++
       "sysParity|sysParity32|sysStored|sysStored32|sysByteLE|sysByteLE32|sysByteBE|sysByteBE32|sysMatrix|sysMatrix32|sysMatrixColumns|sysMatrixColumns32|sysMatrixVector|sysMatrixVector32|sysSeparate|sysSeparate32|sysFused|sysFused32|sysScratch|sysScratch32|sysBaseline|sysBaseline32|sysOptimized|sysOptimized32|sysForeign|sysForeign32|sysTable|sysTable32|sysMean|sysMean32|sysArena|sysArena32|sysBox|sysBox32|sysHash|sysHash32|sysHandle|sysHandle32|sysSpan|sysSpan32|sysVec|sysVec32|sysList|sysList32|" ++
       "sysPool|sysPool32|sysListReverse|sysListReverse32|sysWindow|sysWindow32|" ++
       "sysWindowSum|sysWindowSum32|sysWindowReference|sysReference]"))
