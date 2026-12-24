@@ -2,6 +2,7 @@
 
 from math import comb, gcd
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -27,6 +28,27 @@ def check(binary, args, expected, stdin=None):
     result = subprocess.run([binary, *map(str, args)], input=stdin, stdout=subprocess.PIPE, check=True, timeout=10)
     if result.stdout != f"{expected}\n".encode():
         raise AssertionError((binary.name, args, expected, result.stdout))
+
+
+def check_upper(binary):
+    def compare(args, data, expected):
+        result = subprocess.run([binary, *args], input=data, capture_output=True, check=True, timeout=10)
+        if result.stdout != expected or result.stderr:
+            raise AssertionError(("Upper", args, len(expected), result.stdout[:100], result.stderr))
+
+    compare(["aZ café"], b"ignored", "AZ CAFé".encode())
+    compare([""], b"ignored", b"")
+    for n in (0, 1, 256, 4095, 4096, 4097, 2**20 + 1):
+        data = (bytes(range(256)) * (n // 256 + 1))[:n]
+        compare([], data, data.upper())
+    reject(binary, "one", "two")
+    # A read-only descriptor makes writes fail even when stdio buffers
+    # the whole result until the final flush.
+    with open(os.devnull, "rb") as sink:
+        for data in (b"x", b"x" * 65536):
+            result = subprocess.run([binary], input=data, stdout=sink, timeout=10)
+            if result.returncode != 1:
+                raise AssertionError(("Upper output error", len(data), result.returncode))
 
 
 def check_reserve(binary):
@@ -96,6 +118,9 @@ def main():
 
     check_reserve(build("Reserve"))
     print("Reserve passed")
+
+    check_upper(build("Upper"))
+    print("Upper passed")
 
     words = build("WordCount")
     check(words, ["one   two\tthree"], 3)

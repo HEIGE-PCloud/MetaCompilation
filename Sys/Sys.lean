@@ -25,4 +25,5 @@ public import Sys.HashMap
 public import Sys.Box
 public import Sys.Arena
 public import Sys.Array
+public import Sys.Map
 public import Sys.Link

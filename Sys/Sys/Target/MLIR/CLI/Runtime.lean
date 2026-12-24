@@ -152,7 +152,7 @@ def inplace := r#"
   }
 "#
 
-def text := r#"
+private def readBytes := r#"
   llvm.func @strlen(!llvm.ptr) -> i64
   llvm.func @read(i32, !llvm.ptr, i64) -> i64
   llvm.func @realloc(!llvm.ptr, i64) -> !llvm.ptr
@@ -202,7 +202,7 @@ def text := r#"
     llvm.unreachable
   }
 
-  func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
+  func.func private @input_words(%argc: i32, %argv: !llvm.ptr) -> memref<?xi32> {
     %two = arith.constant 2 : i32
     %many = arith.cmpi ugt, %argc, %two : i32
     cf.cond_br %many, ^invalid, ^input
@@ -238,12 +238,56 @@ def text := r#"
     scf.if %stream {
       llvm.call @free(%src) : (!llvm.ptr) -> ()
     }
+    return %words : memref<?xi32>
+  }
+"#
+
+def text := readBytes ++ r#"
+  func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
+    %words = func.call @input_words(%argc, %argv) : (i32, !llvm.ptr) -> memref<?xi32>
     %result = func.call @sys_text(%words) : (memref<?xi32>) -> i32
     memref.dealloc %words : memref<?xi32>
     func.call @decimal(%result) : (i32) -> ()
     func.call @newline() : () -> ()
     %zero = arith.constant 0 : i32
     return %zero : i32
+  }
+"#
+
+def filter := readBytes ++ r#"
+  llvm.func @fflush(!llvm.ptr) -> i32
+
+  // Preserve binary data, including NUL. Report both immediate and
+  // delayed errors from the buffered stdout stream.
+  func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
+    %words = func.call @input_words(%argc, %argv) : (i32, !llvm.ptr) -> memref<?xi32>
+    func.call @sys_filter(%words) : (memref<?xi32>) -> ()
+    %zero = arith.constant 0 : i32
+    %one = arith.constant 1 : i32
+    %mask = arith.constant 255 : i32
+    %start = arith.constant 0 : index
+    %step = arith.constant 1 : index
+    %n = memref.dim %words, %start : memref<?xi32>
+    cf.br ^check(%start : index)
+  ^check(%i: index):
+    %more = arith.cmpi ult, %i, %n : index
+    cf.cond_br %more, ^emit, ^flush
+  ^emit:
+    %word = memref.load %words[%i] : memref<?xi32>
+    %byte = arith.andi %word, %mask : i32
+    %out = llvm.call @putchar(%byte) : (i32) -> i32
+    %failed = arith.cmpi slt, %out, %zero : i32
+    %next = arith.addi %i, %step : index
+    cf.cond_br %failed, ^done(%one : i32), ^check(%next : index)
+  ^flush:
+    %null = llvm.mlir.zero : !llvm.ptr
+    %rc = llvm.call @fflush(%null) : (!llvm.ptr) -> i32
+    %ok = arith.cmpi eq, %rc, %zero : i32
+    %status = arith.select %ok, %zero, %one : i32
+    cf.br ^done(%status : i32)
+  ^done(%result: i32):
+    memref.dealloc %words : memref<?xi32>
+    return %result : i32
   }
 "#
 

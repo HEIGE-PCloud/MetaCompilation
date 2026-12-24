@@ -1,6 +1,8 @@
 module
 import Sys.ArrayExample
 import Sys.Handle
+import Sys.Map
+meta import Sys.Map
 meta import Sys.Eval
 meta import Sys.ArrayExample
 
@@ -83,5 +85,19 @@ private def checkRebind : Bool :=
   | .error _ => false
 
 #guard checkRebind
+
+private def mappedWords (owned : Bool) (last : Option Word) := do
+  let ρ : Env [.slice] := Env.push (t := .slice) Env.empty ⟨⟨1⟩, 2⟩
+  let h : Heap := #[some ⟨1, false, fun _ => some 91⟩,
+    some ⟨2, owned, fun i => if i = 0 then some 1 else last⟩]
+  let (_, after) ← ((Slice.mapInPlace Tables.shift).eval Policy.unrestricted.fallback ρ h []).2
+  let (other, _) ← Heap.load 1 ⟨0⟩ 0 after
+  let (first, _) ← Heap.load 2 ⟨1⟩ 0 after
+  let (second, _) ← Heap.load 2 ⟨1⟩ 1 after
+  return (other, first, second, after[1]?.join.map Buffer.owned)
+
+#guard mappedWords true (some 0) matches .ok (91, 39, 7, some true)
+#guard mappedWords false (some 2) matches .ok (91, 39, 71, some false)
+#guard mappedWords true none matches .error .uninitialized
 
 end Sys.ArrayTests

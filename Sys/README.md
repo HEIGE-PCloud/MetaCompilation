@@ -66,6 +66,7 @@ invocation. The [typed CLI](Sys/Target/MLIR/CLI.lean) adds a trusted native MLIR
 ./Sys/Example/run PrefixSum 3 1 4 1 5
 ./Sys/Example/run Decimal "1_024KiB"
 printf 'hello\nthere' | ./Sys/Example/run FirstLine
+printf 'Hi, Sys!\n' | ./Sys/Example/run Upper
 ```
 
 ## The Sys language
@@ -291,6 +292,25 @@ MLIR function per ordinary call site. Calls inside the definition refer to
 that same symbol. The native program carries no depth counter. The model
 bounds frames, and the platform must provide sufficient native stack space.
 Use [tail recursion](#tail-recursion) when a constant stack is important.
+
+### In-place mapping and binary filters
+
+[Slice.mapInPlace](Sys/Map.lean) specializes a loop to a verified
+`PureFn UInt32 UInt32`. Its contract proves that the resulting contents
+are `xs.map fn.model`. The loop invariant separates the mapped prefix from
+the untouched suffix. It preserves the allocation's ownership bit, all
+other heap entries and the complete request history.
+
+[Upper](Example/Upper.lean) supplies a word function and a proof for the
+ASCII lowercase range. Its `main` is just `IO.println (CLI.map upper)`.
+The compiler derives the traversal and target proofs automatically.
+The trusted native adapter reads one optional argument or stdin into
+a buffer, zero-extends each byte and emits the low eight bits of each
+transformed word. It preserves length and adds no newline. The whole
+input must fit in memory and its byte count must fit in a `UInt32`.
+This is byte-oriented, so Unicode case mapping is outside its scope.
+`CLI.filter` also supports a custom compiled slice transformation given
+evidence that its source contract preserves a readable output buffer.
 
 ### Methods and foreign calls
 
@@ -946,6 +966,7 @@ compilation guarantees.
 - [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
+- [x] Verify [mapping over slices](#in-place-mapping-and-binary-filters) and expose binary filters through the standalone runtime.
 - [x] Support pure Sys argument expressions in calls, methods, recursive calls and `dot4`.
 - [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
 - [x] Provide a [proof-guided builder](Sys/Builder.lean) alongside the separate program and proof interface.
@@ -1239,6 +1260,22 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### In-place mapping and binary output
+
+- [Source tests](Sys/ArrayTests.lean) check both ownership modes, preservation
+  of an unrelated allocation and rejection of uninitialized input. [Target
+  tests](Sys/Target/MLIR/Tests.lean) compile a composed callback for both
+  index widths, reject a plain Lean function as a filter and prove that a
+  trivial postcondition cannot justify reading the output buffer.
+- [Upper tests](Example/check.py) compare native output with Python's
+  `bytes.upper()` across all 256 bytes, empty input, buffer boundaries and
+  1,048,577 bytes. A read-only stdout descriptor tests errors on immediate
+  writes and on flushing the final buffered bytes.
+- `lake build`, `lake test`, all ten standalone programs, 71 native Sys
+  groups and 20 MLIR groups passed.
+- `#print axioms` for `upper`, `Slice.mapSpec` and `CLI.map` reported only
+  `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Computed arguments
 

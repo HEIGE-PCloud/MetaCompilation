@@ -145,6 +145,29 @@ end Sys.DataTests
 namespace Sys.ArrayTests
 example : (reprTy (WordArray 4)).lower = SSA.MemRef.vector := rfl
 
+example := compile .p32 (Slice.mapSpec Tables.element Policy.unrestricted).certify
+example := compileOptimized .p64 (Slice.mapSpec Tables.element Policy.unrestricted).certify optimize
+
+-- A postcondition that forgets the entire heap cannot justify a
+-- subsequent read by the adapter, even for a one-word buffer.
+example : ¬ CLI.ReturnsBuffer (fun _ _ _ _ _ => True) := by
+  intro ready
+  let ρ : Env [.slice] := Env.push (t := .slice) Env.empty ⟨⟨0⟩, 1⟩
+  let h : Heap := #[some ⟨1, true, fun _ => some 7⟩]
+  have live : (ρ .here).Models h [7] := by
+    refine ⟨rfl, ⟨1, true, fun _ => some 7⟩, rfl, rfl, ?_⟩
+    intro i hi
+    have : i = 0 := by simp at hi; omega
+    subst i
+    rfl
+  obtain ⟨_, _, _, found, _⟩ := ready ρ h [7] #[] [] live trivial
+  simp at found
+
+-- Arbitrary Lean functions cannot become native callbacks.
+example : True := by
+  fail_if_success have _ := CLI.map (fun x : UInt32 => x + 1)
+  trivial
+
 example := Sys.Target.MLIR.compile .p32 (Tables.spec 4 ⟨0, by decide⟩).certify
 example := Sys.Target.MLIR.compile .p64 (WordArray.tabulateSpec 0 Tables.element false Policy.unrestricted).certify
 
