@@ -1,6 +1,7 @@
 module
 
 public import Sys.Derive
+public import Sys.TailRec
 public meta import Lean.Parser.Do
 meta import Lean
 
@@ -43,11 +44,14 @@ private meta def sourceType (ty : Term) : MacroM Term := do
   | `Unit => `(Ty.unit)
   | _ => `(reprTy $ty)
 
-private meta def variableRef (ctx : List Name) (id : Ident) : MacroM Term := do
-  let some i := ctx.idxOf? id.getId | Macro.throwErrorAt id "unknown sys variable"
+private meta def refAt (i : Nat) : MacroM Term := do
   let mut v ← `(Var.here)
   for _ in [:i] do v ← `(Var.there $v)
   return v
+
+private meta def variableRef (ctx : List Name) (id : Ident) : MacroM Term := do
+  let some i := ctx.idxOf? id.getId | Macro.throwErrorAt id "unknown sys variable"
+  refAt i
 
 private meta partial def expression (ctx : List Name) (e : Term) : MacroM Term := do
   if let `($op:ident $id:ident $args:term*) := e then
@@ -195,29 +199,30 @@ private meta def Scope.assign (s : Scope) (id : Ident) : MacroM Scope := do
   unless x.writable do Macro.throwErrorAt id "expected a mutable sys local in this block"
   return x :: s
 
-private meta def bundle (s : Scope) (names : List Name) : MacroM Term := do
+private meta def pack (terms : List Term) : MacroM Term := do
   let mut out := none
-  for name in names.reverse do
-    let e ← `(Expr.var $(← variableRef s.names (mkIdent name)))
+  for e in terms.reverse do
     out ← match out with
       | none => pure (some e)
       | some rest => pure (some (← `(Expr.pair $e $rest)))
   return out.getD (← `(Expr.unit))
 
+private meta def bundle (s : Scope) (names : List Name) : MacroM Term := do
+  pack (← names.mapM fun name => do `(Expr.var $(← variableRef s.names (mkIdent name))))
+
 -- Extract a loop or branch result once, retaining the original local slots.
 private meta def unpack (s : Scope) (names : List Name) (next : Fallthrough) (depth := 0)
-    (headers := 0) : MacroM Term := do
+    (headers := 0) (declare := false) : MacroM Term := do
   let mut locals := s
   let mut projections := #[]
   for name in names, i in [:names.length] do
-    let mut v ← `(Var.here)
-    for _ in [:(i + depth)] do v ← `(Var.there $v)
+    let v ← refAt (i + depth)
     let mut e ← `(Expr.var $v)
     for _ in [:headers] do e ← `(Expr.snd $e)
     for _ in [:i] do e ← `(Expr.snd $e)
     if i + 1 < names.length then e ← `(Expr.fst $e)
     projections := projections.push e
-    locals ← locals.assign (mkIdent name)
+    locals ← if declare then pure (locals.push name) else locals.assign (mkIdent name)
   let mut code ← next locals
   for e in projections.reverse do code ← `(Program.bind (Program.ret $e) $code)
   return code
@@ -289,7 +294,35 @@ private meta def finishReturn (loopExit : Option LoopExit) (s : Scope) (value : 
   | none => `(Program.ret $value)
   | some k => k.answer s value
 
-private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
+private meta structure Recursion where
+  params : List Name
+  measure : Term
+
+-- The packed arguments are the oldest binding of the step. Recover
+-- the original parameter slots even if a local shadows a parameter.
+private meta def recursiveReturn (recursion : Recursion) (exit : Option LoopExit)
+    (s : Scope) (x : Term) : MacroM Term := do
+  let names := recursion.params
+  if let `($op:ident $args:term*) := x then
+    if op.getId == `recur then
+      unless args.size == names.length do
+        Macro.throwErrorAt x "expected one argument per sys parameter"
+      let packed ← pack (← args.mapM (expression s.names)).toList
+      let resume ← unpack (s.push .anonymous) names (fun fresh => do
+        let original := List.replicate (fresh.length - names.length - 1) Name.anonymous ++
+          names.reverse ++ [.anonymous]
+        let old ← expression original recursion.measure
+        let next ← expression fresh.names recursion.measure
+        let args ← refAt (names.length + 1)
+        let value ← `(Expr.pair (Expr.bool false) (Expr.pair LoopSlot.term (Expr.var $args)))
+        let result ← finishReturn exit (fresh.push .anonymous) value
+        `(Program.bind (Program.check true (Expr.lt $next $old)) $result)) (declare := true)
+      return ← `(Program.bind (Program.ret $packed) $resume)
+  let ans ← expression s.names x
+  let args ← refAt (s.length - 1)
+  finishReturn exit s (← `(Expr.pair (Expr.bool true) (Expr.pair $ans (Expr.var $args))))
+
+private meta partial def bodyTerm (recursion : Option Recursion) (s : Scope) (flow : Option Fallthrough)
     (loopExit : Option LoopExit) : List DoElem → MacroM Term
   | [] => match flow with
     | none => Macro.throwError "expected a final sys action or return"
@@ -297,20 +330,20 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
   | stmt :: rest => do
     let ctx := s.names
     let last := rest.isEmpty && flow.isNone
-    let next : Option Fallthrough := if last then none else some fun inner => bodyTerm inner flow loopExit rest
+    let next : Option Fallthrough := if last then none else some fun inner => bodyTerm recursion inner flow loopExit rest
     let sequence := fun (step : Term) => do
       if last then return step
-      `(Program.bind $step $(← bodyTerm (s.push .anonymous) flow loopExit rest))
+      `(Program.bind $step $(← bodyTerm recursion (s.push .anonymous) flow loopExit rest))
     let bindLocal := fun (id : Ident) (writable : Bool) (step : Term) => do
-      `(Program.bind $step $(← bodyTerm (s.push id.getId writable) flow loopExit rest))
+      `(Program.bind $step $(← bodyTerm recursion (s.push id.getId writable) flow loopExit rest))
     let assign := fun (id : Ident) (rhs : Term) => do
       let scope ← s.assign id
-      `(Program.assign $(← variableRef ctx id) $rhs $(← bodyTerm scope flow loopExit rest))
+      `(Program.assign $(← variableRef ctx id) $rhs $(← bodyTerm recursion scope flow loopExit rest))
     match stmt with
     | `(doElem| assert $test:term) =>
       sequence (← `(Program.check true $(← expression ctx test)))
     | `(doElem| do $inner:doSeq) =>
-      sequence (← bodyTerm s.freeze none none (Parser.Term.getDoElems inner).toList)
+      sequence (← bodyTerm none s.freeze none none (Parser.Term.getDoElems inner).toList)
     | `(doElem| while $_:doIfProp do $_:doSeq) =>
       Macro.throwErrorAt stmt "sys while needs a decreasing UInt32 measure"
     | `(doElem| for $_:ident in $_:term do $body:doSeq)
@@ -352,18 +385,18 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
             let new ← expression (out.leave s).names measure
             let check ← `(Program.check true (Expr.lt $new $old))
             `(Program.bind $check $(← exit.leave false (out.push .anonymous)))
-          let code ← bodyTerm inner (some (progress false)) (some {exit with leave := progress}) stmts
+          let code ← bodyTerm recursion inner (some (progress false)) (some {exit with leave := progress}) stmts
           `(Program.branch $(← expression inner.names test) $code $(← exit.leave true inner))
         | .range id _ =>
           let locals := inner.map fun x =>
             if x.slot == outer.length + 1 then {x with name := id} else x
-          bodyTerm locals (some (exit.leave false)) (some exit) stmts
+          bodyTerm recursion locals (some (exit.leave false)) (some exit) stmts
         | .slice id range =>
           let mut v ← `(Var.here)
           for _ in vars do v ← `(Var.there $v)
           -- Slice iteration snapshots the descriptor at loop entry.
           let src ← expression (List.replicate (vars.length + 2) .anonymous ++ outer.names) range
-          let code ← bodyTerm (inner.push id) (some (exit.leave false)) (some exit) stmts
+          let code ← bodyTerm recursion (inner.push id) (some (exit.leave false)) (some exit) stmts
           `(Program.bind (Program.get $src (Expr.var $v)) $code)) 1 headers
       -- A stopped iteration preserves the bundle and performs no further
       -- body effects, including the implicit load in slice iteration.
@@ -403,7 +436,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       unless f.getId == `fold do Macro.throwErrorAt f "unsupported sys action"
       if i.getId == acc.getId then Macro.throwErrorAt acc "duplicate sys loop binder"
       let scope := (s.freeze.push acc.getId).push i.getId
-      let inner ← bodyTerm scope none none (Parser.Term.getDoElems body).toList
+      let inner ← bodyTerm none scope none none (Parser.Term.getDoElems body).toList
       sequence (← `(Program.fold $(← expression ctx count) $(← expression ctx init) $inner))
     | `(doElem| match $x:term with $alts:matchAlt*) =>
       let (armFlow, finish) ← joinPlan s next (alts.map fun alt => ⟨alt.raw[3]⟩) true (!rest.isEmpty)
@@ -427,7 +460,7 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
         let vars := args.toList.map (·.getId)
         unless vars.Nodup do Macro.throwErrorAt pat "duplicate sys pattern binder"
         let inner := vars.foldl (fun scope name => scope.push name) (if ns.isAnonymous then s else s.push .anonymous)
-        let code ← bodyTerm inner armFlow loopExit (Parser.Term.getDoElems ⟨seq.raw⟩).toList
+        let code ← bodyTerm recursion inner armFlow loopExit (Parser.Term.getDoElems ⟨seq.raw⟩).toList
         if ns.isAnonymous then
           unless vars.length == (if name == `none then 0 else 1) do
             Macro.throwErrorAt pat "wrong sys pattern arity"
@@ -449,9 +482,9 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       unless cond.raw[0].isNone do Macro.throwErrorAt cond "named sys conditions are unsupported"
       let test ← expression ctx ⟨cond.raw[1]⟩
       let (armFlow, finish) ← joinPlan s next (#[yes] ++ no.toArray) no.isSome (!rest.isEmpty)
-      let left ← bodyTerm s armFlow loopExit (Parser.Term.getDoElems yes).toList
+      let left ← bodyTerm recursion s armFlow loopExit (Parser.Term.getDoElems yes).toList
       let right ← match no, armFlow with
-        | some alt, _ => bodyTerm s armFlow loopExit (Parser.Term.getDoElems alt).toList
+        | some alt, _ => bodyTerm recursion s armFlow loopExit (Parser.Term.getDoElems alt).toList
         | none, some k => k s
         | none, none => `(Program.ret Expr.unit)
       finish (← `(Program.branch $test $left $right))
@@ -462,23 +495,25 @@ private meta partial def bodyTerm (s : Scope) (flow : Option Fallthrough)
       exit.leave stop s
     | `(doElem| return $x:term) =>
       unless rest.isEmpty do Macro.throwErrorAt stmt "sys return must be last"
-      finishReturn loopExit s (← expression ctx x)
+      match recursion with
+      | some f => recursiveReturn f loopExit s x
+      | none => finishReturn loopExit s (← expression ctx x)
     | `(doElem| let mut $id:ident ← $act:doElem) =>
-      bindLocal id true (← bodyTerm s.freeze none none [act])
+      bindLocal id true (← bodyTerm none s.freeze none none [act])
     | `(doElem| let mut $id:ident := $rhs:term) =>
       bindLocal id true (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| let $id:ident ← $act:doElem) =>
-      bindLocal id false (← bodyTerm s.freeze none none [act])
+      bindLocal id false (← bodyTerm none s.freeze none none [act])
     | `(doElem| let $id:ident := $rhs:term) =>
       bindLocal id false (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| $id:ident := $rhs:term) =>
       assign id (← `(Program.ret $(← expression ctx rhs)))
     | `(doElem| $id:ident ← $act:doElem) =>
-      assign id (← bodyTerm s.freeze none none [act])
+      assign id (← bodyTerm none s.freeze none none [act])
     | `(doElem| $act:term) => sequence (← actionTerm ctx act)
     | _ => Macro.throwErrorAt stmt "unsupported sys statement"
 
-macro "sys% " "(" args:(ident " : " term),* ")" " do " body:doSeq : term => do
+macro "sys% " "(" args:(ident " : " term),* ")" measure:(group(" decreasing " term:arg))? " do " body:doSeq : term => do
   let mut names := #[]
   let mut types := #[]
   for arg in args.getElems do
@@ -487,7 +522,19 @@ macro "sys% " "(" args:(ident " : " term),* ")" " do " body:doSeq : term => do
     names := names.push id
     types := types.push (← sourceType ⟨arg.raw[2]⟩)
   let scope := names.toList.reverse.foldl (fun (s : Scope) name => s.push name) []
-  let code ← bodyTerm scope none none (Parser.Term.getDoElems body).toList
+  let stmts := (Parser.Term.getDoElems body).toList
+  let code ← match measure with
+    | none => bodyTerm none scope none none stmts
+    | some clause => do
+      let m : Term := ⟨clause.raw[1]⟩
+      if names.isEmpty then Macro.throwErrorAt m "expected parameters for sys recursion"
+      let bound ← expression scope.names m
+      let start ← bundle scope names.toList
+      let step ← unpack (Scope.push [] .anonymous) names.toList (fun inner =>
+        bodyTerm (some ⟨names.toList, m⟩) inner
+          (some fun _ => Macro.throwError "every recursive path must return") none stmts)
+        (declare := true)
+      `(Program.tailRec $bound $start $step)
   `(show Program [$types,*] _ from $code)
 
 end Sys

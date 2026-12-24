@@ -47,6 +47,14 @@ def main():
             check(euclid, [x, y], gcd(x, y))
     print("Gcd passed")
 
+    power = build("Power")
+    if "scf.while" not in power.with_suffix(".mlir").read_text():
+        raise AssertionError("Power must lower tail calls to a loop")
+    for base in (0, 1, 2, 3, 65535, 2**32 - 1):
+        for n in (0, 1, 2, 3, 10, 31, 32, 2**31, 2**32 - 1):
+            check(power, [base, n], pow(base, n, 2**32))
+    print("Power passed")
+
     words = build("WordCount")
     check(words, ["one   two\tthree"], 3)
     check(words, [""], 0)

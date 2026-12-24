@@ -46,7 +46,7 @@ milestones live in [the MLIR roadmap](../MLIR/README.md#roadmap).
 
 **M0–M12 implemented.** The four Phase 8 experiments cover specific programs.
 Phase 7 remains deferred. The current Sys compiler supports finite programs
-with bounded loops. See [the language](#the-sys-language) for its scope.
+with bounded loops and decreasing tail calls. See [the language](#the-sys-language) for its scope.
 
 Try [standalone Sys programs](Example/README.md) with one command.
 Each file includes the program, its source proof and the verified compiler
@@ -173,7 +173,7 @@ flag distinguishes a function return from an inner `break` when both appear.
 The loop needs an initial value for its inactive return slot.
 `LoopSlot` uses `Representation.Padding` when available. For handles it
 requires a binding of the same type in the incoming scope. It also builds
-products of these values. It never invents a null handle. General recursion remains open.
+products of these values. It never invents a null handle.
 
 [FirstLine](Example/FirstLine.lean) uses an early return to find the first LF.
 `sys_find rep with (· == 10)` proves agreement with `List.findIdx` and
@@ -209,6 +209,39 @@ and a natural-number measure for loops preserving the heap and history.
 Its invariant takes a stop flag followed by the carried state. Mutable
 locals are bundled newest first. Use `while_rule` directly for an invariant
 that tracks memory or events. The executable interpreter and native loops both stop early.
+
+### Tail recursion
+
+A function can declare a `decreasing` word expression over its parameters.
+Use parentheses for a compound expression. Each path must return an answer
+or transfer control to the next call with `return recur`. The new arguments
+are evaluated together in the caller's scope. The measure compares the
+new parameters with the original parameters, even under local shadowing.
+
+```lean
+def raiseAcc := sys% (base : UInt32, n : UInt32, acc : UInt32) decreasing n do
+  if n == 0 then return acc
+  if (n &&& 1) == 1 then
+    return recur (base * base) (n >>> 1) (acc * base)
+  return recur (base * base) (n >>> 1) acc
+```
+
+[Power](Example/Power.lean) proves the result for every base and exponent
+using `sys_tailrec`. Its invariant is that the accumulator times the current
+power equals the original power in wrapping word arithmetic. The tactic
+takes an invariant over the parameters in declaration order and a natural
+rank. Open `Sys.WordBounds` for `grind` rules about decrements and halving.
+For a changing heap or event history, apply `Program.tailRec_rule` directly.
+
+The [source proof](Sys/TailRec.lean) relates recursive execution to a first
+call followed by a bounded loop. An initial measure of zero still runs the
+base case. Even the maximum word needs no extra bit for the loop count.
+Failure to decrease or to finish within the bound causes an assertion fault,
+so a certified program must rule out both. The MLIR target uses the existing
+early-exit loop with constant call depth. The result needs a `LoopSlot`
+for the inactive answer. Non-tail and mutual recursion remain open.
+
+### Methods and foreign calls
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
 program with arguments `x` and `y`. Primitives such as `s.set i v` use
@@ -816,6 +849,7 @@ compilation guarantees.
 
 ### Phase 5 — Systems programming eDSL
 
+- [x] Lower [decreasing tail recursion](#tail-recursion) to constant-stack loops and verify one call with `sys_tailrec`.
 - [x] Support source assertions, decreasing `while` loops and [Euclid's algorithm](Example/Gcd.lean) with a source-level termination argument.
 - [x] Define source semantics and ergonomic syntax for mutation, control flow, functions, structs, enums, arrays, slices and references.
 - [x] Add methods, generics, pattern matching, iterators and contracts for foreign calls. Use Lean for compile-time computation.
@@ -1110,6 +1144,18 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### Decreasing tail calls
+
+- [Source tests](Sys/TailRecTests.lean) exercise the countdown proof, zero
+  and maximal measures, simultaneous argument updates, shadowing, nested
+  loop exits, mutation across calls, invalid recursion and wraparound.
+- [Power](Example/Power.lean) proves agreement with `UInt32` exponentiation.
+  The native test checks for `scf.while` and compares 54 base/exponent pairs
+  against Python's `pow(base, n, 2**32)`.
+- `lake build`, `lake test`, all seven standalone programs, 69 native Sys
+  groups and 20 MLIR groups passed. `#print axioms` for `Program.tailRec_rule`
+  and the Power contract reported only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Independent frontend and first target
 

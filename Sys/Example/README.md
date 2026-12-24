@@ -7,6 +7,8 @@ From the repository root, compile and run one file at a time.
 # 2
 ./Sys/Example/run Gcd 1071 462
 # 21
+./Sys/Example/run Power 3 10
+# 59049
 ./Sys/Example/run WordCount "one  two three"
 # 3
 ./Sys/Example/run PrefixSum 3 1 4 1 5
@@ -76,7 +78,9 @@ call site. Pair functions must accept every input and slice functions must
 accept every initialized slice. Each program supplies its own postcondition.
 
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
-`grind [needed]` to solve them. For read-only loops, `sys_scan`
+`grind [needed]` to solve them. [Power](Power.lean) uses `sys_tailrec`
+to prove exponentiation by squaring with wrapping `UInt32` arithmetic.
+For read-only loops, `sys_scan`
 builds the invariant from the prefix function. See [WordCount](WordCount.lean)
 and [Decimal](Decimal.lean). [PrefixSum](PrefixSum.lean) updates its input,
 so its proof gives a heap invariant to `sys_loop`.

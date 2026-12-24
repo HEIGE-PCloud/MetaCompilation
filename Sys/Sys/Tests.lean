@@ -6,6 +6,7 @@ import Sys.BuilderTests
 import Sys.HashTests
 import Sys.ArenaTests
 import Sys.FlowTests
+import Sys.TailRecTests
 import Sys.ArrayTests
 import Sys.LinkTests
 import Sys.OptimizeTests

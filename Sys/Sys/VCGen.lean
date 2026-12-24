@@ -1,6 +1,7 @@
 module
 
 public import Sys.Automation
+public import Sys.TailRec
 public import Std.WP
 public import Std.Tactic.Do
 
@@ -115,6 +116,15 @@ theorem while_rule {α : Type} {n : Nat} {x : α} {h : Heap} {hist : History}
     have := bound live
     change measure y + n ≤ n at this
     omega
+
+/-- Verify a tail-recursive function that preserves heap and history.
+The invariant and measure receive arguments in declaration order. -/
+macro "sys_tailrec " inv:term " decreasing " measure:term : tactic => `(tactic|
+  (refine Sys.Program.tailRec_rule (fun args heap events =>
+     heap = _ ∧ events = _ ∧ ($inv : _ → Prop) args) $measure ⟨⟨rfl, rfl, ?_⟩, ?_⟩ ?_
+   all_goals first
+     | (rintro args heap events ⟨he, ev, hI⟩; subst heap events; sys_vcgen)
+     | (simp only [Sys.Expr.eval, Sys.Env.push]; try grind)))
 
 /-- For loops preserving the heap and request history, supply just a
 value invariant and a natural-number measure. -/

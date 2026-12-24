@@ -27,6 +27,20 @@ theorem pred_nat (x : UInt32) (hne : x ≠ 0) : (x - 1).toNat = x.toNat - 1 := b
   rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by simp; omega)), UInt32.toNat_one]
 scoped grind_pattern word_zero => x.toNat
 scoped grind_pattern pred_nat => (x - 1).toNat
+theorem pred_lt (n : UInt32) (h : n ≠ 0) : n - 1 < n := by
+  rw [UInt32.lt_iff_toNat_lt, pred_nat n h]
+  have hn := mt (word_zero n).mp h
+  omega
+
+scoped grind_pattern pred_lt => n - 1
+
+theorem half_lt (n : UInt32) (h : n ≠ 0) : n >>> 1 < n ∧ n.toNat >>> 1 < n.toNat := by
+  have hn := mt (word_zero n).mp h
+  simp [UInt32.lt_iff_toNat_lt, Nat.shiftRight_eq_div_pow]
+  omega
+
+scoped grind_pattern half_lt => n >>> 1
+scoped grind_pattern half_lt => n.toNat >>> 1
 scoped grind_pattern Nat.div_le_self => n / k
 
 theorem mod_word {a : Nat} (h : a < 4294967296) : a % 4294967296 = a :=
