@@ -26,5 +26,5 @@ public import Sys.Box
 public import Sys.Arena
 public import Sys.Array
 public import Sys.Map
-public import Sys.Stream
+public import Sys.File
 public import Sys.Link

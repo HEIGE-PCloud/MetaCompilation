@@ -12,6 +12,7 @@ import Sys.TailRecTests
 import Sys.RecursionTests
 import Sys.ArrayTests
 import Sys.StreamTests
+import Sys.FileTests
 import Sys.LinkTests
 import Sys.OptimizeTests
 import Sys.MatrixTests

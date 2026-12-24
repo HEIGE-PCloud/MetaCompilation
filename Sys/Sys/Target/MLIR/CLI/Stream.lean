@@ -2,7 +2,8 @@ module
 
 public import Sys.Target.MLIR.CLI.Runtime
 public import Sys.Target.MLIR.Compile
-public import Sys.Stream
+public import Sys.File
+public import Sys.Target.MLIR.CLI.File
 public import Sys.WordLayout
 
 /-! A bounded-space POSIX driver for a certified, resumable chunk.
@@ -37,23 +38,13 @@ private def driver {a : Ty} (layout : WordLayout a) (start : Value a) : String :
   llvm.func @strlen(!llvm.ptr) -> i64
   llvm.func @read(i32, !llvm.ptr, i64) -> i64
 
-  func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
-    %two = arith.constant 2 : i32
-    %many = arith.cmpi ugt, %argc, %two : i32
-    cf.cond_br %many, ^invalid, ^start
-  ^invalid:
-    func.call @reject() : () -> ()
-    llvm.unreachable
-  ^start:
-    %stdin = arith.constant 0 : i32
-    %stdout = arith.constant 1 : i32
+  func.func private @sys_pump(%stdin: i32, %stdout: i32, %arg: i1, %argv: !llvm.ptr) -> i32 {
     %zero = arith.constant 0 : i64
     %z = arith.constant 0 : index
     %one = arith.constant 1 : index
-    %cap = arith.constant 4096 : i64
+    %cap = arith.constant "# ++ toString File.capacity ++ r#" : i64
     %buf = llvm.alloca %cap x i8 : (i64) -> !llvm.ptr
-    %storage = memref.alloca() : memref<4096xi32>
-    %arg = arith.cmpi eq, %argc, %two : i32
+    %storage = memref.alloca() : memref<"# ++ toString File.capacity ++ r#"xi32>
     %base, %len = scf.if %arg -> (!llvm.ptr, i64) {
       %str = func.call @arg(%argv, %one) : (!llvm.ptr, index) -> !llvm.ptr
       %length = llvm.call @strlen(%str) : (!llvm.ptr) -> i64
@@ -81,7 +72,7 @@ private def driver {a : Ty} (layout : WordLayout a) (start : Value a) : String :
   ^process:
     %n = arith.index_cast %size : i64 to index
     %words = memref.reinterpret_cast %storage to offset: [0], sizes: [%n], strides: [1]
-      : memref<4096xi32> to memref<?xi32>
+      : memref<"# ++ toString File.capacity ++ r#"xi32> to memref<?xi32>
     scf.for %i = %z to %n step %one {
       %index = arith.index_cast %i : index to i64
       %p = llvm.getelementptr %src[%index] : (!llvm.ptr, i64) -> !llvm.ptr, i8
@@ -148,12 +139,59 @@ public theorem stream_refines {σ : Type} [Representation σ] (f : Stream.Step �
   subst state
   exact ⟨used, after, ys, bound, model, prefixEq, ok⟩
 
+/-- The file protocol may use the compiled MLIR chunk for its state
+transition. The adapter widens input bytes and writes only the low bytes
+of the initialized output prefix. -/
+public theorem file_chunk_refines {σ : Type} [Representation σ] (f : Stream.Step σ)
+    (app : Compiled .p64 (Stream.spec f Policy.unrestricted).certify)
+    (handler : Policy.unrestricted.Handler) (state : σ) {s : Slice} {input : File.Bytes}
+    {h : Heap} (valid : s.Models h (input.map UInt8.toUInt32)) :
+    ∃ (used : UInt32) (after : Heap) (ys : List UInt32),
+      used.toNat ≤ input.length ∧ s.Models after ys ∧
+      (ys.take used.toNat).map UInt32.toUInt8 = (File.transform f state input).2 ∧
+      app.target.code.eval
+        ᵖ[encode .p64 (a := .slice) s, encode .p64 (a := reprTy σ) (Representation.pack state)]
+        (World.ofHandler handler h []) = .ok
+          (ᵖ[(encode .p64 (a := reprTy σ) (Representation.pack (File.transform f state input).1),
+            used.toBitVec)], World.ofHandler handler after []) := by
+  obtain ⟨used, after, ys, bound, initialized, written, result⟩ :=
+    stream_refines f app handler state valid
+  rw [valid.1, List.length_map] at bound
+  exact ⟨used, after, ys, bound, initialized, congrArg (List.map UInt32.toUInt8) written, result⟩
+
+private def standard := r#"
+  func.func @main(%argc: i32, %argv: !llvm.ptr) -> i32 {
+    %two = arith.constant 2 : i32
+    %many = arith.cmpi ugt, %argc, %two : i32
+    cf.cond_br %many, ^invalid, ^start
+  ^invalid:
+    func.call @reject() : () -> ()
+    llvm.unreachable
+  ^start:
+    %stdin = arith.constant 0 : i32
+    %stdout = arith.constant 1 : i32
+    %arg = arith.cmpi eq, %argc, %two : i32
+    %status = func.call @sys_pump(%stdin, %stdout, %arg, %argv) : (i32, i32, i1, !llvm.ptr) -> i32
+    return %status : i32
+  }
+"#
+
+private def streamModule {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
+    (layout : WordLayout (reprTy σ)) (entry : String) : String :=
+  let compiled := compile .p64 (Stream.spec step Policy.unrestricted).certify
+  SSA.emitModule .p64 (compiled.target.emitDefs "sys_stream" ++ Runtime.common ++
+    driver layout (Representation.pack initial) ++ entry)
+
 /-- Compile a stateful binary filter. Only states with handle-free
 representations can be kept between calls on the scratch buffer. -/
 public def stream {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
     (layout : WordLayout (reprTy σ) := by sys_word_layout) : String :=
-  let compiled := compile .p64 (Stream.spec step Policy.unrestricted).certify
-  SSA.emitModule .p64 (compiled.target.emitDefs "sys_stream" ++ Runtime.common ++
-    driver layout (Representation.pack initial))
+  streamModule initial step layout standard
+
+/-- Take input and output paths. Create a new output file and refuse
+to replace anything already at that path. -/
+public def file {σ : Type} [Representation σ] (initial : σ) (step : Stream.Step σ)
+    (layout : WordLayout (reprTy σ) := by sys_word_layout) : String :=
+  streamModule initial step layout Runtime.files
 
 end Sys.Target.MLIR.CLI

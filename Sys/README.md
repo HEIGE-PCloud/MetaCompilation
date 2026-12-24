@@ -401,6 +401,38 @@ length-preserving programs that need random access to the entire input.
 That adapter buffers the full input and its byte count must fit in a
 `UInt32`. Both interfaces operate on bytes.
 
+### File input and output
+
+Use `CLI.file initial step` to turn a certified `Stream.Step` into a native
+command taking two paths. [NormalizeLines](Example/NormalizeLines.lean)
+translates CRLF or CR to LF and preserves other bytes. A single boolean
+tracks whether the last byte was CR, even across a read boundary.
+
+```sh
+work=$(mktemp -d)
+printf 'first\r\nsecond\rthird\n' > "$work/input.txt"
+./Sys/Example/run NormalizeLines "$work/input.txt" "$work/output.txt"
+cat "$work/output.txt"
+```
+
+The [file adapter](Sys/Target/MLIR/CLI/File.lean) opens the input first and
+uses exclusive creation (`wbx`) for the output. An existing destination,
+including an alias of the input, causes failure. The exit code is 2 for
+invalid arguments, 1 for open, transfer or close failure and 0 after a
+successful transfer and both closes. A partial file may remain on error.
+The adapter calls `fclose` once per successful open, in reverse order.
+
+In the [file protocol](Sys/File.lean), each read contributes at most 4096 bytes.
+The program drains the output before reading again. A zero-progress write with
+bytes pending counts as failure. `Transfer.correct` proves that acknowledged
+bytes are a prefix of the full transformation, with equality on success.
+`Session.balanced` proves that all modeled exits discharge the open handles.
+[The compiler theorem](Sys/Target/MLIR/CLI/Stream.lean) `file_chunk_refines`
+relates each initialized byte chunk to the output prefix and next state of
+the typed MLIR function. The native loop and host I/O remain trusted. These
+claims assume a stable input and do not cover crash durability, concurrent
+writers or atomic replacement.
+
 ### Methods and foreign calls
 
 Methods put the receiver first. For example, `x.f y` calls a typed Sys
@@ -973,7 +1005,7 @@ tests against an independent model.
 - [x] Compute with signed and unsigned integers through 64 bits. Exercise widening, narrowing and signed shifts in [MulHigh](Example/MulHigh.lean) and [Q15](Example/Q15.lean).
 - [x] Store these integers in [derived records and arrays](#record-and-array-storage). Check round trips, boundaries and preservation of neighboring fields.
 - [x] Generalize [checked quotient and remainder](#checked-integer-division) beyond `UInt32`. Account for zero divisors and the minimum signed value divided by −1.
-- [ ] Extend the stream interface to file input and output with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
+- [x] Extend the stream interface to [file input and output](#file-input-and-output) with explicit failure and resource cleanup contracts. Test partial transfers, empty files and errors.
 - [ ] Build a multi-module file processing tool with a binary record format. Compose separately verified parsing, transformation and output functions. Check malformed input and verify that memory use stays bounded as the file grows.
 - [ ] Use that tool to identify recurring proof obligations. Add reusable source rules and regression tests for both automatic proofs and cases requiring a programmer-supplied invariant.
 
@@ -1393,6 +1425,24 @@ lake build sysExample
 ```
 
 ## Verification log
+
+### File processing and cleanup
+
+- `lake build`, `lake test`, 16 standalone programs, 80 native Sys groups
+  and 20 MLIR groups passed.
+- [Protocol tests](Sys/FileTests.lean) exercise short writes, impossible
+  successful partial transfers, out-of-order and duplicate closes and
+  failure after data transfer. `Transfer.complete` proves every finite
+  input has a successful execution when the host cooperates.
+- [Native tests](Example/check.py) check empty files, binary data, Unicode
+  paths, CRLF spanning reads, existing output paths and a hard link to the
+  input. Instrumented executables limit reads to seven bytes and writes to
+  three, force failures and record both the number and order of closes.
+- On the development Mac, `/usr/bin/time -l` reported a maximum resident
+  set of 1,687,552 bytes for NormalizeLines on both 1 MiB and 32 MiB inputs.
+  A byte comparison checked the complete 768 KiB and 24 MiB outputs.
+- The source step, `Transfer.session`, `Transfer.complete` and
+  `file_chunk_refines` use only `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Machine division and remainder
 

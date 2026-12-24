@@ -146,6 +146,106 @@ define internal i64 @short_{name}(i32 %fd, ptr %buf, i64 %n) {{
                 raise AssertionError(("short I/O", stuck, result.returncode, result.stdout[:20]))
 
 
+def check_files(binary):
+    def normalize(data):
+        return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "input α.bin"
+        dst = Path(tmp) / "output β.bin"
+        reject(binary)
+        reject(binary, src)
+        reject(binary, src, dst, "extra")
+
+        def run(exe, code, stderr=b""):
+            result = subprocess.run([exe, src, dst], capture_output=True, timeout=10)
+            if (result.returncode, result.stdout, result.stderr) != (code, b"", stderr):
+                raise AssertionError((exe, result))
+
+        run(binary, 1)
+        if dst.exists():
+            raise AssertionError("created output before opening the input")
+        for data in (b"", b"\r", b"\r\n\r\r\n\n", bytes(range(256)) * 33,
+                     b"x" * 4095 + b"\r\n" + b"z" * 4094 + b"\r\n" + b"\0"):
+            src.write_bytes(data)
+            run(binary, 0)
+            if dst.read_bytes() != normalize(data):
+                raise AssertionError(("NormalizeLines", len(data)))
+            run(binary, 1)
+            if dst.read_bytes() != normalize(data) or src.read_bytes() != data:
+                raise AssertionError("existing file changed")
+            dst.unlink()
+        dst.hardlink_to(src)
+        run(binary, 1)
+        if src.read_bytes() != data:
+            raise AssertionError("input alias was truncated")
+        dst.unlink()
+
+        # Only the test executable interposes host calls. Trace each actual
+        # fclose to stderr and force partial transfers and late failures.
+        source = b"abcdef\r\n0123456789\r\n" * 3
+        src.write_bytes(source)
+        ir = binary.with_suffix(".ll").read_text()
+        for ty, name in [("ptr", "fopen"), ("i32", "fclose"), ("i64", "read"), ("i64", "write")]:
+            ir = ir.replace(f"call {ty} @{name}(", f"call {ty} @test_{name}(")
+        ir += """
+@src = internal global ptr null
+@i = internal constant i8 105
+@o = internal constant i8 111
+define internal ptr @test_fopen(ptr %name, ptr %mode) {
+  %file = call ptr @fopen(ptr %name, ptr %mode)
+  %ch = load i8, ptr %mode
+  %input = icmp eq i8 %ch, 114
+  %prev = load ptr, ptr @src
+  %value = select i1 %input, ptr %file, ptr %prev
+  store ptr %value, ptr @src
+  ret ptr %file
+}
+define internal i32 @test_fclose(ptr %file) {
+  %input = load ptr, ptr @src
+  %same = icmp eq ptr %file, %input
+  %msg = select i1 %same, ptr @i, ptr @o
+  %logged = call i64 @write(i32 2, ptr %msg, i64 1)
+  %result = call i32 @fclose(ptr %file)
+  %status = select i1 %same, i32 INPUT_STATUS, i32 OUTPUT_STATUS
+  ret i32 %status
+}
+"""
+        for op, cap in (("read", 7), ("write", 3)):
+            ir += f"""
+@{op}_first = internal global i1 true
+define internal i64 @test_{op}(i32 %fd, ptr %ptr, i64 %request) {{
+  %first = load i1, ptr @{op}_first
+  store i1 false, ptr @{op}_first
+  %proceed = or i1 %first, {op.upper()}_OK
+  br i1 %proceed, label %transfer, label %failure
+transfer:
+  %short = icmp ult i64 %request, {cap}
+  %count = select i1 %short, i64 %request, i64 {cap}
+  %sent = call i64 @{op}(i32 %fd, ptr %ptr, i64 %count)
+  ret i64 %sent
+failure:
+  ret i64 FAILURE
+}}
+"""
+        exe = Path(tmp) / "instrumented"
+        for failure in ("none", "read", "write", "stall", "close_input", "close_output"):
+            code = ir.replace("INPUT_STATUS", "-1" if failure == "close_input" else "%result")
+            code = code.replace("OUTPUT_STATUS", "-1" if failure == "close_output" else "%result")
+            code = code.replace("READ_OK", "false" if failure == "read" else "true")
+            code = code.replace("WRITE_OK", "false" if failure in ("write", "stall") else "true")
+            code = code.replace("FAILURE", "0" if failure == "stall" else "-1")
+            subprocess.run(["clang", "-Wno-override-module", "-x", "ir", "-", "-o", exe],
+                           input=code, text=True, check=True)
+            run(exe, int(failure != "none"), b"oi")
+            expected = normalize(source)
+            end = {"read": 7, "write": 3, "stall": 3}.get(failure)
+            if dst.read_bytes() != expected[:end]:
+                raise AssertionError((failure, dst.read_bytes()))
+            run(exe, 1, b"i")
+            dst.unlink()
+
+
 def check_reserve(binary):
     check(binary, [1024, 32], 1024)
     # Inject refusals *after* optimization. If LLVM elides a malloc/free
@@ -240,6 +340,8 @@ def main():
     check_upper(build("Upper"))
     print("Upper passed")
 
+    check_files(build("NormalizeLines"))
+    print("NormalizeLines passed")
     check_undelta(build("Undelta"))
     print("Undelta passed")
     check_squeeze(build("Squeeze"))

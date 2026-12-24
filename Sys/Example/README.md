@@ -67,7 +67,21 @@ binary directly requires neither Lean nor MLIR.
 | [Upper.lean](Upper.lean) | Converts ASCII lowercase letters to uppercase and copies all other bytes unchanged. Accepts one argument or stdin. Adds no newline. |
 | [Squeeze.lean](Squeeze.lean) | Keeps one byte per run of equal bytes. Preserves state across input chunks, including runs of NUL bytes. |
 | [Undelta.lean](Undelta.lean) | Decodes successive byte differences by adding each one to the preceding result modulo 256. Starts at zero and retains the result across reads. |
+| [NormalizeLines.lean](NormalizeLines.lean) | Reads an input file and writes a new file. Converts CRLF and lone CR to LF and preserves all other bytes. |
 | [PrefixSum.lean](PrefixSum.lean) | Replaces a sequence of unsigned words in place with its running totals modulo 2^32. No arguments produce an empty line. |
+
+Try the file filter with a fresh destination.
+
+```sh
+work=$(mktemp -d)
+printf 'first\r\nsecond\rthird\n' > "$work/input.txt"
+./Sys/Example/run NormalizeLines "$work/input.txt" "$work/output.txt"
+cat "$work/output.txt"
+```
+
+The file must be new. The program exits with status 1 if a path cannot be
+opened or a transfer or close fails. A failure after creation can leave
+a partial output file. Missing or extra arguments give status 2.
 
 Numeric inputs are decimal integers from 0 through 4294967295. For an
 overflow check try `./Sys/Example/run PrefixSum 4294967295 1 42`.
@@ -110,6 +124,12 @@ the low byte of each emitted word. On stdin they handle embedded NULs and
 produce output before EOF. I/O errors return status 1. For a transformation
 that needs the whole input, `CLI.filter` accepts a compiled slice program
 and a proof that its source postcondition leaves the slice initialized.
+
+[NormalizeLines](NormalizeLines.lean) uses `CLI.file` with a verified
+boolean state that records whether the previous byte was CR. It shares the
+bounded read and write loop with `CLI.stream`. The [file model](../Sys/File.lean)
+specifies short transfers, failures and cleanup. The native adapter uses
+the platform's exclusive-create `fopen` mode, `fileno` and `fclose`.
 
 [Pages](Pages.lean) uses `sys_vcgen` to generate verification conditions and
 `grind [needed]` to solve them. [Power](Power.lean) uses `sys_tailrec`
